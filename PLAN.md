@@ -47,6 +47,12 @@ Squeeze classes (`RB_OVERDIAG`):
 - Channel constants (`REACH` 8 mm etc.): derive or justify.
 - The rules "own vertex holds only through other nets' traces", replacing own portals with the pad
   center, cutting a loop at its own pad: justify (theorem) or replace.
+- Stacks by a ray to a zero-width thread degenerate where the thread passes a vertex's center
+  (U-turns, touching). Heuristics added for s9, to justify or replace with stacks taken from the
+  topological order around the vertex: a ray through the copper of a wrapped vertex
+  (`h < vertex_core`); truncating the stack only at our own end, the old fallback at a wrapped vertex
+  (chosen after a regression on the local boards); the stack cap by the distance to the thread's
+  ends only on cross lines nearer the end.
 - PathFinder: a lower bound, compare against it.
 - Shorts: s10 (2, topological crossing that negotiation does not remove), s5 (1, not investigated).
 - Nondeterminism (s9: 16 and 21 places with the same settings).
