@@ -16,7 +16,7 @@ Layout, build and the route/place commands: [README.md](README.md). The work pla
 [PLAN.md](PLAN.md). Test boards and how to fetch the extended set:
 [test_data/README.md](test_data/README.md).
 
-There are no unit tests. A change to the router is checked on boards: route, then run
+A change to the router is checked on boards: route, then run
 `tools/clearance.py` and KiCad DRC through `kicad/drc_route.sh` (commands in the README). Get one
 board right before running the whole set.
 
