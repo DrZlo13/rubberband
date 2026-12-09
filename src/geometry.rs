@@ -1484,9 +1484,11 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     }
                     // the thread wraps the bend vertex on the topology side: left means a left turn
                     // (da > 0), right a right turn. For a turn larger than pi (loop around a foreign end)
-                    // the short angle says the opposite, so the fan goes the long way
+                    // the short angle says the opposite, so the fan goes the long way. A thread that
+                    // only touches the vertex (collinear neighbours, da ~ 0 with a noise sign) does
+                    // not wrap it: no fan, not a full circle
                     if let Some(&(_, sd, _)) = near.iter().find(|x| x.2 && x.1.abs() > 1.5 && dist(m.xy[x.0], a) < 1e-9) {
-                        if sd * da < 0.0 {
+                        if sd * da < 0.0 && da.abs() > 1e-6 {
                             da += sd.signum() * std::f64::consts::TAU;
                         }
                     }

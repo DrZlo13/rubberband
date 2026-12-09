@@ -9,8 +9,12 @@ only after it succeeds.
 - ~~Strict check (`tools/clearance.py`) and commit: thread ends, pad side capsules, fan > π,
   ARC_ERR in the mesh, fan circles / cos(FAN/2), `write_route.py` and `export_board.py` for KiCad 10.~~
 - s9 regression (Cypress 26/7 → 208/21, 15 shorts on s9): the ARC_ERR arc tolerance in the mesh changes
-  the BGA topology (229 vias instead of 191); on it the geometry squeezes a portal with a 2 mm deficit
-  while the topology is clean. A hidden geometry bug: investigate first (part of item 1).
+  the BGA topology (229 vias instead of 191).
+  - ~~11 shorts: a thread touching a via site with collinear neighbours got a near-full-circle fan
+    (noise sign of a zero turn vs the topology side). Now 197/10, s9 4 shorts.~~
+  - Left: a 1 mm via cluster at (197.8, 73.3), NET_183/925/1075, 2 mm deficit. Threads make U-turns
+    around a foreign via (NET_925 leaves its via, wraps NET_1075's and comes back) and lie collinear;
+    the cut is free (1.30 for 1.00), the channel is not: class 3 of item 1.
 - ~~`tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
   loudly, delete old output before a run.~~
 
