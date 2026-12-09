@@ -1,0 +1,60 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
+# The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
+# working tree and the exported boards, builds there, routes every board in parallel, fetches the
+# routes and checks them here (tools/clearance.py).
+#   REMOTE=user@host TAG=prefix tools/remote.sh [board.json ...]
+# Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, and local
+# boards from out/quick_local.txt and out/full_local.txt. Boards must be exported already
+# (tools/cy_all.sh, tools/bench.sh). Results: out/remote/.
+cd "$(dirname "$0")/.."
+set -e
+REMOTE=${REMOTE:?set REMOTE=user@host}
+DIR='$env:USERPROFILE\rbr'
+SSH="ssh -o BatchMode=yes -o LogLevel=ERROR $REMOTE"
+if [ $# -gt 0 ]; then
+  boards="$*"
+else
+  boards=$(ls out/cy/s[1-9].json out/cy/s10_c0.19.json)
+  for p in $(python3 -c "
+import json
+for b in json.load(open('test_data/manifest.json'))['boards']:
+    if b['bundled'] and b['category'] != 'cypress':
+        print(b['name'])"); do boards="$boards out/td/$p.json"; done
+  for f in out/quick_local.txt out/full_local.txt; do [ -f $f ] && boards="$boards $(grep -v '^#' $f)"; done
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# working tree (tracked files with local changes) and boards, flat in boards/
+git ls-files -z | tar --null -T - -czf "$tmp/src.tgz"
+mkdir "$tmp/boards"; for b in $boards; do cp "$b" "$tmp/boards/"; done
+tar -C "$tmp" -czf "$tmp/boards.tgz" boards
+$SSH "if (Test-Path $DIR) { Remove-Item -Recurse -Force $DIR\\src, $DIR\\boards, $DIR\\out -ErrorAction SilentlyContinue }; New-Item -ItemType Directory -Force $DIR | Out-Null" > /dev/null
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:rbr/"
+echo "building on $REMOTE"
+$SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5"
+echo "routing $(echo $boards | wc -w | tr -d ' ') boards"
+start=$(date +%s)
+$SSH "cd $DIR; \$ps = Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList 'route', \$_.FullName, ('out\\' + \$_.Name) -RedirectStandardError ('out\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru }; \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
+echo "routed in $(( $(date +%s) - start )) s"
+rm -rf out/remote; mkdir -p out/remote
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
+tar -xzf "$tmp/out.tgz" -C "$tmp"
+for b in $boards; do
+  n=$(basename "$b" .json)
+  [ -f "$tmp/out/$n.json" ] && cp "$tmp/out/$n.json" "out/remote/${TAG}$n.json"
+  [ -f "$tmp/out/$n.log" ] && cp "$tmp/out/$n.log" "out/remote/${TAG}$n.log"
+done
+check() {
+  src=$1; n=$(basename "$src" .json); out=out/remote/${TAG}$n.json
+  if [ ! -s "$out" ]; then echo "$n ROUTER FAILED"; return; fi
+  nf=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['stats']['failed']))" "$out")
+  echo "$n failed $nf $(.venv/bin/python tools/clearance.py "$src" "$out")"
+}
+export -f check; export TAG
+printf '%s\n' $boards | xargs -P "$(sysctl -n hw.ncpu)" -I{} bash -c 'check {}' | sort > out/remote/${TAG}summary.txt
+sed -E 's/, item pairs [0-9]+//; s/, worst [^,]*//' out/remote/${TAG}summary.txt
+awk '/places/ { for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1) } }
+  /FAILED/ { bad++ }
+  END { printf "TOTAL failed nets %d places %d deep %d shorts %d%s\n", f, p, d, s, bad ? " BROKEN " bad : "" }' out/remote/${TAG}summary.txt
