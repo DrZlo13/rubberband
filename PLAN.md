@@ -11,8 +11,8 @@ only after it succeeds.
 - s9 regression (Cypress 26/7 → 208/21, 15 shorts on s9): the ARC_ERR arc tolerance in the mesh changes
   the BGA topology (229 vias instead of 191); on it the geometry squeezes a portal with a 2 mm deficit
   while the topology is clean. A hidden geometry bug: investigate first (part of item 1).
-- `tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
-  loudly, delete old output before a run.
+- ~~`tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
+  loudly, delete old output before a run.~~
 
 ## 1. Router: honest deficit instead of the midpoint
 
