@@ -1,0 +1,154 @@
+//! Small planar geometry.
+
+use crate::board::Pt;
+
+pub fn dist(a: Pt, b: Pt) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+pub fn lerp(a: Pt, b: Pt, u: f64) -> Pt {
+    [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]
+}
+
+pub fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    let u = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    dist(p, [a[0] + u * dx, a[1] + u * dy])
+}
+
+/// Point inside a ring (crossing parity).
+pub fn in_ring(p: Pt, ring: &[Pt]) -> bool {
+    let mut inside = false;
+    let n = ring.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[j]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Inside a polygon with holes.
+pub fn in_poly(p: Pt, poly: &[Vec<Pt>]) -> bool {
+    !poly.is_empty() && in_ring(p, &poly[0]) && !poly[1..].iter().any(|h| in_ring(p, h))
+}
+
+/// Distance from a point to the ring boundary (not 0 inside: it measures to the outline only).
+pub fn ring_dist(p: Pt, ring: &[Pt]) -> f64 {
+    let n = ring.len();
+    (0..n).map(|i| seg_dist(p, ring[i], ring[(i + 1) % n])).fold(f64::INFINITY, f64::min)
+}
+
+/// Ring without the duplicate closing point.
+pub fn open_ring(r: &[Pt]) -> Vec<Pt> {
+    let mut v = r.to_vec();
+    if v.len() > 1 && v[0] == v[v.len() - 1] {
+        v.pop();
+    }
+    v
+}
+
+/// Douglas–Peucker for a closed ring; tol in mm.
+pub fn simplify_ring(r: &[Pt], tol: f64) -> Vec<Pt> {
+    let r = open_ring(r);
+    if r.len() <= 4 {
+        return r;
+    }
+    // cut the ring at the two points farthest from each other
+    let i0 = 0;
+    let i1 = (0..r.len()).max_by(|&a, &b| dist(r[i0], r[a]).total_cmp(&dist(r[i0], r[b]))).unwrap();
+    let mut keep = vec![false; r.len()];
+    keep[i0] = true;
+    keep[i1] = true;
+    fn dp(r: &[Pt], idx: &[usize], tol: f64, keep: &mut [bool]) {
+        if idx.len() < 3 {
+            return;
+        }
+        let (a, b) = (r[idx[0]], r[idx[idx.len() - 1]]);
+        let (k, d) = idx[1..idx.len() - 1]
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| (k + 1, seg_dist(r[i], a, b)))
+            .max_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap();
+        if d > tol {
+            keep[idx[k]] = true;
+            dp(r, &idx[..=k], tol, keep);
+            dp(r, &idx[k..], tol, keep);
+        }
+    }
+    let n = r.len();
+    let first: Vec<usize> = (i0..=i1).collect();
+    let second: Vec<usize> = (i1..=n).map(|i| i % n).collect();
+    dp(&r, &first, tol, &mut keep);
+    dp(&r, &second, tol, &mut keep);
+    let out: Vec<Pt> = (0..n).filter(|&i| keep[i]).map(|i| r[i]).collect();
+    if out.len() >= 3 { out } else { r }
+}
+
+pub fn centroid(r: &[Pt]) -> Pt {
+    let n = r.len() as f64;
+    [r.iter().map(|p| p[0]).sum::<f64>() / n, r.iter().map(|p| p[1]).sum::<f64>() / n]
+}
+
+pub fn bbox(r: &[Pt]) -> [f64; 4] {
+    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for p in r {
+        b[0] = b[0].min(p[0]);
+        b[1] = b[1].min(p[1]);
+        b[2] = b[2].max(p[0]);
+        b[3] = b[3].max(p[1]);
+    }
+    b
+}
+
+fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Segments intersect (touching included).
+pub fn segs_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
+        return true;
+    }
+    let on = |p: Pt, q: Pt, r: Pt| seg_dist(r, p, q) < 1e-9;
+    on(c, d, a) || on(c, d, b) || on(a, b, c) || on(a, b, d)
+}
+
+/// Rings overlap (boundaries intersect or one lies inside the other).
+pub fn rings_overlap(a: &[Pt], b: &[Pt]) -> bool {
+    let (ba, bb) = (bbox(a), bbox(b));
+    if ba[2] < bb[0] || bb[2] < ba[0] || ba[3] < bb[1] || bb[3] < ba[1] {
+        return false;
+    }
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            if segs_cross(a[i], a[(i + 1) % a.len()], b[j], b[(j + 1) % b.len()]) {
+                return true;
+            }
+        }
+    }
+    in_ring(a[0], b) || in_ring(b[0], a)
+}
+
+/// Distance between rings (0 if they overlap).
+pub fn rings_dist(a: &[Pt], b: &[Pt]) -> f64 {
+    if rings_overlap(a, b) {
+        return 0.0;
+    }
+    let d1 = a.iter().map(|&p| ring_dist(p, b)).fold(f64::INFINITY, f64::min);
+    let d2 = b.iter().map(|&p| ring_dist(p, a)).fold(f64::INFINITY, f64::min);
+    d1.min(d2)
+}
+
+/// Rotation about c by deg degrees in the KiCad sense (counterclockwise on screen, y axis down).
+pub fn rotate_kicad(p: Pt, c: Pt, deg: f64) -> Pt {
+    let (s, co) = deg.to_radians().sin_cos();
+    let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+    [c[0] + dx * co + dy * s, c[1] - dx * s + dy * co]
+}

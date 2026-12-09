@@ -1,0 +1,2400 @@
+//! Topological routing on a triangulation.
+//!
+//! A trace is a sequence of crossings of triangulation edges on a layer, from vertex to vertex
+//! (pad centers, vias). On an edge only the order of traces matters (key in (0, 1) along the edge),
+//! not the coordinate: geometry is computed later. Inside a triangle a trace is a chord between points
+//! of its boundary; chords of different nets must not cross.
+//!
+//! Negotiation as in PathFinder: chord crossings and edge overuse are allowed with a penalty, nets with
+//! conflicts are ripped up and rerouted with a grown penalty history. Phases: signals until
+//! convergence; pour nets (those that have a zone) as traces through what is left, moves inside their own
+//! zone are cheap; if conflicts remain, negotiation among only the nets involved in them.
+//!
+//! Router state is cheap to clone (the mesh is shared, `Arc`), so placement variants can be
+//! evaluated in parallel.
+
+use crate::board::{Board, Pt};
+use crate::geom::*;
+use crate::mesh::{Kind, Mesh};
+use crate::rules::{Clr, It};
+use std::cmp::Ordering;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::BinaryHeap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum S {
+    /// at a vertex; `ready`: may leave along the layer (otherwise we just arrived along the layer)
+    V { l: u8, v: u32, ready: bool },
+    /// cross edge e with key `key` (f64 bits) and enter triangle t
+    E { l: u8, e: u32, key: u64, t: u32 },
+}
+
+impl S {
+    fn layer(&self) -> usize {
+        match *self {
+            S::V { l, .. } | S::E { l, .. } => l as usize,
+        }
+    }
+}
+
+fn key_f(k: u64) -> f64 {
+    f64::from_bits(k)
+}
+
+fn between(x: f64, a: f64, b: f64) -> bool {
+    let d = (b - a).rem_euclid(3.0);
+    let y = (x - a).rem_euclid(3.0);
+    1e-12 < y && y < d - 1e-12
+}
+
+fn same(a: f64, b: f64) -> bool {
+    ((a - b + 1.5).rem_euclid(3.0) - 1.5).abs() < 1e-12
+}
+
+pub fn chords_cross(p1: f64, p2: f64, q1: f64, q2: f64) -> bool {
+    if same(p1, q1) || same(p1, q2) || same(p2, q1) || same(p2, q2) {
+        return false;
+    }
+    between(q1, p1, p2) != between(q2, p1, p2)
+}
+
+/// Critical cut (Leiserson–Maley): a straight segment between two vertices of a layer that touches no
+/// pads or other vertices. Everything traces must pass through it has to fit into its length minus
+/// the end cores. Mesh edges are cuts too and are checked by `overflow`; here are the rest.
+pub struct Cut {
+    pub l: u8,
+    pub u: u32,
+    pub v: u32,
+    pub len: f64,
+    /// corridor: (triangle, entry, exit) — segment coordinates on the triangle boundary
+    pub steps: Vec<(u32, f64, f64)>,
+    /// one widest trace fits even with the largest end cores — an empty cut cannot overflow
+    pub empty_safe: bool,
+}
+
+#[derive(Default)]
+pub struct CutSet {
+    pub cuts: Vec<Cut>,
+    /// cuts through a layer triangle: by_tri[l * nt + t]
+    by_tri: Vec<Vec<u32>>,
+    /// cuts with an end at a vertex (any layer): by_vert[v]
+    by_vert: Vec<Vec<u32>>,
+}
+
+fn cr2(o: Pt, p: Pt, q: Pt) -> f64 {
+    (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+}
+
+/// Corridor of the straight segment u→v through triangles, no longer than kmax. None: the segment touches
+/// a vertex, a pad (`blocked`) or leaves the board.
+fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -> bool, thru: &dyn Fn(usize) -> bool) -> Option<Vec<(u32, f64, f64)>> {
+    let (pu, pv) = (m.xy[u], m.xy[v]);
+    let len = dist(pu, pv);
+    let eps = 1e-6 * len;
+    // side of a vertex relative to line u→v (signed distance); the cut passes straight through a via site
+    // on the line itself (traces do not go through an empty site — a shift to either side gives the
+    // same contents; one occupied by a via is covered by the cuts up to it), as if slightly left; same for
+    // a point that is empty on this layer forever (a pad vertex of another layer) — `thru`
+    let side_v = |w: usize| {
+        let s = cr2(pu, pv, m.xy[w]) / len;
+        if s.abs() <= eps && thru(w) { 2.0 * eps } else { s }
+    };
+    // point on an edge; slightly offset: crossing keys are binary fractions (0.5, 0.25…), and a cut along
+    // a diagonal of the site grid crosses an edge exactly in the middle — a chord ending at the same point
+    // would be counted in neither of the two triangles (the net would pass through the cut)
+    let bpar = |a: usize, b: usize| {
+        let (sa, sb) = (side_v(a), side_v(b));
+        (sa / (sa - sb) + 3.1e-7).min(1.0 - 1e-9)
+    };
+    let mut steps = Vec::new();
+    // first triangle: ray u→v between the two other vertices
+    let mut cur = None;
+    for &t in &m.vert_tris[u] {
+        let i = m.tris[t].iter().position(|&x| x == u).unwrap();
+        let (a, b) = (m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]);
+        let (sa, sb) = (side_v(a), side_v(b));
+        // counterclockwise triangle: a to the right of the ray (sa<0), b to the left (sb>0)
+        if sa.abs() <= eps && dot2(pu, pv, m.xy[a]) > 0.0 || sb.abs() <= eps && dot2(pu, pv, m.xy[b]) > 0.0 {
+            return None; // the ray runs along an edge — through a vertex
+        }
+        if sa < 0.0 && sb > 0.0 {
+            if blocked(t) {
+                return None;
+            }
+            let f = bpar(a, b);
+            steps.push((t as u32, i as f64, ((i + 1) % 3) as f64 + f));
+            cur = Some((t, m.tri_edges[t][(i + 1) % 3], f));
+            break;
+        }
+    }
+    let (mut t, mut e, mut f) = cur?;
+    loop {
+        if steps.len() >= kmax {
+            return None;
+        }
+        let t2 = m.other_tri(e, t)?;
+        if blocked(t2) {
+            return None;
+        }
+        let j = m.tri_edges[t2].iter().position(|&x| x == e).unwrap();
+        // in t2 the edge runs the opposite way
+        let cin = j as f64 + (1.0 - f);
+        let w = m.tris[t2][(j + 2) % 3];
+        if w == v {
+            steps.push((t2 as u32, cin, ((j + 2) % 3) as f64));
+            return Some(steps);
+        }
+        let sw = side_v(w);
+        if sw.abs() <= eps {
+            return None;
+        }
+        let a = m.tris[t2][(j + 1) % 3];
+        // exit through the edge whose ends are on opposite sides of the line
+        let k = if (sw > 0.0) == (side_v(a) > 0.0) { (j + 2) % 3 } else { (j + 1) % 3 };
+        let fk = bpar(m.tris[t2][k], m.tris[t2][(k + 1) % 3]);
+        steps.push((t2 as u32, cin, k as f64 + fk));
+        t = t2;
+        e = m.tri_edges[t2][k];
+        f = fk;
+    }
+}
+
+/// Cost of one unit of cut history, mm of path (RB_HIST_UNIT, default 1).
+fn hist_unit() -> f64 {
+    static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("RB_HIST_UNIT").ok().and_then(|x| x.parse().ok()).unwrap_or(1.0))
+}
+
+fn dot2(o: Pt, p: Pt, q: Pt) -> f64 {
+    (p[0] - o[0]) * (q[0] - o[0]) + (p[1] - o[1]) * (q[1] - o[1])
+}
+
+#[derive(Clone)]
+pub struct Params {
+    pub via_cost: f64,
+    pub pour_discount: f64,
+    pub pour_via_factor: f64,
+    pub iters: usize,
+    pub search_limit: usize,
+    /// edge capacity margin, mm: traces need this much more room (for placement evaluation —
+    /// the per-edge capacity model is optimistic near dense packages)
+    pub cap_margin: f64,
+}
+
+/// Routing state for returning to the best negotiation iteration
+struct Snapshot {
+    crossings: Vec<Vec<(f64, u32)>>,
+    chords: Vec<Vec<(u32, f64, f64)>>,
+    vias: Vec<Option<u32>>,
+    paths: Vec<Vec<Vec<S>>>,
+    path_tris: Vec<Vec<Vec<Option<u32>>>>,
+    cut_need: Vec<f64>,
+    cut_free: Vec<f64>,
+    cut_nets: Vec<Vec<u32>>,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0 }
+    }
+}
+
+/// See [`Router::chord_index`].
+pub type ChordIdx = HashMap<(usize, usize, usize), Vec<(usize, usize, f64, f64)>>;
+
+#[derive(Clone)]
+pub struct Router {
+    pub m: Arc<Mesh>,
+    pub p: Params,
+    nl: usize,
+    /// routing order: signals by size, then pour nets
+    pub nets: Vec<usize>,
+    pub pour: Vec<bool>,
+    pub width: Vec<f64>,
+    pub via_d: Vec<f64>,
+    /// pairwise clearances from the board rules
+    pub clr: Clr,
+    /// router net → column of the clearance tables
+    cn: Vec<usize>,
+    net_pads: Vec<Vec<usize>>,
+    pour_tris: HashMap<(usize, usize), Arc<Vec<bool>>>,
+    crossings: Vec<Vec<(f64, u32)>>,
+    chords: Vec<Vec<(u32, f64, f64)>>,
+    pub vias: Vec<Option<u32>>,
+    pub paths: Vec<Vec<Vec<S>>>,
+    /// triangle of the chord between adjacent path states (None: a layer change)
+    path_tris: Vec<Vec<Vec<Option<u32>>>>,
+    /// nets whose paths were carried over from the parent routing (`warm`) — leave them in the first iteration
+    warm_clean: HashSet<usize>,
+    hist_t: Vec<f64>,
+    hist_e: Vec<f64>,
+    p_cross: f64,
+    p_over: f64,
+    pour_via_cost: f64,
+    /// nets the last `run` failed to route
+    pub failed: HashSet<usize>,
+    /// abort negotiation if the optimistic lower bound of the cost (no conflicts) is not better than
+    /// this threshold — the candidate cannot win anyway (placement evaluation)
+    pub abort_above: Option<f64>,
+    /// negotiation was aborted by `abort_above`
+    pub aborted: bool,
+    /// neck-down: zones (courtyard ring, minimum width), zones of each vertex and net (where the net
+    /// has a pad, it may be necked down there)
+    pub neck_zones: Vec<(Vec<Pt>, f64)>,
+    vzone: Vec<Vec<u32>>,
+    pub net_zones: Vec<Vec<u32>>,
+    /// which nets have neck-down enabled (geometry enables it only where it is needed to avoid violations);
+    /// None: all nets where it is allowed (topology computes capacity with neck-down)
+    pub neck_on: Option<Vec<bool>>,
+    /// at a via site: nearby pads (mesh index, distance to the ring) and nearby sites
+    site_pads: Vec<Vec<(u32, f32)>>,
+    site_nb: Vec<Vec<(u32, f32)>>,
+    /// critical cuts (shared between clones) and their current contents: nets in order from u to v
+    /// (adjacent ones of the same net merged), required width and free length
+    pub cutset: Arc<CutSet>,
+    cut_nets: Vec<Vec<u32>>,
+    cut_need: Vec<f64>,
+    cut_free: Vec<f64>,
+    hist_c: Vec<f64>,
+}
+
+pub struct Conflicts {
+    pub tris: Vec<(usize, usize)>,
+    pub edges: Vec<(usize, usize)>,
+    pub cuts: Vec<usize>,
+    pub nets: HashSet<usize>,
+}
+
+impl Conflicts {
+    pub fn is_empty(&self) -> bool {
+        self.tris.is_empty() && self.edges.is_empty() && self.cuts.is_empty()
+    }
+}
+
+/// A* lookup table: state → (best cost, where we came from).
+type Scratch = HashMap<S, (f64, Option<(S, Option<usize>)>)>;
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(HashMap::default());
+}
+
+#[derive(PartialEq)]
+struct Item {
+    f: f64,
+    g: f64,
+    s: S,
+}
+impl Eq for Item {}
+impl Ord for Item {
+    fn cmp(&self, o: &Self) -> Ordering {
+        o.f.total_cmp(&self.f)
+    }
+}
+impl PartialOrd for Item {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Router {
+    pub fn new(m: Arc<Mesh>, b: &Board, p: Params) -> Router {
+        let nn = m.net_names.len();
+        let nl = m.layers.len();
+        let mut net_pads = vec![Vec::new(); nn];
+        for pad in &m.pads {
+            if let Some(n) = pad.net {
+                net_pads[n].push(pad.id);
+            }
+        }
+        let mut pour = vec![false; nn];
+        for z in &b.zones {
+            if let Some(n) = m.net_id(&z.net) {
+                pour[n] = true;
+            }
+        }
+        let clr = Clr::from_board(b);
+        let cn: Vec<usize> = m.net_names.iter().map(|n| clr.net(n)).collect();
+        let (mut width, mut via_d) = (vec![0.3; nn], vec![0.6; nn]);
+        let neck = b.classes.values().map(|c| c.track_width).fold(f64::INFINITY, f64::min);
+        for (n, name) in m.net_names.iter().enumerate() {
+            if let Some(c) = b.nets.get(name).and_then(|i| b.classes.get(&i.class)) {
+                width[n] = c.track_width;
+                via_d[n] = c.via_diameter;
+            }
+            if pour[n] {
+                // a pour net necks down to the narrowest class width: the main current flows through the polygon
+                width[n] = width[n].min(neck);
+            }
+        }
+        // neck-down by width rules: footprint courtyards matching a pattern
+        let mut neck_zones: Vec<(Vec<Pt>, f64)> = Vec::new();
+        let mut net_zones: Vec<Vec<u32>> = vec![Vec::new(); nn];
+        for rule in &b.width_rules {
+            for fp in b.footprints.iter().filter(|f| glob(&rule.courtyard, &f.reference)) {
+                for poly in &fp.courtyard {
+                    let z = neck_zones.len() as u32;
+                    neck_zones.push((poly[0].clone(), rule.min));
+                    for &pi in &fp.pads {
+                        if let Some(n) = m.net_id(&b.pads[pi].net) {
+                            let of_rule = rule.nets.as_ref().is_none_or(|v| v.iter().any(|x| *x == b.pads[pi].net));
+                            if of_rule && rule.min < width[n] && !net_zones[n].contains(&z) {
+                                net_zones[n].push(z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let vzone: Vec<Vec<u32>> = m
+            .xy
+            .iter()
+            .map(|&p| (0..neck_zones.len() as u32).filter(|&z| crate::geom::in_ring(p, &neck_zones[z as usize].0)).collect())
+            .collect();
+        let size = |n: usize| {
+            let pts: Vec<Pt> = net_pads[n].iter().map(|&p| m.xy[m.pads[p].center]).collect();
+            let b = bbox(&pts);
+            (b[2] - b[0]) + (b[3] - b[1])
+        };
+        let routable: Vec<usize> = (0..nn)
+            .filter(|&n| !m.net_names[n].starts_with("unconnected") && net_pads[n].len() >= 2)
+            .collect();
+        let mut sig: Vec<usize> = routable.iter().copied().filter(|&n| !pour[n]).collect();
+        let mut pr: Vec<usize> = routable.iter().copied().filter(|&n| pour[n]).collect();
+        sig.sort_by(|&a, &b| size(a).total_cmp(&size(b)));
+        pr.sort_by(|&a, &b| size(a).total_cmp(&size(b)));
+        let nets = [sig, pr].concat();
+
+        // triangles inside the zone of their own net
+        let cent: Vec<Pt> = (0..m.tris.len()).map(|t| m.tri_centroid(t)).collect();
+        let mut pour_tris: HashMap<(usize, usize), Vec<bool>> = HashMap::default();
+        for z in &b.zones {
+            let Some(n) = m.net_id(&z.net) else { continue };
+            for poly in &z.poly {
+                let inside: Vec<bool> = cent.iter().map(|&c| in_poly(c, poly)).collect();
+                for ln in &z.layers {
+                    if let Some(l) = m.layers.iter().position(|x| x == ln) {
+                        let v = pour_tris.entry((n, l)).or_insert_with(|| vec![false; cent.len()]);
+                        for (a, &b) in v.iter_mut().zip(&inside) {
+                            *a |= b;
+                        }
+                    }
+                }
+            }
+        }
+        let ne = m.edges.len();
+        let nt = m.tris.len();
+        let nv = m.xy.len();
+        let pour_via_cost = p.via_cost * p.pour_via_factor;
+        let mut r = Router {
+            p,
+            nl,
+            nets,
+            pour,
+            width,
+            via_d,
+            clr,
+            cn,
+            net_pads,
+            pour_tris: pour_tris.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+            crossings: vec![Vec::new(); nl * ne],
+            chords: vec![Vec::new(); nl * nt],
+            vias: vec![None; nv],
+            paths: vec![Vec::new(); nn],
+            path_tris: vec![Vec::new(); nn],
+            warm_clean: HashSet::default(),
+            hist_t: vec![0.0; nl * nt],
+            hist_e: vec![0.0; nl * ne],
+            p_cross: 4.0,
+            p_over: 2.0,
+            pour_via_cost,
+            failed: HashSet::default(),
+            abort_above: None,
+            aborted: false,
+            neck_zones,
+            vzone,
+            net_zones,
+            neck_on: None,
+            site_pads: Vec::new(),
+            site_nb: Vec::new(),
+            m,
+            cutset: Arc::new(CutSet::default()),
+            cut_nets: Vec::new(),
+            cut_need: Vec::new(),
+            cut_free: Vec::new(),
+            hist_c: Vec::new(),
+        };
+        r.build_cuts();
+        r.build_site_near();
+        r
+    }
+
+    /// Critical cuts between potential obstacles of each layer, no longer than RB_CUT_R (5 mm);
+    /// cuts pass straight through empty points on the line. Cut uv is not needed if cuts uw and wv cover it, via a vertex w
+    /// of its corridor: everything crossing uv crosses uw or wv, and the stack of uv equals their sum plus
+    /// one clearance — so with |uw| + |wv| − 2·core(w) + CLR ≤ |uv|, safety of uw and wv implies
+    /// safety of uv. The core of w is the smallest for any trace (`core_min`: for a pad with a net and a via
+    /// site it is 0 — traces may end there, and the inequality through w does not hold for them).
+    /// Via site neighbourhood: pads and sites closer than SITE_REACH (for via clearance checks).
+    fn build_site_near(&mut self) {
+        const SITE_REACH: f64 = 2.0;
+        let m = self.m.clone();
+        let nv = m.xy.len();
+        let cell = SITE_REACH;
+        let key = |p: Pt| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+        let mut sites: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for v in 0..nv {
+            if m.kind[v] == Kind::Site {
+                sites.entry(key(m.xy[v])).or_default().push(v);
+            }
+        }
+        let mut pads: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for (i, p) in m.pads.iter().enumerate() {
+            let (a, b) = (key([p.bbox[0] - SITE_REACH, p.bbox[1] - SITE_REACH]), key([p.bbox[2] + SITE_REACH, p.bbox[3] + SITE_REACH]));
+            for x in a.0..=b.0 {
+                for y in a.1..=b.1 {
+                    pads.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+        self.site_pads = vec![Vec::new(); nv];
+        self.site_nb = vec![Vec::new(); nv];
+        for v in 0..nv {
+            if m.kind[v] != Kind::Site {
+                continue;
+            }
+            let c = m.xy[v];
+            let k = key(c);
+            for &i in pads.get(&k).into_iter().flatten() {
+                let d = crate::geom::ring_dist(c, &m.pads[i].ring);
+                if d < SITE_REACH {
+                    self.site_pads[v].push((i as u32, d as f32));
+                }
+            }
+            for x in k.0 - 1..=k.0 + 1 {
+                for y in k.1 - 1..=k.1 + 1 {
+                    for &w in sites.get(&(x, y)).into_iter().flatten() {
+                        let d = dist(c, m.xy[w]);
+                        if w != v && d < SITE_REACH {
+                            self.site_nb[v].push((w as u32, d as f32));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Can a via of net `net` be placed at site v: no closer than the rule clearance to foreign pads (on all
+    /// their layers) and to vias of foreign nets at neighbouring sites.
+    fn site_ok(&self, v: usize, net: usize) -> bool {
+        if self.site_pads.is_empty() {
+            return true;
+        }
+        // copper at the via: the via circle or the end of the connecting trace, whichever is wider
+        let cu = |n: usize, w: usize| (self.via_d[n] / 2.0).max(self.w_at(n, w) / 2.0);
+        let r = cu(net, v);
+        for &(i, d) in &self.site_pads[v] {
+            let p = &self.m.pads[i as usize];
+            if p.net == Some(net) {
+                continue;
+            }
+            for l in 0..self.nl {
+                if p.on(l) && (d as f64) < r + p.sag + self.clr.pad(l, p.src, It::Via, self.cn[net]) - 1e-6 {
+                    return false;
+                }
+            }
+        }
+        // a foreign trace circling the site (its spoke crossings span more than half a turn):
+        // a via inside its loop would turn it into a hairpin around the via
+        if self.wrapped_by_other(v, net) {
+            return false;
+        }
+        for &(w, d) in &self.site_nb[v] {
+            if let Some(n) = self.vias[w as usize] {
+                let n = n as usize;
+                if n != net && (d as f64) < r + cu(n, w as usize) + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n])) - 1e-6 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Does a foreign net circle site v: the angle its path turns around v — from the point
+    /// before the star of v through the spoke crossings to the point after — exceeds π (on some layer).
+    /// A via inside a foreign loop is a hairpin around an obstacle.
+    fn wrapped_by_other(&self, v: usize, net: usize) -> bool {
+        let m = &self.m;
+        let c = m.xy[v];
+        let ang = |p: Pt| (p[1] - c[1]).atan2(p[0] - c[0]);
+        let mut nets: Vec<u32> = Vec::new();
+        for &t in &m.vert_tris[v] {
+            for &e in &m.tri_edges[t] {
+                if m.edges[e].contains(&v) {
+                    for l in 0..self.nl {
+                        for &(_, n) in &self.crossings[self.ie(l, e)] {
+                            if n as usize != net {
+                                nets.push(n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        nets.sort_unstable();
+        nets.dedup();
+        let pi = std::f64::consts::PI;
+        for n in nets {
+            for st in &self.paths[n as usize] {
+                let inc = |s: &S| matches!(*s, S::E { e, .. } if m.edges[e as usize].contains(&v));
+                let mut k = 1;
+                while k + 1 < st.len() {
+                    if !inc(&st[k]) {
+                        k += 1;
+                        continue;
+                    }
+                    let mut j = k;
+                    while j + 1 < st.len() && inc(&st[j + 1]) && st[j + 1].layer() == st[k].layer() {
+                        j += 1;
+                    }
+                    // turn: sum of angle increments over the points before, on the spokes, after
+                    let mut pts: Vec<Pt> = vec![self.pos(&st[k - 1])];
+                    pts.extend(st[k..=j].iter().map(|s| self.pos(s)));
+                    pts.push(self.pos(&st[j + 1]));
+                    let mut tot = 0.0;
+                    for w in pts.windows(2) {
+                        let mut d = ang(w[1]) - ang(w[0]);
+                        while d > pi {
+                            d -= 2.0 * pi;
+                        }
+                        while d < -pi {
+                            d += 2.0 * pi;
+                        }
+                        tot += d;
+                    }
+                    if tot.abs() > pi {
+                        return true;
+                    }
+                    k = j + 1;
+                }
+            }
+        }
+        false
+    }
+
+    fn build_cuts(&mut self) {
+        use rayon::prelude::*;
+        // a cut between two via sites — no longer than this (both must be occupied)
+        let site_pair: f64 = std::env::var("RB_SITE_PAIR").ok().and_then(|x| x.parse().ok()).unwrap_or(5.0);
+        let m = self.m.clone();
+        let (nl, nt, nv) = (self.nl, m.tris.len(), m.xy.len());
+        let this = &*self;
+        let maxw = self.width.iter().copied().fold(0.0, f64::max);
+        // cuts by distance (mm, RB_CUT_R) between potential obstacles — not by the number of
+        // triangles: through a grid of empty sites a cut is longer than any number of steps
+        let rcut: f64 = std::env::var("RB_CUT_R").ok().and_then(|x| x.parse().ok()).unwrap_or(5.0);
+        let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+        for v in 0..nv {
+            if m.kind[v] != Kind::Center {
+                let p = m.xy[v];
+                grid.entry(((p[0] / rcut).floor() as i64, (p[1] / rcut).floor() as i64)).or_default().push(v);
+            }
+        }
+        let grid = &grid;
+        let lists: Vec<Vec<Cut>> = (0..nl * nv)
+            .into_par_iter()
+            .map(|i| {
+                let (l, u) = (i / nv, i % nv);
+                let blocked = |t: usize| this.in_pad(t, l);
+                let mut near: Vec<usize> = Vec::new();
+                for &t in &m.vert_tris[u] {
+                    near.extend(m.tris[t]);
+                }
+                if m.kind[u] == Kind::Center {
+                    return Vec::new();
+                }
+                let mut out = Vec::new();
+                let pu = m.xy[u];
+                let key = |p: Pt| ((p[0] / rcut).floor() as i64, (p[1] / rcut).floor() as i64);
+                let k = key(pu);
+                let mut cand: Vec<usize> = Vec::new();
+                for x in k.0 - 1..=k.0 + 1 {
+                    for y in k.1 - 1..=k.1 + 1 {
+                        for &v in grid.get(&(x, y)).into_iter().flatten() {
+                            if v > u && !near.contains(&v) && dist(pu, m.xy[v]) <= rcut {
+                                cand.push(v);
+                            }
+                        }
+                    }
+                }
+                cand.sort_unstable();
+                // an end that never becomes an obstacle on this layer (a pad vertex of
+                // another layer) is not needed by the cut; two via sites — only when close
+                let never = |w: usize| m.kind[w] == Kind::Pad && {
+                    let g = m.group_of[m.owner[w].unwrap()];
+                    !m.groups[g].iter().any(|&p| m.pads[p].on(l))
+                };
+                if never(u) {
+                    return Vec::new();
+                }
+                let thru = |w: usize| m.kind[w] == Kind::Site || never(w) || m.kind[w] == Kind::Center && !m.pads[m.owner[w].unwrap()].on(l);
+                for v in cand {
+                    if never(v) || m.kind[u] == Kind::Site && m.kind[v] == Kind::Site && dist(pu, m.xy[v]) > site_pair {
+                        continue;
+                    }
+                    let Some(steps) = walk_cut(&m, u, v, 10_000, &blocked, &thru) else { continue };
+                    let len = dist(pu, m.xy[v]);
+                    let covered = steps.iter().flat_map(|s| m.tris[s.0 as usize]).any(|w| {
+                        w != u && w != v && dist(pu, m.xy[w]) + dist(m.xy[w], m.xy[v]) - 2.0 * this.core_min(w, l) + this.clr.max_ww <= len + 1e-9
+                    });
+                    if !covered {
+                        let empty_safe = len - this.core_max(u, l) - this.core_max(v, l) > maxw;
+                        out.push(Cut { l: l as u8, u: u as u32, v: v as u32, len, steps, empty_safe });
+                    }
+                }
+                out
+            })
+            .collect();
+        let cuts: Vec<Cut> = lists.into_iter().flatten().collect();
+        let mut by_tri = vec![Vec::new(); nl * nt];
+        for (ci, c) in cuts.iter().enumerate() {
+            for s in &c.steps {
+                by_tri[c.l as usize * nt + s.0 as usize].push(ci as u32);
+            }
+        }
+        let n = cuts.len();
+        if std::env::var("RB_DEBUG_CUTS").is_ok() {
+            eprintln!("cuts: {n} (r {rcut} mm)");
+        }
+        let mut by_vert = vec![Vec::new(); self.m.xy.len()];
+        for (ci, c) in cuts.iter().enumerate() {
+            by_vert[c.u as usize].push(ci as u32);
+            by_vert[c.v as usize].push(ci as u32);
+        }
+        self.cutset = Arc::new(CutSet { cuts, by_tri, by_vert });
+        self.cut_nets = vec![Vec::new(); n];
+        self.cut_need = vec![0.0; n];
+        self.cut_free = vec![0.0; n];
+        self.hist_c = vec![0.0; n];
+    }
+
+    /// Point on a triangle boundary by coordinate (edge index + fraction).
+    fn bpt(&self, t: usize, c: f64) -> Pt {
+        let i = (c.floor() as usize).min(2);
+        let tr = self.m.tris[t];
+        lerp(self.m.xy[tr[i]], self.m.xy[tr[(i + 1) % 3]], c - i as f64)
+    }
+
+    /// Recompute the cut contents: chords crossing its segment in each corridor triangle,
+    /// in order from u (chords of different nets do not cross — ordering by the intersection point
+    /// of the straight chords is consistent).
+    fn refresh_cut(&mut self, ci: usize) {
+        let cs = self.cutset.clone();
+        let c = &cs.cuts[ci];
+        let (nets, need, free) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.len, &c.steps);
+        self.cut_nets[ci] = nets;
+        self.cut_need[ci] = need;
+        self.cut_free[ci] = free;
+    }
+
+    /// Cut contents: nets in order from u, required room, free room.
+    fn cut_content(&self, l: usize, u: usize, v: usize, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64) {
+        let (pu, pv) = (self.m.xy[u], self.m.xy[v]);
+        let d2 = len * len;
+        let mut xs: Vec<(f64, u32)> = Vec::new();
+        for &(t, cin, cout) in steps {
+            let t = t as usize;
+            for &(n, a, b) in &self.chords[self.it(l, t)] {
+                if !chords_cross(a, b, cin, cout) {
+                    continue;
+                }
+                let (p, q) = (self.bpt(t, a), self.bpt(t, b));
+                let (sp, sq) = (cr2(pu, pv, p), cr2(pu, pv, q));
+                let x = if (sp - sq).abs() > 1e-15 { lerp(p, q, sp / (sp - sq)) } else { lerp(p, q, 0.5) };
+                xs.push((dot2(pu, pv, x) / d2, n));
+            }
+        }
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        xs.dedup_by(|a, b| a.1 == b.1);
+        let nets: Vec<u32> = xs.into_iter().map(|x| x.1).collect();
+        let (need, free) = if nets.is_empty() {
+            (0.0, len)
+        } else {
+            let need = nets.iter().map(|&n| self.w_at(n as usize, u).min(self.w_at(n as usize, v))).sum::<f64>() + self.spacing(l, nets.iter().map(|&n| n as usize)) + self.p.cap_margin;
+            let free = len - self.vclr_for(u, l, nets[0] as usize) - self.vclr_for(v, l, nets[nets.len() - 1] as usize);
+            (need, free)
+        };
+        (nets, need, free)
+    }
+
+    /// Stack on the ray from vertex c to point o in the topology — the same picture as for cuts: nets of
+    /// the chords the ray crosses, in order from c — up to the chord of our pass at o (`own`:
+    /// triangle → its chords). If our own chord is not met within lim — the chords up to o.
+    pub fn ray_stack(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx) -> Vec<usize> {
+        let m = &self.m;
+        let pc = m.xy[c];
+        let len = dist(pc, o);
+        if len < 1e-12 {
+            return Vec::new();
+        }
+        let d = [(o[0] - pc[0]) / len, (o[1] - pc[1]) / len];
+        let side = |p: Pt| d[0] * (p[1] - pc[1]) - d[1] * (p[0] - pc[0]);
+        // intersection of the ray with segment pq: (s along the ray, u along pq)
+        let hit = |p: Pt, q: Pt| -> Option<(f64, f64)> {
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let den = d[0] * e[1] - d[1] * e[0];
+            if den.abs() < 1e-15 {
+                return None;
+            }
+            let w = [p[0] - pc[0], p[1] - pc[1]];
+            Some(((w[0] * e[1] - w[1] * e[0]) / den, (w[0] * d[1] - w[1] * d[0]) / den))
+        };
+        // first triangle: ray direction between the two other vertices
+        let mut t = None;
+        for &tt in &m.vert_tris[c] {
+            let i = m.tris[tt].iter().position(|&x| x == c).unwrap();
+            let (a, b) = (m.xy[m.tris[tt][(i + 1) % 3]], m.xy[m.tris[tt][(i + 2) % 3]]);
+            if side(a) <= 0.0 && side(b) >= 0.0 && (dot2(pc, [pc[0] + d[0], pc[1] + d[1]], a) > 0.0 || dot2(pc, [pc[0] + d[0], pc[1] + d[1]], b) > 0.0) {
+                t = Some(tt);
+                break;
+            }
+        }
+        let Some(mut t) = t else { return Vec::new() };
+        let mut xs: Vec<(f64, u32, bool)> = Vec::new();
+        let mut xt: Vec<(usize, f64, f64)> = Vec::new(); // triangle and chord of each crossing
+        let mut s_in = 0.0;
+        for _ in 0..400 {
+            let mine = own.get(&t);
+            for &(n, a, b) in &self.chords[self.it(l, t)] {
+                let (p, q) = (self.bpt(t, a), self.bpt(t, b));
+                let Some((sx, u)) = hit(p, q) else { continue };
+                if sx <= 1e-9 || !(-1e-9..=1.0 + 1e-9).contains(&u) {
+                    continue;
+                }
+                let is_own = mine.is_some_and(|v| v.iter().any(|&(x, y)| (same(x, a) && same(y, b)) || (same(x, b) && same(y, a))));
+                xs.push((sx, n, is_own));
+                xt.push((t, a, b));
+            }
+            // exit: the next intersection of the ray with the triangle edges
+            let mut best: Option<(f64, usize, f64)> = None;
+            for i in 0..3 {
+                let (p, q) = (m.xy[m.tris[t][i]], m.xy[m.tris[t][(i + 1) % 3]]);
+                if let Some((sx, u)) = hit(p, q) {
+                    if (-1e-9..=1.0 + 1e-9).contains(&u) && sx > s_in + 1e-12 && best.is_none_or(|b| sx > b.0) {
+                        best = Some((sx, i, u));
+                    }
+                }
+            }
+            let Some((sx, i, u)) = best else { break };
+            // beyond o — only up to the first own chord
+            if sx > lim || sx > len && xs.iter().any(|x| x.2 && x.0 > len) {
+                break;
+            }
+            // ray through a vertex (via sites form a grid, the ray runs along a grid row): next is the
+            // triangle of the vertex fan the ray looks into, not the neighbour across the edge
+            let w = if u < 1e-7 { Some(m.tris[t][i]) } else if u > 1.0 - 1e-7 { Some(m.tris[t][(i + 1) % 3]) } else { None };
+            let t2 = match w {
+                Some(w) => {
+                    let pw = m.xy[w];
+                    let fwd = |p: Pt| (p[0] - pw[0]) * d[0] + (p[1] - pw[1]) * d[1] > 1e-12;
+                    m.vert_tris[w].iter().copied().find(|&tt| {
+                        let k = m.tris[tt].iter().position(|&x| x == w).unwrap();
+                        let (a, b) = (m.xy[m.tris[tt][(k + 1) % 3]], m.xy[m.tris[tt][(k + 2) % 3]]);
+                        side(a) <= 1e-12 && side(b) >= -1e-12 && (fwd(a) || fwd(b))
+                    })
+                }
+                None => m.other_tri(m.tri_edges[t][i], t),
+            };
+            let Some(t2) = t2 else { break };
+            s_in = sx;
+            t = t2;
+        }
+        let mut ord: Vec<usize> = (0..xs.len()).collect();
+        ord.sort_by(|&a, &b| xs[a].0.total_cmp(&xs[b].0));
+        let xt: Vec<(usize, f64, f64)> = ord.iter().map(|&i| xt[i]).collect();
+        let mut xs: Vec<(f64, u32, bool)> = ord.iter().map(|&i| xs[i]).collect();
+        self.drop_bigons(l, pc, d, &mut xs, &xt, idx);
+        if std::env::var("RB_DEBUG_RAY").is_ok() {
+            eprintln!("    ray v{c} len {len:.3}: {:?}", xs.iter().map(|x| format!("{:.3} {}{}", x.0, m.net_names[x.1 as usize], if x.2 { "*" } else { "" })).collect::<Vec<_>>());
+        }
+        // own chord of this site — the one nearest to o along the ray (the pass may cross the ray more than
+        // once: a hairpin); earlier own chords — own net in the stack
+        let stop = xs.iter().enumerate().filter(|x| x.1 .2).min_by(|a, b| (a.1 .0 - len).abs().total_cmp(&(b.1 .0 - len).abs())).map(|x| x.0);
+        let end = match stop {
+            Some(k) => k,
+            None => xs.iter().position(|x| x.0 > len).unwrap_or(xs.len()),
+        };
+        xs[..end].iter().map(|x| x.1 as usize).collect()
+    }
+
+    /// Chord index: (layer, triangle, net) → (path, window k, chord start, chord end) — for
+    /// [`Router::ray_stack`]; built before geometry (paths do not change then).
+    pub fn chord_index(&self) -> ChordIdx {
+        let mut idx: ChordIdx = HashMap::default();
+        for (n, ps) in self.paths.iter().enumerate() {
+            for (pi, st) in ps.iter().enumerate() {
+                for k in 0..st.len().saturating_sub(1) {
+                    if let Some(t) = self.path_tris[n][pi][k] {
+                        let t = t as usize;
+                        let (c0, c1) = (self.coord(t, &st[k]), self.coord(t, &st[k + 1]));
+                        idx.entry((st[k].layer(), t, n)).or_default().push((pi, k, c0, c1));
+                    }
+                }
+            }
+        }
+        idx
+    }
+
+    /// Minimum number of path crossings with the ray: a pair of crossings of one net, consecutive along it,
+    /// between which the path and the ray segment enclose no obstacle (empty sites are not
+    /// obstacles), is contracted (a bigon). So loops are not counted twice; the order of the rest comes
+    /// from the topology. `xs` in order along the ray, `xt` — their triangles and chords.
+    fn drop_bigons(&self, l: usize, pc: Pt, d: Pt, xs: &mut Vec<(f64, u32, bool)>, xt: &[(usize, f64, f64)], idx: &ChordIdx) {
+        let m = &self.m;
+        let mut cnt: HashMap<u32, usize> = HashMap::default();
+        for x in xs.iter() {
+            *cnt.entry(x.1).or_default() += 1;
+        }
+        if cnt.values().all(|&c| c < 2) {
+            return;
+        }
+        // each crossing — (path, window k) of its net
+        let loc: Vec<Option<(usize, usize)>> = (0..xs.len())
+            .map(|i| {
+                let n = xs[i].1 as usize;
+                if cnt[&xs[i].1] < 2 {
+                    return None;
+                }
+                let (t, a, b) = xt[i];
+                idx.get(&(l, t, n)).and_then(|v| v.iter().find(|x| same(x.2, a) && same(x.3, b)).map(|x| (x.0, x.1)))
+            })
+            .collect();
+        let mut alive = vec![true; xs.len()];
+        let at = |s: f64| [pc[0] + d[0] * s, pc[1] + d[1] * s];
+        loop {
+            let mut changed = false;
+            for i in 0..xs.len() {
+                let Some((pi, ki)) = loc[i].filter(|_| alive[i] && !xs[i].2) else { continue };
+                let n = xs[i].1;
+                // the next crossing of the same net with the ray along the path
+                let next = (0..xs.len())
+                    .filter(|&j| j != i && alive[j] && !xs[j].2 && xs[j].1 == n && loc[j].is_some_and(|(pj, kj)| pj == pi && kj > ki))
+                    .min_by_key(|&j| loc[j].unwrap().1);
+                let Some(j) = next else { continue };
+                let kj = loc[j].unwrap().1;
+                let st = &self.paths[n as usize][pi];
+                // polygon: point on the ray, path between crossings, point on the ray
+                let mut poly: Vec<Pt> = vec![at(xs[i].0)];
+                poly.extend(st[ki + 1..=kj].iter().map(|s| self.pos(s)));
+                poly.push(at(xs[j].0));
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for p in &poly {
+                    x0 = x0.min(p[0]);
+                    y0 = y0.min(p[1]);
+                    x1 = x1.max(p[0]);
+                    y1 = y1.max(p[1]);
+                }
+                let inside = |p: Pt| {
+                    let mut c = false;
+                    for k in 0..poly.len() {
+                        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+                        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+                            c = !c;
+                        }
+                    }
+                    c
+                };
+                let blocked = m.verts_near(x0, y0, x1, y1).any(|w| {
+                    let p = m.xy[w];
+                    p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1 && !self.empty_pt(w, l) && inside(p)
+                });
+                if !blocked {
+                    alive[i] = false;
+                    alive[j] = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut k = 0;
+        xs.retain(|_| {
+            k += 1;
+            alive[k - 1]
+        });
+    }
+
+    /// Chords of a pass in triangles: (triangle, start, end) for path window number k.
+    pub(crate) fn path_chord(&self, net: usize, pi: usize, k: usize) -> Option<(usize, f64, f64)> {
+        let st = &self.paths[net][pi];
+        let t = self.path_tris[net][pi][k]? as usize;
+        Some((t, self.coord(t, &st[k]), self.coord(t, &st[k + 1])))
+    }
+
+    /// Diagnostics: all cuts of layer l between vertices at most maxlen apart whose segment
+    /// passes closer than r to point p — without the corridor limit and without dropping covered ones.
+    /// (margin, whether it is in the checked set, u, v, length, nets)
+    /// Edges near a point after negotiation: (u, v, empty ends, nets, overflow).
+    pub fn diag_edges(&self, l: usize, p: Pt, r: f64) -> Vec<(usize, usize, bool, bool, Vec<String>, f64)> {
+        let mut out = Vec::new();
+        for (e, &[a, b]) in self.m.edges.iter().enumerate() {
+            let mid = lerp(self.m.xy[a], self.m.xy[b], 0.5);
+            if dist(mid, p) > r {
+                continue;
+            }
+            let nets = self.crossings[self.ie(l, e)].iter().map(|c| self.m.net_names[c.1 as usize].clone()).collect();
+            out.push((a, b, self.empty_pt(a, l), self.empty_pt(b, l), nets, self.overflow(l, e, None)));
+        }
+        out
+    }
+
+    pub fn diag_cuts(&self, l: usize, p: Pt, r: f64, maxlen: f64) -> Vec<(f64, bool, usize, usize, f64, Vec<String>)> {
+        let m = &self.m;
+        let blocked = |t: usize| self.in_pad(t, l);
+        let near: Vec<usize> = (0..m.xy.len()).filter(|&v| dist(m.xy[v], p) <= maxlen).collect();
+        let have: HashSet<(usize, usize)> = self.cutset.cuts.iter().filter(|c| c.l as usize == l).map(|c| (c.u as usize, c.v as usize)).collect();
+        let mut out = Vec::new();
+        for (i, &u) in near.iter().enumerate() {
+            for &v in &near[i + 1..] {
+                let (a, b) = (m.xy[u], m.xy[v]);
+                let len = dist(a, b);
+                if len > maxlen || len < 1e-9 {
+                    continue;
+                }
+                let t = (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (len * len)).clamp(0.0, 1.0);
+                if dist(lerp(a, b, t), p) > r {
+                    continue;
+                }
+                let Some(steps) = walk_cut(m, u, v, 10_000, &blocked, &|w| m.kind[w] == Kind::Site) else { continue };
+                if steps.len() < 2 {
+                    continue; // mesh edge
+                }
+                let (nets, need, free) = self.cut_content(l, u, v, len, &steps);
+                if nets.is_empty() {
+                    continue;
+                }
+                let (lo, hi) = (u.min(v), u.max(v));
+                let covered = steps.iter().flat_map(|s| m.tris[s.0 as usize]).find(|&w| {
+                    w != u && w != v && dist(m.xy[u], m.xy[w]) + dist(m.xy[w], m.xy[v]) - 2.0 * self.vclr(w, l) + self.clr.max_ww <= len + 1e-9
+                });
+                let mut names: Vec<String> = nets.iter().map(|&n| m.net_names[n as usize].clone()).collect();
+                names.push(format!("steps {} covered_by {:?}", steps.len(), covered.map(|w| (w, m.xy[w]))));
+                out.push((free - need, have.contains(&(lo, hi)), u, v, len, names));
+            }
+        }
+        out.sort_by(|x, y| x.0.total_cmp(&y.0));
+        out
+    }
+
+    fn refresh_cuts_at(&mut self, lt: &[(usize, usize)]) {
+        let nt = self.m.tris.len();
+        let cs = self.cutset.clone();
+        let mut ids: Vec<u32> = lt.iter().flat_map(|&(l, t)| cs.by_tri[l * nt + t].iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for ci in ids {
+            self.refresh_cut(ci as usize);
+        }
+    }
+
+    /// Empty point on a layer: a via site without a via, a pad vertex, or a center where there is no
+    /// pad on this layer. Not an obstacle — cuts and edges with such an end do not constrain
+    /// (Leiserson–Maley: cuts only between obstacles; a via at a site makes it an obstacle).
+    pub(crate) fn empty_pt(&self, v: usize, l: usize) -> bool {
+        match self.m.kind[v] {
+            Kind::Site => self.vias[v].is_none(),
+            Kind::Pad => {
+                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l))
+            }
+            Kind::Center => !self.m.pads[self.m.owner[v].unwrap()].on(l),
+            Kind::Outline => false,
+        }
+    }
+
+    /// What the topology knows about vertex pair (u, v) of layer l: a mesh edge or a cut and its deficit.
+    /// Diagnostics for geometry squeezes.
+    pub fn pair_status(&self, l: usize, u: usize, v: usize) -> String {
+        let m = &self.m;
+        if let Some(&t) = m.vert_tris[u].iter().find(|&&t| m.tris[t].contains(&v)) {
+            let e = *m.tri_edges[t].iter().find(|&&e| m.edges[e].contains(&u) && m.edges[e].contains(&v)).unwrap();
+            let ns: Vec<String> = self.crossings[self.ie(l, e)].iter().map(|c| format!("{}:{:.2}/{:.2}", m.net_names[c.1 as usize], self.w_at(c.1 as usize, u), self.w_at(c.1 as usize, v))).collect();
+            return format!("edge over {:.3} len {:.3} clr {:.3}/{:.3} kinds {:?}/{:?} {:?}", self.overflow(l, e, None), m.elen[e], self.vclr(u, l), self.vclr(v, l), m.kind[u], m.kind[v], ns);
+        }
+        let (lo, hi) = (u.min(v), u.max(v));
+        match self.cutset.by_vert[lo].iter().map(|&c| c as usize).find(|&c| {
+            let k = &self.cutset.cuts[c];
+            k.l as usize == l && k.u as usize == lo && k.v as usize == hi
+        }) {
+            Some(ci) => {
+                let ns = &self.cut_nets[ci];
+                let full = ns.iter().map(|&n| self.width[n as usize]).sum::<f64>() + self.spacing(l, ns.iter().map(|&n| n as usize)) + self.p.cap_margin;
+                let names: Vec<String> = ns.iter().map(|&n| format!("{}:{:.2}/{:.2}/{:.2}", m.net_names[n as usize], self.width[n as usize], self.w_at(n as usize, lo), self.w_at(n as usize, hi))).collect();
+                let k = &self.cutset.cuts[ci];
+                let (fn_, fneed, ffree) = self.cut_content(l, lo, hi, k.len, &k.steps);
+                format!("cut over {:.3} need {:.3} full {:.3} free {:.3} n {} fresh n {} need {:.3} free {:.3} {:?}", self.cut_over(ci), self.cut_need[ci], full, self.cut_free[ci], ns.len(), fn_.len(), fneed, ffree, names)
+            }
+            None => format!("nocut len {:.3}", dist(m.xy[u], m.xy[v])),
+        }
+    }
+
+    /// Room deficit in a cut, mm (a single trace must fit too).
+    fn cut_over(&self, ci: usize) -> f64 {
+        let c = &self.cutset.cuts[ci];
+        if self.cut_nets[ci].is_empty() || self.empty_pt(c.u as usize, c.l as usize) || self.empty_pt(c.v as usize, c.l as usize) {
+            return 0.0;
+        }
+        (self.cut_need[ci] - self.cut_free[ci]).max(0.0)
+    }
+
+    /// Penalty of chord (c1, c2) of net `net` in triangle t for the cuts it overflows.
+    fn cut_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize) -> f64 {
+        let nt = self.m.tris.len();
+        let cs = &self.cutset;
+        let mut worst = 0.0f64;
+        let mut hist = 0.0f64;
+        for &ci in &cs.by_tri[l * nt + t] {
+            let ci = ci as usize;
+            let nets = &self.cut_nets[ci];
+            let c = &cs.cuts[ci];
+            if self.empty_pt(c.u as usize, l) || self.empty_pt(c.v as usize, l) {
+                continue;
+            }
+            // history (PathFinder): a cut that has been in conflict is expensive by itself — otherwise a net
+            // crossing a cut twice does not see its own overflow (its first pass is not recorded yet)
+            if self.hist_c[ci] > 0.0 {
+                if let Some(&(_, cin, cout)) = c.steps.iter().find(|s| s.0 as usize == t) {
+                    if chords_cross(c1, c2, cin, cout) {
+                        hist += self.hist_c[ci] * hist_unit();
+                    }
+                }
+            }
+            // margin larger than the trace width plus clearance — will not overflow
+            if nets.is_empty() {
+                if c.empty_safe {
+                    continue;
+                }
+                if c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] {
+                    continue;
+                }
+            } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + self.cw_max(l, net, &nets) {
+                continue;
+            }
+            let Some(&(_, cin, cout)) = c.steps.iter().find(|s| s.0 as usize == t) else { continue };
+            if !chords_cross(c1, c2, cin, cout) {
+                continue;
+            }
+            let over = if nets.contains(&(net as u32)) {
+                self.cut_over(ci)
+            } else if nets.is_empty() {
+                // a single trace must fit too
+                let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                (w - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
+            } else {
+                let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                (self.cut_need[ci] + w + self.cw_max(l, net, &nets) - self.cut_free[ci]).max(0.0)
+            };
+            if over > 0.0 {
+                worst = worst.max(self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5));
+            }
+        }
+        worst + hist
+    }
+
+    /// Current neck-down flags (a copy; None: all enabled).
+    pub fn clone_neck(&self, _n: usize) -> Vec<bool> {
+        self.neck_on.clone().unwrap_or_else(|| vec![true; self.width.len()])
+    }
+
+    /// Segment width for the given neck-down flags.
+    pub fn w_seg_with(&self, n: usize, a: Pt, b: Pt, on: &[bool]) -> f64 {
+        if self.net_zones[n].is_empty() || !on[n] {
+            return self.width[n];
+        }
+        let mut w = self.width[n];
+        for &z in &self.net_zones[n] {
+            let (ring, wm) = &self.neck_zones[z as usize];
+            if *wm < w && seg_touches_ring(a, b, ring) {
+                w = *wm;
+            }
+        }
+        w
+    }
+
+    /// Smallest net width over neck-down zones (with neck-down enabled), otherwise the working width.
+    pub fn w_min_net(&self, n: usize) -> f64 {
+        if !self.necked(n) {
+            return self.width[n];
+        }
+        self.net_zones[n].iter().map(|&z| self.neck_zones[z as usize].1).fold(self.width[n], f64::min)
+    }
+
+    fn necked(&self, n: usize) -> bool {
+        !self.net_zones[n].is_empty() && self.neck_on.as_ref().is_none_or(|v| v[n])
+    }
+
+    /// Net width at a vertex: in a neck-down zone where the net has a pad — the smallest.
+    pub fn w_at(&self, n: usize, v: usize) -> f64 {
+        let mut w = self.width[n];
+        if !self.necked(n) {
+            return w;
+        }
+        for z in &self.vzone[v] {
+            if self.net_zones[n].contains(z) {
+                w = w.min(self.neck_zones[*z as usize].1);
+            }
+        }
+        w
+    }
+
+    /// Net width at a point (same, via the zone rings).
+    pub fn w_pt(&self, n: usize, p: Pt) -> f64 {
+        let mut w = self.width[n];
+        if !self.necked(n) {
+            return w;
+        }
+        for &z in &self.net_zones[n] {
+            let (ring, wm) = &self.neck_zones[z as usize];
+            if *wm < w && crate::geom::in_ring(p, ring) {
+                w = *wm;
+            }
+        }
+        w
+    }
+
+    /// Width of a net segment per KiCad's `intersectsCourtyard` rule: a segment touching a neck-down zone
+    /// (where the net has a pad) may be narrow along its whole length.
+    pub fn w_seg(&self, n: usize, a: Pt, b: Pt) -> f64 {
+        let mut w = self.width[n];
+        if !self.necked(n) {
+            return w;
+        }
+        for &z in &self.net_zones[n] {
+            let (ring, wm) = &self.neck_zones[z as usize];
+            if *wm < w && seg_touches_ring(a, b, ring) {
+                w = *wm;
+            }
+        }
+        w
+    }
+
+    /// Crossings of edge e on layer l: (key along the edge from edges[e][0], net).
+    pub(crate) fn edge_crossings(&self, l: usize, e: usize) -> &[(f64, u32)] {
+        &self.crossings[self.ie(l, e)]
+    }
+
+    fn ie(&self, l: usize, e: usize) -> usize {
+        l * self.m.edges.len() + e
+    }
+    fn it(&self, l: usize, t: usize) -> usize {
+        l * self.m.tris.len() + t
+    }
+
+    // ---- triangle boundary
+    fn coord_edge(&self, t: usize, e: usize, key: f64) -> f64 {
+        let i = self.m.tri_edges[t].iter().position(|&x| x == e).unwrap();
+        let a = self.m.tris[t][i];
+        i as f64 + if a == self.m.edges[e][0] { key } else { 1.0 - key }
+    }
+    fn coord_vert(&self, t: usize, v: usize) -> f64 {
+        self.m.tris[t].iter().position(|&x| x == v).unwrap() as f64
+    }
+    fn coord(&self, t: usize, s: &S) -> f64 {
+        match *s {
+            S::V { v, .. } => self.coord_vert(t, v as usize),
+            S::E { e, key, .. } => self.coord_edge(t, e as usize, key_f(key)),
+        }
+    }
+    pub fn pos(&self, s: &S) -> Pt {
+        match *s {
+            S::V { v, .. } => self.m.xy[v as usize],
+            S::E { e, key, .. } => {
+                let [a, b] = self.m.edges[e as usize];
+                lerp(self.m.xy[a], self.m.xy[b], key_f(key))
+            }
+        }
+    }
+
+    // ---- rules
+    fn blocked(&self, t: usize, l: usize, net: usize) -> bool {
+        self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].net != Some(net))
+    }
+    fn in_pad(&self, t: usize, l: usize) -> bool {
+        self.m.pad_at(t, l).is_some()
+    }
+    fn edge_in_pad(&self, e: usize, l: usize) -> bool {
+        self.m.edge_tris[e].iter().flatten().any(|&t| self.in_pad(t, l))
+    }
+    fn usable(&self, v: usize, l: usize, net: usize) -> bool {
+        match self.m.kind[v] {
+            Kind::Center => {
+                let pad = &self.m.pads[self.m.owner[v].unwrap()];
+                pad.net == Some(net) && pad.on(l)
+            }
+            Kind::Site => self.vias[v].is_none_or(|n| n as usize == net),
+            _ => false,
+        }
+    }
+    pub(crate) fn vclr(&self, v: usize, l: usize) -> f64 {
+        match self.m.kind[v] {
+            Kind::Outline => self.m.edge_clearance,
+            Kind::Pad => {
+                // pad narrower than its own net's trace: the trace copper sticks out past its edges — neighbours
+                // need clearance from the protrusion too
+                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                // no pad on this layer — empty site
+                if !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l)) {
+                    return 0.0;
+                }
+                self.m.groups[g]
+                    .iter()
+                    .map(|&p| &self.m.pads[p])
+                    .filter(|p| p.on(l))
+                    .map(|p| {
+                        let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
+                        let w = p.net.map_or(0.0, |n| self.w_at(n, p.center));
+                        p.clearance + p.sag + (w / 2.0 - half).max(0.0)
+                    })
+                    .fold(0.0, f64::max)
+            }
+            Kind::Site => self.vias[v].map_or(0.0, |n| (self.via_d[n as usize] / 2.0).max(self.w_at(n as usize, v) / 2.0) + self.clr.max_ww),
+            Kind::Center => {
+                if self.m.pads[self.m.owner[v].unwrap()].on(l) {
+                    0.0
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    /// Largest vertex core: for a via site — with the largest via.
+    fn core_max(&self, v: usize, l: usize) -> f64 {
+        match self.m.kind[v] {
+            Kind::Site => self.via_d.iter().zip(&self.width).map(|(d, w)| d.max(*w) / 2.0 + self.clr.max_ww).fold(0.0, f64::max),
+            _ => self.vclr(v, l),
+        }
+    }
+
+    /// Smallest vertex core for any trace: for a pad with a net and a via site (a via may
+    /// go there) — 0; traces may also end there.
+    fn core_min(&self, v: usize, l: usize) -> f64 {
+        match self.m.kind[v] {
+            Kind::Site | Kind::Center => 0.0,
+            Kind::Pad => {
+                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                if self.m.groups[g].iter().any(|&p| self.m.pads[p].net.is_some() && self.m.pads[p].on(l)) {
+                    0.0
+                } else {
+                    self.vclr(v, l)
+                }
+            }
+            _ => self.vclr(v, l),
+        }
+    }
+
+    /// Vertex clearance for a trace of net `net` (by rules, pairwise): own via and own pad — 0;
+    /// foreign pad — its clearance to this net's trace (plus the protrusion of its net's wide trace); foreign
+    /// via — half the diameter plus the via-to-trace clearance.
+    pub(crate) fn vclr_for(&self, v: usize, l: usize, net: usize) -> f64 {
+        match self.m.kind[v] {
+            Kind::Site => match self.vias[v] {
+                Some(n) if n as usize == net => 0.0,
+                // the via circle or the end of its trace, if that is wider
+                Some(n) => {
+                    let n = n as usize;
+                    (self.via_d[n] / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]))).max(self.w_at(n, v) / 2.0 + self.cw(l, n, net))
+                }
+                None => 0.0,
+            },
+            Kind::Pad => {
+                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                let on: Vec<_> = self.m.groups[g].iter().map(|&p| &self.m.pads[p]).filter(|p| p.on(l)).collect();
+                if on.is_empty() {
+                    return 0.0;
+                }
+                on.iter()
+                    .filter(|p| p.net != Some(net))
+                    .map(|p| {
+                        let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
+                        let (w, bulge_clr) = match p.net {
+                            Some(n) => (self.w_at(n, p.center), self.cw(l, n, net)),
+                            None => (0.0, 0.0),
+                        };
+                        let c = self.clr.pad(l, p.src, It::Track, self.cn[net]);
+                        p.sag + c.max(bulge_clr + (w / 2.0 - half).max(0.0))
+                    })
+                    .fold(0.0, f64::max)
+            }
+            _ => self.vclr(v, l),
+        }
+    }
+
+    /// Clearance between traces of nets a and b on layer l (per board rules).
+    pub(crate) fn cw(&self, l: usize, a: usize, b: usize) -> f64 {
+        self.clr.ww(l, (It::Track, self.cn[a]), (It::Track, self.cn[b]))
+    }
+
+    /// Largest clearance from net `net` to the traces in the list (room for a new trace in a cut where its
+    /// position among the others is not known yet).
+    fn cw_max(&self, l: usize, net: usize, nets: &[u32]) -> f64 {
+        nets.iter().map(|&n| self.cw(l, net, n as usize)).fold(0.0, f64::max)
+    }
+
+    /// Sum of clearances between adjacent traces in order along the cut (a repeated net in a row — one
+    /// copper).
+    fn spacing(&self, l: usize, nets: impl Iterator<Item = usize>) -> f64 {
+        let mut s = 0.0;
+        let mut prev: Option<usize> = None;
+        for n in nets {
+            if let Some(p) = prev {
+                if p != n {
+                    s += self.cw(l, p, n);
+                }
+            }
+            prev = Some(n);
+        }
+        s
+    }
+
+    /// How much the traces do not fit into the edge (mm), including the added net (net, position on edge).
+    /// Adjacent traces of one net on an edge share copper; across a foreign one — separate (A B A — three).
+    fn overflow(&self, l: usize, e: usize, extra: Option<(usize, f64)>) -> f64 {
+        let cs = &self.crossings[self.ie(l, e)];
+        if cs.is_empty() && extra.is_none() {
+            return 0.0;
+        }
+        let [a0, b0] = self.m.edges[e];
+        if self.empty_pt(a0, l) || self.empty_pt(b0, l) {
+            return 0.0;
+        }
+        let mut v: Vec<(f64, usize)> = cs.iter().map(|&(k, n)| (k, n as usize)).collect();
+        if let Some((n, k)) = extra {
+            v.push((k, n));
+        }
+        v.sort_by(|x, y| x.0.total_cmp(&y.0));
+        v.dedup_by(|x, y| x.1 == y.1);
+        let [a, b] = self.m.edges[e];
+        // the own-net trace nearest the end, sharing copper with its via or pad
+        let free = self.m.elen[e] - self.vclr_for(a, l, v[0].1) - self.vclr_for(b, l, v[v.len() - 1].1);
+        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).max(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin;
+        (need - free).max(0.0)
+    }
+
+    fn gaps(&self, l: usize, e: usize, out: &mut Vec<f64>) {
+        out.clear();
+        let mut ks: Vec<f64> = self.crossings[self.ie(l, e)].iter().map(|c| c.0).collect();
+        ks.sort_by(f64::total_cmp);
+        let mut prev = 0.0;
+        for k in ks {
+            out.push((prev + k) / 2.0);
+            prev = k;
+        }
+        out.push((prev + 1.0) / 2.0);
+    }
+
+    fn crossing_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize) -> f64 {
+        let i = self.it(l, t);
+        let n = self.chords[i].iter().filter(|&&(cn, a, b)| cn as usize != net && chords_cross(c1, c2, a, b)).count();
+        n as f64 * self.p_cross * (1.0 + self.hist_t[i]) + self.cut_cost(l, t, c1, c2, net)
+    }
+
+    /// Penalty for a via at site v: the via takes room from the traces on the edges around it.
+    fn via_penalty(&mut self, v: usize, net: usize) -> f64 {
+        if self.vias[v].is_some() {
+            return 0.0;
+        }
+        self.vias[v] = Some(net as u32);
+        let mut pen = 0.0;
+        let mut edges: Vec<usize> = Vec::new();
+        for &t in &self.m.vert_tris[v] {
+            for &e in &self.m.tri_edges[t] {
+                if self.m.edges[e].contains(&v) {
+                    edges.push(e);
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        for l in 0..self.nl {
+            for &e in &edges {
+                if self.edge_in_pad(e, l) {
+                    continue;
+                }
+                if self.crossings[self.ie(l, e)].iter().any(|&(_, n)| n as usize != net) {
+                    let over = self.overflow(l, e, None);
+                    if over > 1e-9 {
+                        pen += self.p_over * (1.0 + self.hist_e[self.ie(l, e)]) * (1.0 + over / 0.5);
+                    }
+                }
+            }
+        }
+        // cuts from the via to obstacles: foreign traces in them must fit along with the via
+        let cs = self.cutset.clone();
+        for &ci in &cs.by_vert[v] {
+            let ci = ci as usize;
+            let c = &cs.cuts[ci];
+            let (cl, cu, cv) = (c.l as usize, c.u as usize, c.v as usize);
+            let other = if cu == v { cv } else { cu };
+            if self.empty_pt(other, cl) || !self.cut_nets[ci].iter().any(|&n| n as usize != net) {
+                continue;
+            }
+            let (nets, need, free) = self.cut_content(cl, cu, cv, c.len, &c.steps);
+            if !nets.is_empty() && need > free + 1e-9 {
+                pen += self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + (need - free) / 0.5);
+            }
+        }
+        self.vias[v] = None;
+        pen
+    }
+
+    // ---- search
+    fn neighbors(&mut self, s: &S, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, gbuf: &mut Vec<f64>) {
+        out.clear();
+        match *s {
+            S::V { l, v, ready: false } => {
+                // arrived along the layer. Via site — only a layer change (passing straight through on the same
+                // layer gives no trace order around the vertex); own pin — onward anywhere.
+                let vu = v as usize;
+                let k = self.m.kind[vu];
+                if k == Kind::Center {
+                    out.push((S::V { l, v, ready: true }, None, 0.0));
+                }
+                for l2 in 0..self.nl {
+                    if l2 == l as usize {
+                        continue;
+                    }
+                    if k == Kind::Site {
+                        if self.vias[vu].is_none_or(|x| x as usize != net) && !self.site_ok(vu, net) {
+                            continue;
+                        }
+                        let c = if self.pour[net] { self.pour_via_cost } else { self.p.via_cost };
+                        let pen = self.via_penalty(vu, net);
+                        out.push((S::V { l: l2 as u8, v, ready: true }, None, c + pen));
+                    } else if k == Kind::Center && self.m.pads[self.m.owner[vu].unwrap()].on(l2) {
+                        out.push((S::V { l: l2 as u8, v, ready: true }, None, 0.0));
+                    }
+                }
+            }
+            S::V { l, v, ready: true } => {
+                let (lu, vu) = (l as usize, v as usize);
+                let m = self.m.clone();
+                for &t in &m.vert_tris[vu] {
+                    if self.blocked(t, lu, net) {
+                        continue;
+                    }
+                    let c0 = self.coord_vert(t, vu);
+                    let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
+                    for w in [m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]] {
+                        if self.usable(w, lu, net) {
+                            let cw = self.coord_vert(t, w);
+                            out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net)));
+                        }
+                    }
+                    let e = m.tri_edges[t][(i + 1) % 3];
+                    self.cross(lu, t, e, c0, net, out, gbuf);
+                }
+            }
+            S::E { l, e, key, t } => {
+                let (lu, e0, t) = (l as usize, e as usize, t as usize);
+                let c0 = self.coord_edge(t, e0, key_f(key));
+                let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
+                let w = self.m.tris[t][(i0 + 2) % 3];
+                if self.usable(w, lu, net) {
+                    let cw = self.coord_vert(t, w);
+                    out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net)));
+                }
+                for k in 0..3 {
+                    let e2 = self.m.tri_edges[t][k];
+                    if e2 != e0 {
+                        self.cross(lu, t, e2, c0, net, out, gbuf);
+                    }
+                }
+            }
+        }
+    }
+
+    fn cross(&self, l: usize, t: usize, e: usize, c0: f64, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, gbuf: &mut Vec<f64>) {
+        let Some(t2) = self.m.other_tri(e, t) else { return };
+        if self.blocked(t2, l, net) {
+            return;
+        }
+        let skip_cap = self.in_pad(t, l) || self.in_pad(t2, l);
+        self.gaps(l, e, gbuf);
+        for &key in gbuf.iter() {
+            let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
+            let he = self.hist_e[self.ie(l, e)];
+            // edge history as an additive term (PathFinder), as for cuts
+            let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * hist_unit() };
+            let c1 = self.coord_edge(t, e, key);
+            out.push((
+                S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
+                Some(t),
+                pen_over + self.crossing_cost(l, t, c0, c1, net),
+            ));
+        }
+    }
+
+    fn route_connection(&mut self, net: usize, sources: &[S], targets: &[S]) -> Option<Vec<(S, Option<usize>)>> {
+        // best cost and where we came from — one table per thread, reused across searches
+        // (allocating it anew is expensive, especially on Windows)
+        let mut g = SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
+        g.clear();
+        let res = self.route_search(net, sources, targets, &mut g);
+        SCRATCH.with(|c| *c.borrow_mut() = g);
+        res
+    }
+
+    fn route_search(&mut self, net: usize, sources: &[S], targets: &[S], g: &mut Scratch) -> Option<Vec<(S, Option<usize>)>> {
+        let tpts: Vec<Pt> = targets.iter().map(|s| self.pos(s)).collect();
+        let hk = if self.pour[net] { self.p.pour_discount } else { 1.0 };
+        let h = |p: Pt| hk * tpts.iter().map(|&q| dist(p, q)).fold(f64::INFINITY, f64::min);
+        let tset: HashSet<S> = targets.iter().copied().collect();
+        let mut heap = BinaryHeap::new();
+        for &s in sources {
+            g.insert(s, (0.0, None));
+            heap.push(Item { f: h(self.pos(&s)), g: 0.0, s });
+        }
+        let mut nb = Vec::new();
+        let mut gbuf = Vec::new();
+        let mut n = 0;
+        while let Some(Item { g: gs, s, .. }) = heap.pop() {
+            if gs > g.get(&s).map_or(f64::INFINITY, |v| v.0) + 1e-12 {
+                continue;
+            }
+            if tset.contains(&s) {
+                let mut path = vec![(s, None)];
+                let mut cur = s;
+                while let Some(&(_, Some((prev, t)))) = g.get(&cur) {
+                    path.push((prev, t));
+                    cur = prev;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            n += 1;
+            if n > self.p.search_limit {
+                break;
+            }
+            let p0 = self.pos(&s);
+            let l = s.layer();
+            let pt = if self.pour[net] { self.pour_tris.get(&(net, l)).cloned() } else { None };
+            self.neighbors(&s, net, &mut nb, &mut gbuf);
+            for &(s2, t, pen) in &nb {
+                let p2 = self.pos(&s2);
+                let mut step = dist(p0, p2);
+                if let (Some(pt), Some(t)) = (&pt, t) {
+                    if pt[t] {
+                        step *= self.p.pour_discount;
+                    }
+                }
+                let cost = gs + step + pen;
+                let e = g.entry(s2).or_insert((f64::INFINITY, None));
+                if cost < e.0 - 1e-12 {
+                    *e = (cost, Some((s, t)));
+                    heap.push(Item { f: cost + h(p2), g: cost, s: s2 });
+                }
+            }
+        }
+        None
+    }
+
+    fn commit(&mut self, net: usize, path: &[(S, Option<usize>)]) {
+        for (s, _) in path {
+            if let S::E { l, e, key, .. } = *s {
+                let i = self.ie(l as usize, e as usize);
+                self.crossings[i].push((key_f(key), net as u32));
+            }
+        }
+        for w in path.windows(2) {
+            let ((s0, t), (s1, _)) = (w[0], w[1]);
+            match t {
+                None => {
+                    if let S::V { v, .. } = s0 {
+                        if self.m.kind[v as usize] == Kind::Site && s0.layer() != s1.layer() {
+                            self.vias[v as usize] = Some(net as u32);
+                        }
+                    }
+                }
+                Some(t) => {
+                    let (c0, c1) = (self.coord(t, &s0), self.coord(t, &s1));
+                    let i = self.it(s0.layer(), t);
+                    self.chords[i].push((net as u32, c0, c1));
+                }
+            }
+        }
+        self.paths[net].push(path.iter().map(|p| p.0).collect());
+        self.path_tris[net].push(path.iter().map(|p| p.1.map(|t| t as u32)).collect());
+        let lt: Vec<(usize, usize)> = path.windows(2).filter_map(|w| w[0].1.map(|t| (w[0].0.layer(), t))).collect();
+        self.refresh_cuts_at(&lt);
+        // a via makes the site an obstacle: its cuts are rebuilt
+        let vs: Vec<usize> = path.iter().filter_map(|p| if let S::V { v, .. } = p.0 { Some(v as usize) } else { None }).filter(|&v| self.vias[v] == Some(net as u32)).collect();
+        self.refresh_cuts_at_verts(&vs);
+    }
+
+    fn refresh_cuts_at_verts(&mut self, vs: &[usize]) {
+        let cs = self.cutset.clone();
+        let mut ids: Vec<u32> = vs.iter().flat_map(|&v| cs.by_vert[v].iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for ci in ids {
+            self.refresh_cut(ci as usize);
+        }
+    }
+
+    pub fn ripup(&mut self, net: usize) {
+        let paths = std::mem::take(&mut self.paths[net]);
+        self.path_tris[net].clear();
+        let n32 = net as u32;
+        let mut lt: Vec<(usize, usize)> = Vec::new();
+        for st in &paths {
+            for s in st {
+                if let S::E { l, e, .. } = *s {
+                    let i = self.ie(l as usize, e as usize);
+                    self.crossings[i].retain(|c| c.1 != n32);
+                }
+            }
+            // chords lie in triangles where the path crossed edges or touched vertices
+            for s in st {
+                let ts: Vec<usize> = match *s {
+                    S::E { e, .. } => self.m.edge_tris[e as usize].iter().flatten().copied().collect(),
+                    S::V { v, .. } => self.m.vert_tris[v as usize].clone(),
+                };
+                for t in ts {
+                    for l in 0..self.nl {
+                        let i = self.it(l, t);
+                        let k = self.chords[i].len();
+                        self.chords[i].retain(|c| c.0 != n32);
+                        if self.chords[i].len() != k {
+                            lt.push((l, t));
+                        }
+                    }
+                }
+            }
+        }
+        let mut freed = Vec::new();
+        for (i, v) in self.vias.iter_mut().enumerate() {
+            if *v == Some(n32) {
+                *v = None;
+                freed.push(i);
+            }
+        }
+        self.refresh_cuts_at(&lt);
+        self.refresh_cuts_at_verts(&freed);
+    }
+
+    pub fn route_net(&mut self, net: usize) -> bool {
+        let m = self.m.clone();
+        let mut pads = self.net_pads[net].clone();
+        let pts: Vec<Pt> = pads.iter().map(|&p| m.xy[m.pads[p].center]).collect();
+        let ctr = centroid(&pts);
+        pads.sort_by(|&a, &b| dist(m.xy[m.pads[a].center], ctr).total_cmp(&dist(m.xy[m.pads[b].center], ctr)));
+        let mut tree: Vec<usize> = vec![m.pads[pads[0]].center];
+        let mut left: std::collections::BTreeMap<usize, usize> = pads[1..].iter().map(|&p| (m.pads[p].center, p)).collect();
+        while !left.is_empty() {
+            let mut sources = Vec::new();
+            for &v in &tree {
+                for l in 0..self.nl {
+                    let ok = match m.kind[v] {
+                        Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
+                        _ => true,
+                    };
+                    if ok {
+                        sources.push(S::V { l: l as u8, v: v as u32, ready: true });
+                    }
+                }
+            }
+            let mut targets = Vec::new();
+            for (&v, &p) in &left {
+                for l in 0..self.nl {
+                    if m.pads[p].on(l) {
+                        targets.push(S::V { l: l as u8, v: v as u32, ready: false });
+                    }
+                }
+            }
+            let Some(path) = self.route_connection(net, &sources, &targets) else { return false };
+            self.commit(net, &path);
+            for (s, _) in &path {
+                if let S::V { v, .. } = *s {
+                    if !tree.contains(&(v as usize)) {
+                        tree.push(v as usize);
+                    }
+                    left.remove(&(v as usize));
+                }
+            }
+        }
+        true
+    }
+
+    // ---- conflicts
+    pub fn conflicts(&self) -> Conflicts {
+        let nt = self.m.tris.len();
+        let ne = self.m.edges.len();
+        let tris: Vec<((usize, usize), Vec<u32>)> = (0..self.nl * nt)
+            .into_iter()
+            .filter_map(|i| {
+                let cs = &self.chords[i];
+                let mut nets = Vec::new();
+                for a in 0..cs.len() {
+                    for b in a + 1..cs.len() {
+                        if cs[a].0 != cs[b].0 && chords_cross(cs[a].1, cs[a].2, cs[b].1, cs[b].2) {
+                            nets.push(cs[a].0);
+                            nets.push(cs[b].0);
+                        }
+                    }
+                }
+                let (l, t) = (i / nt, i % nt);
+                (!nets.is_empty()).then(|| ((l, t), nets))
+            })
+            .collect();
+        let edges: Vec<((usize, usize), Vec<u32>)> = (0..self.nl * ne)
+            .into_iter()
+            .filter_map(|i| {
+                let (l, e) = (i / ne, i % ne);
+                let cs = &self.crossings[i];
+                if cs.is_empty() || self.edge_in_pad(e, l) || self.overflow(l, e, None) <= 1e-9 {
+                    return None;
+                }
+                if std::env::var("RB_DEBUG_OVER").is_ok() {
+                    let [a, b] = self.m.edges[e];
+                    eprintln!(
+                        "over l{l} {:?} {:?}-{:?} {:?}: len {:.3} vclr {:.3} {:.3} over {:.3} nets {:?} vias {:?} {:?}",
+                        self.m.xy[a], self.m.kind[a], self.m.kind[b], self.m.xy[b], self.m.elen[e], self.vclr(a, l), self.vclr(b, l), self.overflow(l, e, None),
+                        cs.iter().map(|c| (&self.m.net_names[c.1 as usize], (c.0 * 1000.0).round() / 1000.0)).collect::<Vec<_>>(),
+                        self.vias[a].map(|n| &self.m.net_names[n as usize]), self.vias[b].map(|n| &self.m.net_names[n as usize])
+                    );
+                }
+                Some(((l, e), cs.iter().map(|c| c.1).collect()))
+            })
+            .collect();
+        let mut nets = HashSet::default();
+        for (_, ns) in tris.iter().chain(edges.iter()) {
+            nets.extend(ns.iter().map(|&n| n as usize));
+        }
+        let mut cuts = Vec::new();
+        for ci in 0..self.cut_nets.len() {
+            let over = self.cut_over(ci);
+            if over <= 1e-9 {
+                continue;
+            }
+            if std::env::var("RB_DEBUG_OVER").is_ok() {
+                let c = &self.cutset.cuts[ci];
+                let (u, v) = (c.u as usize, c.v as usize);
+                eprintln!(
+                    "cut l{} {:?} {:?}-{:?} {:?}: len {:.3} free {:.3} need {:.3} over {:.3} tris {} nets {:?}",
+                    c.l, self.m.xy[u], self.m.kind[u], self.m.kind[v], self.m.xy[v], c.len, self.cut_free[ci], self.cut_need[ci], over, c.steps.len(),
+                    self.cut_nets[ci].iter().map(|&n| &self.m.net_names[n as usize]).collect::<Vec<_>>()
+                );
+            }
+            nets.extend(self.cut_nets[ci].iter().map(|&n| n as usize));
+            cuts.push(ci);
+        }
+        Conflicts { tris: tris.into_iter().map(|x| x.0).collect(), edges: edges.into_iter().map(|x| x.0).collect(), cuts, nets }
+    }
+
+    /// Warm start: carries over net paths from the routing of the parent placement (another mesh of the same
+    /// board). Vertices are matched by exact coordinates, edges by vertex pair, triangles by
+    /// triple; a net is carried over only if everything is found. Nets on moved parts and those hit by
+    /// the triangulation rebuild are not carried over — `run` reroutes them. Returns the number of
+    /// nets carried over.
+    pub fn warm(&mut self, parent: &Router) -> usize {
+        let m = self.m.clone();
+        let pm = &parent.m;
+        if pm.net_names != m.net_names || pm.layers != m.layers {
+            return 0;
+        }
+        let key = |p: Pt| (p[0].to_bits(), p[1].to_bits());
+        let vnew: HashMap<(u64, u64), usize> = m.xy.iter().enumerate().map(|(i, &p)| (key(p), i)).collect();
+        let vmap: Vec<Option<usize>> = pm.xy.iter().map(|&p| vnew.get(&key(p)).copied()).collect();
+        let enew: HashMap<(usize, usize), usize> = m.edges.iter().enumerate().map(|(i, e)| ((e[0].min(e[1]), e[0].max(e[1])), i)).collect();
+        let tri_of = |t: usize| -> Option<usize> {
+            let mut vs = [vmap[pm.tris[t][0]]?, vmap[pm.tris[t][1]]?, vmap[pm.tris[t][2]]?];
+            vs.sort_unstable();
+            let e = *enew.get(&(vs[0], vs[1]))?;
+            m.edge_tris[e].iter().flatten().copied().find(|&nt| {
+                let mut ws = m.tris[nt];
+                ws.sort_unstable();
+                ws == vs
+            })
+        };
+        let map_s = |s: &S| -> Option<S> {
+            Some(match *s {
+                S::V { l, v, ready } => S::V { l, v: vmap[v as usize]? as u32, ready },
+                S::E { l, e, key, t } => {
+                    let [a, b] = pm.edges[e as usize];
+                    let (na, nb) = (vmap[a]?, vmap[b]?);
+                    let ne = *enew.get(&(na.min(nb), na.max(nb)))?;
+                    let k = if m.edges[ne][0] == na { key } else { (1.0 - key_f(key)).to_bits() };
+                    S::E { l, e: ne as u32, key: k, t: tri_of(t as usize)? as u32 }
+                }
+            })
+        };
+        let mut moved = 0;
+        for &net in &parent.nets {
+            if parent.failed.contains(&net) || parent.paths[net].is_empty() {
+                continue;
+            }
+            let mut out = Vec::new();
+            let ok = parent.paths[net].iter().zip(&parent.path_tris[net]).all(|(st, ts)| {
+                let mut p = Vec::with_capacity(st.len());
+                for (s, t) in st.iter().zip(ts) {
+                    let Some(ns) = map_s(s) else { return false };
+                    let nt = match t {
+                        None => None,
+                        Some(t) => match tri_of(*t as usize) {
+                            Some(x) => Some(x),
+                            None => return false,
+                        },
+                    };
+                    p.push((ns, nt));
+                }
+                out.push(p);
+                true
+            });
+            if !ok {
+                continue;
+            }
+            for p in &out {
+                self.commit(net, p);
+            }
+            self.warm_clean.insert(net);
+            moved += 1;
+        }
+        moved
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            crossings: self.crossings.clone(),
+            chords: self.chords.clone(),
+            vias: self.vias.clone(),
+            paths: self.paths.clone(),
+            path_tris: self.path_tris.clone(),
+            cut_need: self.cut_need.clone(),
+            cut_free: self.cut_free.clone(),
+            cut_nets: self.cut_nets.clone(),
+        }
+    }
+
+    fn restore(&mut self, s: Snapshot) {
+        self.crossings = s.crossings;
+        self.chords = s.chords;
+        self.vias = s.vias;
+        self.paths = s.paths;
+        self.path_tris = s.path_tris;
+        self.cut_need = s.cut_need;
+        self.cut_free = s.cut_free;
+        self.cut_nets = s.cut_nets;
+    }
+
+    pub fn run(&mut self, log: &mut dyn FnMut(&str)) -> HashSet<usize> {
+        let signals: Vec<usize> = self.nets.iter().copied().filter(|&n| !self.pour[n]).collect();
+        let pours: Vec<usize> = self.nets.iter().copied().filter(|&n| self.pour[n]).collect();
+        let all = self.nets.clone();
+        let mut failed: HashSet<usize> = HashSet::default();
+        for (phase, nets) in [("signals", signals), ("pour", pours), ("all", all)] {
+            if nets.is_empty() {
+                continue;
+            }
+            let mut todo: Vec<usize> = if phase == "all" {
+                let c = self.conflicts();
+                if c.is_empty() && failed.is_empty() {
+                    break;
+                }
+                nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect()
+            } else {
+                nets.iter().copied().filter(|n| !self.warm_clean.contains(n)).collect()
+            };
+            self.p_cross = 4.0;
+            self.p_over = 2.0;
+            // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
+            let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
+            for it in 0..self.p.iters {
+                for &n in &todo {
+                    self.ripup(n);
+                    if self.route_net(n) {
+                        failed.remove(&n);
+                    } else {
+                        failed.insert(n);
+                    }
+                }
+                let c = self.conflicts();
+                log(&format!(
+                    "{phase} iter {it}: crossings {}, overflow edges {}, cuts {}, nets in conflict {}, failed {}, vias {}, length {:.0} mm",
+                    c.tris.len(),
+                    c.edges.len(),
+                    c.cuts.len(),
+                    c.nets.len(),
+                    failed.len(),
+                    self.vias.iter().flatten().count(),
+                    self.total_length()
+                ));
+                let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), self.total_length());
+                if best.as_ref().is_none_or(|b| score < b.0) {
+                    best = Some((score, self.snapshot(), failed.clone()));
+                }
+                todo = nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect();
+                if todo.is_empty() {
+                    best = None;
+                    break;
+                }
+                if it >= 2 && self.abort_above.is_some_and(|lim| self.cost_lower_bound() >= lim) {
+                    self.aborted = true;
+                    self.failed = failed.clone();
+                    return failed;
+                }
+                for &(l, t) in &c.tris {
+                    let i = self.it(l, t);
+                    self.hist_t[i] += 1.0;
+                }
+                for &(l, e) in &c.edges {
+                    let i = self.ie(l, e);
+                    self.hist_e[i] += 1.0;
+                }
+                for &ci in &c.cuts {
+                    self.hist_c[ci] += 1.0;
+                }
+                self.p_cross *= 1.2;
+                self.p_over *= 1.2;
+            }
+            if let Some((score, snap, f)) = best {
+                log(&format!("{phase}: best state restored (crossings {}, overflow+cuts {})", score.1, score.2));
+                self.restore(snap);
+                failed = f;
+            }
+        }
+        if std::env::var("RB_DUMP_NET").is_ok() {
+            self.dump_net(&std::env::var("RB_DUMP_NET").unwrap());
+        }
+        if std::env::var("RB_NOSTRAIGHT").is_err() {
+            let n = self.straighten_empty();
+            if std::env::var("RB_CHECK").is_ok() {
+                self.check_paths();
+            }
+            if let Ok(n) = std::env::var("RB_DUMP_NET") {
+                self.dump_net(&n);
+            }
+            let c = self.conflicts();
+            log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
+        }
+        self.failed = failed.clone();
+        failed
+    }
+
+    /// Straightening through empty points: an empty vertex is not an obstacle, the path should not
+    /// go around it. The thread of a section (funnel through the path's gaps) bends at an empty vertex w —
+    /// the path is flipped to the other side of w: instead of the edges of w's fan it crossed, the remaining
+    /// edges of w's star, closest to w. Allowed when on the fan edges it is already closest to w (nothing
+    /// between it and w) — then there are no new crossings. Each flip shortens the thread; repeat until done.
+    /// Returns the number of flips.
+    pub fn straighten_empty(&mut self) -> usize {
+        let mut total = 0;
+        for _pass in 0..50 {
+            let mut done = 0;
+            for net in 0..self.paths.len() {
+                for pi in 0..self.paths[net].len() {
+                    // one flip per path at a time: states after it shift
+                    let mut cnt = 0;
+                    while let Some((k0, j0, j1, w, l)) = self.empty_bend(net, pi) {
+                        if cnt >= 200 || !self.flip_around(net, pi, k0, j0, j1, w, l) {
+                            break;
+                        }
+                        cnt += 1;
+                        done += 1;
+                    }
+                }
+            }
+            total += done;
+            if std::env::var("RB_DEBUG_STRAIGHT").is_ok() {
+                eprintln!("straighten pass {_pass}: {done} flips, rubber {:.1}", crate::geometry::rubber(self).iter().map(|x| x.2.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum::<f64>());
+            }
+            if done == 0 {
+                break;
+            }
+        }
+        total
+    }
+
+    /// First removable bend of a path's thread at an empty vertex: (section start, first and
+    /// last fan edge state, vertex, layer).
+    fn empty_bend(&self, net: usize, pi: usize) -> Option<(usize, usize, usize, usize, usize)> {
+        let m = &self.m;
+        let st = &self.paths[net][pi];
+        let mut k = 0;
+        while k < st.len() {
+            let S::V { l, v, .. } = st[k] else {
+                k += 1;
+                continue;
+            };
+            let mut j = k + 1;
+            while j < st.len() && matches!(st[j], S::E { .. }) {
+                j += 1;
+            }
+            if j >= st.len() {
+                break;
+            }
+            let lu = l as usize;
+            if j > k + 1 && st[j].layer() == lu {
+                let mut ps: Vec<(Pt, Pt)> = vec![(m.xy[v as usize], m.xy[v as usize])];
+                let mut pv: Vec<(usize, usize)> = vec![(v as usize, v as usize)];
+                for s in &st[k + 1..j] {
+                    let S::E { e, t, .. } = *s else { unreachable!() };
+                    let (a, b) = crate::geometry::portal_sides(self, e as usize, t as usize);
+                    ps.push((m.xy[a], m.xy[b]));
+                    pv.push((a, b));
+                }
+                let S::V { v: v2, .. } = st[j] else { unreachable!() };
+                ps.push((m.xy[v2 as usize], m.xy[v2 as usize]));
+                pv.push((v2 as usize, v2 as usize));
+                let bends = crate::geometry::funnel_idx(&ps);
+                let bp = |b: (usize, u8)| if b.1 == 0 { ps[b.0].0 } else { ps[b.0].1 };
+                for bi in 1..bends.len() - 1 {
+                    let (i, side) = bends[bi];
+                    let w = if side == 0 { pv[i].0 } else { pv[i].1 };
+                    if !self.empty_pt(w, lu) {
+                        continue;
+                    }
+                    // a real turn: a site right on the line (site grid) is not a bend, flipping
+                    // back and forth gains nothing
+                    let (a, c, b) = (bp(bends[bi - 1]), bp(bends[bi]), bp(bends[bi + 1]));
+                    let (u, v) = ([c[0] - a[0], c[1] - a[1]], [b[0] - c[0], b[1] - c[1]]);
+                    if (u[0] * v[1] - u[1] * v[0]).abs() <= 1e-9 * u[0].hypot(u[1]) * v[0].hypot(v[1]) {
+                        continue;
+                    }
+                    // fan of w around this edge: adjacent edge states with an end at w
+                    let at = k + i;
+                    let inc = |s: &S| matches!(*s, S::E { e, .. } if m.edges[e as usize].contains(&w));
+                    let (mut j0, mut j1) = (at, at);
+                    while j0 > k + 1 && inc(&st[j0 - 1]) {
+                        j0 -= 1;
+                    }
+                    while j1 + 1 < j && inc(&st[j1 + 1]) {
+                        j1 += 1;
+                    }
+                    if self.innermost(net, &st[j0..=j1], w) {
+                        return Some((k, j0, j1, w, lu));
+                    }
+                    if std::env::var("RB_DEBUG_STRAIGHT").ok().as_deref() == Some(m.net_names[net].as_str()) {
+                        let inner: Vec<&str> = st[j0..=j1].iter().flat_map(|s| {
+                            let S::E { l, e, key, .. } = *s else { unreachable!() };
+                            let k = key_f(key);
+                            let near0 = m.edges[e as usize][0] == w;
+                            self.crossings[self.ie(l as usize, e as usize)].iter().filter(move |&&(x, _)| if near0 { x < k } else { x > k }).map(|c| m.net_names[c.1 as usize].as_str()).collect::<Vec<_>>()
+                        }).collect();
+                        eprintln!("straighten {}: bend at v{w} {:.3?} blocked by {:?}", m.net_names[net], m.xy[w], inner);
+                    }
+                }
+            }
+            k = j;
+        }
+        None
+    }
+
+    /// Path consistency check (RB_CHECK): a chord lies in the triangle of both states,
+    /// an edge belongs to its triangle.
+    fn check_paths(&self) {
+        let m = &self.m;
+        let in_t = |t: usize, s: &S| match *s {
+            S::V { v, .. } => m.tris[t].contains(&(v as usize)),
+            S::E { e, .. } => m.tri_edges[t].contains(&(e as usize)),
+        };
+        for net in 0..self.paths.len() {
+            for (pi, st) in self.paths[net].iter().enumerate() {
+                let pt = &self.path_tris[net][pi];
+                for k in 0..st.len().saturating_sub(1) {
+                    if let Some(t) = pt[k] {
+                        let t = t as usize;
+                        if !in_t(t, &st[k]) || !in_t(t, &st[k + 1]) {
+                            eprintln!("check: {} path {pi} state {k}: chord tri {t} misses state", m.net_names[net]);
+                        }
+                        if let S::E { t: te, .. } = st[k] {
+                            if te as usize != t {
+                                eprintln!("check: {} path {pi} state {k}: E.t {te} != chord tri {t}", m.net_names[net]);
+                            }
+                        }
+                        let (c0, c1) = (self.coord(t, &st[k]), self.coord(t, &st[k + 1]));
+                        let i = self.it(st[k].layer(), t);
+                        if !self.chords[i].iter().any(|c| c.0 as usize == net && same(c.1, c0) && same(c.2, c1)) {
+                            eprintln!("check: {} path {pi} state {k}: chord missing in tri {t}", m.net_names[net]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Diagnostics (RB_DUMP_NET): path states of a net — vertices and edges (ends, key).
+    fn dump_net(&self, name: &str) {
+        let m = &self.m;
+        let Some(net) = m.net_names.iter().position(|x| x == name) else { return };
+        for (pi, st) in self.paths[net].iter().enumerate() {
+            eprintln!("dump {name} path {pi}:");
+            for s in st {
+                match *s {
+                    S::V { l, v, .. } => eprintln!("  V l{l} v{v} {:?} {:.3?}", m.kind[v as usize], m.xy[v as usize]),
+                    S::E { l, e, key, .. } => {
+                        let [a, b] = m.edges[e as usize];
+                        let ks: Vec<(f64, &str)> = self.crossings[self.ie(l as usize, e as usize)].iter().map(|c| (c.0, m.net_names[c.1 as usize].as_str())).collect();
+                        eprintln!("  E l{l} v{a} {:.3?} — v{b} {:.3?} key {:.4} at {:.3?} all {:?}", m.xy[a], m.xy[b], key_f(key), self.pos(s), ks);
+                    }
+                }
+            }
+        }
+    }
+
+    /// On every edge the net is closest to w (no foreign crossings between it and w; own net is the same
+    /// copper and may be crossed).
+    fn innermost(&self, net: usize, ss: &[S], w: usize) -> bool {
+        ss.iter().all(|s| {
+            let S::E { l, e, key, .. } = *s else { return false };
+            let k = key_f(key);
+            let near0 = self.m.edges[e as usize][0] == w;
+            self.crossings[self.ie(l as usize, e as usize)].iter().all(|&(x, n)| n as usize == net || if near0 { x > k } else { x < k })
+        })
+    }
+
+    /// Flip a path (states j0..=j1 — edges of w's fan) to the other side of w.
+    fn flip_around(&mut self, net: usize, pi: usize, _k0: usize, j0: usize, j1: usize, w: usize, l: usize) -> bool {
+        let m = self.m.clone();
+        let st = self.paths[net][pi].clone();
+        let pt = self.path_tris[net][pi].clone();
+        let (Some(t_in), Some(t_out)) = (pt[j0 - 1], pt[j1]) else { return false };
+        let (t_in, t_out) = (t_in as usize, t_out as usize);
+        let S::E { e: e_first, .. } = st[j0] else { return false };
+        // walk w's star from t_in the other way (via the second edge of w at t_in) to t_out
+        let wedge = |t: usize, not: usize| m.tri_edges[t].iter().copied().find(|&x| x != not && m.edges[x].contains(&w));
+        let mut new_st: Vec<S> = Vec::new();
+        let mut tris: Vec<usize> = vec![t_in];
+        let mut t = t_in;
+        let mut prev_e = e_first as usize;
+        if t_in != t_out {
+            loop {
+                let Some(f) = wedge(t, prev_e) else { return false };
+                let Some(t2) = m.other_tri(f, t) else { return false };
+                if self.blocked(t2, l, net) {
+                    return false;
+                }
+                // closest to w on edge f
+                let ks: Vec<f64> = self.crossings[self.ie(l, f)].iter().map(|c| c.0).collect();
+                let key = if m.edges[f][0] == w {
+                    ks.iter().copied().fold(1.0f64, f64::min) / 2.0
+                } else {
+                    (1.0 + ks.iter().copied().fold(0.0f64, f64::max)) / 2.0
+                };
+                new_st.push(S::E { l: l as u8, e: f as u32, key: key.to_bits(), t: t2 as u32 });
+                tris.push(t2);
+                if t2 == t_out {
+                    break;
+                }
+                if tris.len() > 64 {
+                    return false;
+                }
+                prev_e = f;
+                t = t2;
+            }
+        }
+        // remove the old: crossings of fan edges and chords in t_in, the fan and t_out
+        let n32 = net as u32;
+        let mut lt: Vec<(usize, usize)> = Vec::new();
+        for s in &st[j0..=j1] {
+            let S::E { e, key, .. } = *s else { unreachable!() };
+            let i = self.ie(l, e as usize);
+            let k = key_f(key);
+            if let Some(p) = self.crossings[i].iter().position(|c| c.1 == n32 && same(c.0, k)) {
+                self.crossings[i].swap_remove(p);
+            }
+        }
+        for k in j0 - 1..=j1 {
+            let t = pt[k].unwrap() as usize;
+            let (c0, c1) = (self.coord(t, &st[k]), self.coord(t, &st[k + 1]));
+            let i = self.it(l, t);
+            if let Some(p) = self.chords[i].iter().position(|c| c.0 == n32 && same(c.1, c0) && same(c.2, c1)) {
+                self.chords[i].swap_remove(p);
+            }
+            lt.push((l, t));
+        }
+        // add the new
+        let mut ns: Vec<S> = st[..j0].to_vec();
+        ns.extend_from_slice(&new_st);
+        ns.extend_from_slice(&st[j1 + 1..]);
+        let mut npt: Vec<Option<u32>> = pt[..j0 - 1].to_vec();
+        npt.extend(tris.iter().map(|&t| Some(t as u32)));
+        npt.extend_from_slice(&pt[j1 + 1..]);
+        debug_assert_eq!(ns.len(), npt.len());
+        for s in &new_st {
+            let S::E { e, key, .. } = *s else { unreachable!() };
+            let i = self.ie(l, e as usize);
+            self.crossings[i].push((key_f(key), n32));
+        }
+        for (q, &t) in tris.iter().enumerate() {
+            let k = j0 - 1 + q;
+            let (c0, c1) = (self.coord(t, &ns[k]), self.coord(t, &ns[k + 1]));
+            let i = self.it(l, t);
+            self.chords[i].push((n32, c0, c1));
+            lt.push((l, t));
+        }
+        self.paths[net][pi] = ns;
+        self.path_tris[net][pi] = npt;
+        self.refresh_cuts_at(&lt);
+        true
+    }
+
+    /// Lower bound of the routing cost: only the current length — conflicts are assumed resolved for free,
+    /// vias are not counted (resolving conflicts may reduce their number), and resolving conflicts
+    /// almost always lengthens traces.
+    pub fn cost_lower_bound(&self) -> f64 {
+        let length = self.total_length();
+        let pour_length: f64 = (0..self.pour.len()).filter(|&n| self.pour[n]).map(|n| self.net_length(n)).sum();
+        (length - pour_length) + pour_length * self.p.pour_discount
+    }
+
+    /// Trace tension on pins: for each pad — the sum of unit vectors from its center to
+    /// the neighbouring points of its traces (where the traces pull the pad).
+    pub fn pad_tension(&self) -> Vec<Pt> {
+        let mut f = vec![[0.0, 0.0]; self.m.pads.len()];
+        for paths in &self.paths {
+            for st in paths {
+                for (i, s) in st.iter().enumerate() {
+                    let S::V { v, .. } = *s else { continue };
+                    if self.m.kind[v as usize] != Kind::Center {
+                        continue;
+                    }
+                    let p0 = self.m.xy[v as usize];
+                    let pad = self.m.owner[v as usize].unwrap();
+                    // nearest point along the path away from the pin (a layer change at the same spot — skip)
+                    for dir in [-1i64, 1] {
+                        let mut j = i as i64 + dir;
+                        while j >= 0 && (j as usize) < st.len() {
+                            let q = self.pos(&st[j as usize]);
+                            let d = dist(p0, q);
+                            if d > 1e-6 {
+                                f[pad][0] += (q[0] - p0[0]) / d;
+                                f[pad][1] += (q[1] - p0[1]) / d;
+                                break;
+                            }
+                            j += dir;
+                        }
+                    }
+                }
+            }
+        }
+        f
+    }
+
+    /// Overflow pressure: (layer, edge, cost) for edges where traces take more than `frac` of the room
+    /// or penalty history has accumulated. Cost ≈ the PathFinder dual variable.
+    pub fn edge_pressure(&self, frac: f64) -> Vec<(usize, usize, f64)> {
+        let ne = self.m.edges.len();
+        let mut out = Vec::new();
+        for i in 0..self.crossings.len() {
+            let (l, e) = (i / ne, i % ne);
+            if self.edge_in_pad(e, l) {
+                continue;
+            }
+            let h = self.hist_e[i];
+            let cs = &self.crossings[i];
+            if cs.is_empty() && h == 0.0 {
+                continue;
+            }
+            let mut nets: Vec<usize> = cs.iter().map(|c| c.1 as usize).collect();
+            nets.sort_unstable();
+            nets.dedup();
+            let [a, b] = self.m.edges[e];
+            if self.empty_pt(a, l) || self.empty_pt(b, l) {
+                continue;
+            }
+            let free = (self.m.elen[e] - self.vclr(a, l) - self.vclr(b, l)).max(1e-3);
+            let need = nets.iter().map(|&n| self.width[n]).sum::<f64>() + self.spacing(l, nets.iter().copied()) + self.p.cap_margin;
+            let util = need / free;
+            let price = h + (util - frac).max(0.0) * 4.0;
+            if price > 0.0 {
+                out.push((l, e, price));
+            }
+        }
+        out
+    }
+
+    pub fn net_length(&self, net: usize) -> f64 {
+        self.paths[net].iter().flat_map(|st| st.windows(2)).map(|w| dist(self.pos(&w[0]), self.pos(&w[1]))).sum()
+    }
+
+    pub fn total_length(&self) -> f64 {
+        (0..self.paths.len()).map(|n| self.net_length(n)).sum()
+    }
+
+    /// Sketch: traces spread evenly over the free part of edges. (net, layer, points)
+    pub fn sketch(&self) -> Vec<(usize, usize, Vec<Pt>)> {
+        let mut place: HashMap<(usize, usize, u64), Pt> = HashMap::default();
+        let ne = self.m.edges.len();
+        for (i, cs) in self.crossings.iter().enumerate() {
+            if cs.is_empty() {
+                continue;
+            }
+            let (l, e) = (i / ne, i % ne);
+            let [a, b] = self.m.edges[e];
+            let ln = self.m.elen[e];
+            let (ca, cb) = (self.vclr(a, l), self.vclr(b, l));
+            let free = ln - ca - cb;
+            let mut order: Vec<f64> = cs.iter().map(|c| c.0).collect();
+            order.sort_by(f64::total_cmp);
+            let k = order.len() as f64;
+            for (j, key) in order.iter().enumerate() {
+                let u = if free > 0.0 { (ca + (j as f64 + 0.5) / k * free) / ln } else { (j as f64 + 0.5) / k };
+                place.insert((l, e, key.to_bits()), lerp(self.m.xy[a], self.m.xy[b], u));
+            }
+        }
+        let mut wires = Vec::new();
+        for (net, paths) in self.paths.iter().enumerate() {
+            for st in paths {
+                let mut seg: Vec<Pt> = Vec::new();
+                let mut seg_l = st[0].layer();
+                for s in st {
+                    let p = match *s {
+                        S::V { v, .. } => self.m.xy[v as usize],
+                        S::E { l, e, key, .. } => place[&(l as usize, e as usize, key)],
+                    };
+                    if s.layer() != seg_l {
+                        if seg.len() > 1 {
+                            wires.push((net, seg_l, seg.clone()));
+                        }
+                        seg = vec![*seg.last().unwrap()];
+                        seg_l = s.layer();
+                    }
+                    if seg.last() != Some(&p) || seg.len() == 0 {
+                        seg.push(p);
+                    }
+                }
+                if seg.len() > 1 {
+                    wires.push((net, seg_l, seg));
+                }
+            }
+        }
+        wires
+    }
+}
+
+/// Pattern with * and ? (as in KiCad conditions).
+pub fn glob(pat: &str, s: &str) -> bool {
+    fn go(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => go(&p[1..], s) || (!s.is_empty() && go(p, &s[1..])),
+            (Some(b'?'), Some(_)) => go(&p[1..], &s[1..]),
+            (Some(a), Some(b)) if a == b => go(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    go(pat.as_bytes(), s.as_bytes())
+}
+
+fn seg_touches_ring(a: Pt, b: Pt, ring: &[Pt]) -> bool {
+    if crate::geom::in_ring(a, ring) || crate::geom::in_ring(b, ring) {
+        return true;
+    }
+    let cr = |o: Pt, p: Pt, q: Pt| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+    (0..ring.len()).any(|i| {
+        let (c, d) = (ring[i], ring[(i + 1) % ring.len()]);
+        cr(a, b, c) * cr(a, b, d) <= 0.0 && cr(c, d, a) * cr(c, d, b) <= 0.0
+    })
+}

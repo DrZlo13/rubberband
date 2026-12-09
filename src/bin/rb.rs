@@ -1,0 +1,271 @@
+//! rb route board.json route.json [--via-cost 4] [--site-step 1.0] [--iters 30]
+//! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
+//!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
+//!   outdir/placement.json — new positions of moved parts (for kicad/apply_placement.py),
+//!   outdir/board.json — board with the new placement, outdir/route.json — its rough routing.
+
+use rubberband::{board::Board, mesh, place, report, router};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Instant;
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let usage = "usage: rb route board.json route.json [...] | rb place board.json outdir [...]";
+    anyhow::ensure!(args.len() >= 4, usage);
+    let opt = |name: &str, def: f64| -> f64 {
+        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(def)
+    };
+    let many = |name: &str| -> Vec<String> {
+        args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
+    };
+    let b = Board::load(&args[2])?;
+    let mopt = mesh::MeshOptions { site_step: opt("--site-step", 1.0), ..Default::default() };
+    match args[1].as_str() {
+        "route" => {
+            let t0 = Instant::now();
+            let m = Arc::new(mesh::build(&b, &mopt)?);
+            let sites = m.kind.iter().filter(|k| **k == mesh::Kind::Site).count();
+            eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {:.2} s",
+                m.xy.len(), sites, m.tris.len(), m.edges.len(), t0.elapsed().as_secs_f64());
+            let p = router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 80.0) as usize, ..Default::default() };
+            let mut r = router::Router::new(m.clone(), &b, p);
+            eprintln!("nets to route: {}", r.nets.len());
+            let t0 = Instant::now();
+            r.run(&mut |s| eprintln!("{s}"));
+            // RB_CUTDIAG=layer,x,y[,r[,maxlen]]: cuts near the point after negotiation
+            if let Ok(d) = std::env::var("RB_CUTDIAG") {
+                let v: Vec<f64> = d.split(',').filter_map(|x| x.parse().ok()).collect();
+                let (rr, ml) = (v.get(3).copied().unwrap_or(0.3), v.get(4).copied().unwrap_or(4.0));
+                for (slack, have, u, w, len, nets) in r.diag_cuts(v[0] as usize, [v[1], v[2]], rr, ml).into_iter().take(15) {
+                    eprintln!("cutdiag slack {slack:.3} {} v{u} {:.3?} — v{w} {:.3?} len {len:.3} {:?}", if have { "checked" } else { "MISSING" }, r.m.xy[u], r.m.xy[w], nets);
+                }
+            }
+            // RB_EDGEDIAG=layer,x,y[,r]: edges near the point after negotiation
+            if let Ok(d) = std::env::var("RB_EDGEDIAG") {
+                let v: Vec<f64> = d.split(',').filter_map(|x| x.parse().ok()).collect();
+                for (a, b, ea, eb, nets, over) in r.diag_edges(v[0] as usize, [v[1], v[2]], v.get(3).copied().unwrap_or(0.8)) {
+                    eprintln!("edgediag v{a} {:?} {:.3?} — v{b} {:?} {:.3?} empty {ea}/{eb} over {over:.3} {:?} vias {:?}/{:?}", r.m.kind[a], r.m.xy[a], r.m.kind[b], r.m.xy[b], nets, r.vias[a], r.vias[b]);
+                }
+            }
+            let out = report::route_json(&m, &r, t0.elapsed().as_secs_f64());
+            eprintln!("{}", out["stats"]);
+            std::fs::write(&args[3], serde_json::to_string(&out)?)?;
+        }
+        "place" => {
+            let outdir = &args[3];
+            std::fs::create_dir_all(outdir)?;
+            let ev = place::Evaluator {
+                params: router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 20.0) as usize, cap_margin: opt("--cap-margin", 0.0), ..Default::default() },
+                mesh: mopt,
+                conflict_cost: 50.0,
+                fail_cost: 1000.0,
+                starved_cost: opt("--starved-cost", 15.0),
+            };
+            let so = place::SearchOptions {
+                fixed: many("--fix"),
+                fixed_lib: many("--fix-lib"),
+                rounds: opt("--rounds", 40.0) as usize,
+                candidates: opt("--cand", 20.0) as usize,
+                patience: opt("--patience", 6.0) as usize,
+                seed: opt("--seed", 1.0) as u64,
+                flip: !args.iter().any(|a| a == "--no-flip"),
+                bound: !args.iter().any(|a| a == "--no-bound"),
+                warm: !args.iter().any(|a| a == "--cold"),
+            };
+            let t0 = Instant::now();
+            // start pool: the original placement (unless --no-orig) + a global phase from the
+            // current one + (--starts − 1) global ones from random scatter (--jitter mm, default:
+            // half the board)
+            let ng = opt("--global", 0.0) as usize;
+            let nstarts = opt("--starts", 1.0).max(1.0) as usize;
+            let mut starts: Vec<(String, rubberband::board::Board)> = Vec::new();
+            if !args.iter().any(|a| a == "--no-orig") {
+                starts.push(("orig".into(), b.clone()));
+            }
+            // external start: {ref: [x, y, rotation°]}: an outside global placement, legalized
+            // by us
+            if let Some(i) = args.iter().position(|a| a == "--init") {
+                let t: std::collections::HashMap<String, Vec<f64>> = serde_json::from_str(&std::fs::read_to_string(&args[i + 1])?)?;
+                let mov = place::movable(&b, &so);
+                let mut target: Vec<[f64; 2]> = b.footprints.iter().map(|f| f.pos).collect();
+                let mut orient: Vec<f64> = b.footprints.iter().map(|f| f.orientation).collect();
+                for (k, f) in b.footprints.iter().enumerate() {
+                    if let Some(v) = t.get(&f.reference) {
+                        target[k] = [v[0], v[1]];
+                        orient[k] = f.orientation + v.get(2).copied().unwrap_or(0.0) * opt("--init-rot-sign", 1.0);
+                    }
+                }
+                let ib = rubberband::global::legalize(&b, &mov, &target, &orient, &mut |s| eprintln!("[init] {s}"));
+                match ev.eval(&ib) {
+                    Some(e) => eprintln!("[init] {}", e.line()),
+                    None => eprintln!("[init] does not route"),
+                }
+                starts.push(("init".into(), ib));
+            }
+            if ng > 0 {
+                let mov = place::movable(&b, &so);
+                let ob = rubberband::geom::bbox(&b.outline[0][0]);
+                let jitter = opt("--jitter", 0.5 * (ob[2] - ob[0]).min(ob[3] - ob[1]));
+                let pc = rubberband::rules::pad_clearances(&b);
+                for k in 0..nstarts {
+                    let go = rubberband::global::GlobalOptions {
+                        iters: ng,
+                        jitter: if k == 0 { 0.0 } else { jitter },
+                        gap: opt("--gap", 0.5),
+                        crossing: opt("--nc", 10.0),
+                        rot_every: opt("--rot-every", 100.0) as usize,
+                        seed: so.seed + k as u64,
+                        // flips in the global phase: cross-side overlap at half weight, via cost per
+                        // connection between sides, flips only after 60% of iterations
+                        flip: so.flip && !args.iter().any(|a| a == "--no-global-flip"),
+                        opposite: opt("--opp", 0.5),
+                        via: opt("--gvia", 4.0),
+                        flip_from: opt("--flip-from", 0.6),
+                        ..Default::default()
+                    };
+                    let name = if k == 0 { "global".to_string() } else { format!("global~{k}") };
+                    let gb = rubberband::global::global_place(&b, &mov, &go, &mut |s| eprintln!("[{name}] {s}"));
+                    let bad = (0..gb.footprints.len()).filter(|&i| !place::legal(&gb, &[i], &pc)).count();
+                    match ev.eval(&gb) {
+                        Some(e) => eprintln!("[{name}] {:.0} s, illegal {bad}: {}", t0.elapsed().as_secs_f64(), e.line()),
+                        None => eprintln!("[{name}] does not route"),
+                    }
+                    starts.push((name, gb));
+                }
+            }
+            let nforce = opt("--forces", 0.0) as usize;
+            let nseeds = opt("--seeds", 1.0).max(1.0) as u64;
+            // each start: force phase, then a pool of search seeds. Starts and seeds run on
+            // their own system threads, the rayon pool is for candidates only: otherwise a
+            // thread waiting for its candidates picks up a whole foreign search from the queue,
+            // and its own search stalls
+            let outs: Vec<(String, place::Outcome)> = std::thread::scope(|sc| -> anyhow::Result<Vec<_>> {
+                let (ev, so, starts) = (&ev, &so, &starts);
+                let pressure = opt("--pressure", 0.5);
+                let handles: Vec<_> = starts
+                    .iter()
+                    .map(|(name, sb)| {
+                        sc.spawn(move || -> anyhow::Result<Vec<(String, place::Outcome)>> {
+                            let fb = if nforce == 0 {
+                                sb.clone()
+                            } else {
+                                let (fb, _, fe) = place::force_phase(sb, ev, so, nforce, pressure, &mut |s| eprintln!("[{name}] {s}"))?;
+                                eprintln!("[{name}] forces done: {}", fe.line());
+                                fb
+                            };
+                            std::thread::scope(|sc2| {
+                                let hs: Vec<_> = (0..nseeds)
+                                    .map(|k| {
+                                        let fb = &fb;
+                                        sc2.spawn(move || -> anyhow::Result<(String, place::Outcome)> {
+                                            let so_k = place::SearchOptions { seed: so.seed + k, fixed: so.fixed.clone(), fixed_lib: so.fixed_lib.clone(), ..*so };
+                                            let tag = format!("{name} seed {}", so_k.seed);
+                                            let o = place::search(fb, ev, &so_k, &mut |s| eprintln!("[{tag}] {s}"))?;
+                                            Ok((tag, o))
+                                        })
+                                    })
+                                    .collect();
+                                hs.into_iter().map(|h| h.join().unwrap()).collect()
+                            })
+                        })
+                    })
+                    .collect();
+                let mut all = Vec::new();
+                for h in handles {
+                    all.extend(h.join().unwrap()?);
+                }
+                Ok(all)
+            })?;
+            for (tag, o) in &outs {
+                eprintln!("{tag}: {}", o.best.line());
+            }
+            let (best_tag, mut out) = outs.into_iter().min_by(|a, c| a.1.best.score.total_cmp(&c.1.best.score)).unwrap();
+            eprintln!("winner: {best_tag}");
+            {
+                out.start = ev.eval(&b).unwrap();
+            }
+            eprintln!("search {:.0} s; start {}\n                best  {}", t0.elapsed().as_secs_f64(), out.start.line(), out.best.line());
+            let changed: Vec<_> = out.board.footprints.iter().zip(&b.footprints)
+                .filter(|(n, o)| n.pos != o.pos || n.orientation != o.orientation || n.side != o.side)
+                .map(|(n, _)| json!({"ref": n.reference, "pos": n.pos, "orientation": n.orientation, "side": n.side}))
+                .collect();
+            std::fs::write(format!("{outdir}/placement.json"), serde_json::to_string_pretty(&json!({
+                "moves": out.accepted, "footprints": changed,
+                "start": out.start.line(), "best": out.best.line()}))?)?;
+            // board with the new placement: replace pads and footprints in the original JSON
+            let mut raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&args[2])?)?;
+            for (i, p) in out.board.pads.iter().enumerate() {
+                raw["pads"][i]["pos"] = json!(p.pos);
+                raw["pads"][i]["shapes"] = json!(p.shapes);
+                raw["pads"][i]["layers"] = json!(p.layers);
+                raw["pads"][i]["orientation"] = json!(p.orientation);
+            }
+            for (i, f) in out.board.footprints.iter().enumerate() {
+                raw["footprints"][i]["pos"] = json!(f.pos);
+                raw["footprints"][i]["orientation"] = json!(f.orientation);
+                raw["footprints"][i]["courtyard"] = json!(f.courtyard);
+                raw["footprints"][i]["side"] = json!(f.side);
+            }
+            raw["tracks"] = json!([]);
+            raw["vias"] = json!([]);
+            std::fs::write(format!("{outdir}/board.json"), serde_json::to_string(&raw)?)?;
+            let t0 = Instant::now();
+            let (m, r) = ev.route(&out.board).ok_or_else(|| anyhow::anyhow!("the best placement does not route"))?;
+            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, t0.elapsed().as_secs_f64()))?)?;
+        }
+        "flip" => {
+            // check flipping against KiCad: rb flip board.json out.json REF...
+            let mut nb = b.clone();
+            for r in &args[4..] {
+                let i = nb.footprints.iter().position(|f| &f.reference == r).ok_or_else(|| anyhow::anyhow!("no {r}"))?;
+                place::flip_fp(&mut nb, i);
+            }
+            let mut raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&args[2])?)?;
+            for (i, p) in nb.pads.iter().enumerate() {
+                raw["pads"][i]["pos"] = json!(p.pos);
+                raw["pads"][i]["shapes"] = json!(p.shapes);
+                raw["pads"][i]["layers"] = json!(p.layers);
+                raw["pads"][i]["orientation"] = json!(p.orientation);
+            }
+            for (i, f) in nb.footprints.iter().enumerate() {
+                raw["footprints"][i]["orientation"] = json!(f.orientation);
+                raw["footprints"][i]["courtyard"] = json!(f.courtyard);
+                raw["footprints"][i]["side"] = json!(f.side);
+            }
+            std::fs::write(&args[3], serde_json::to_string(&raw)?)?;
+        }
+        "pourcheck" => {
+            let res = opt("--res", 0.05);
+            let t0 = Instant::now();
+            let rep = rubberband::pour::check(&b, &rubberband::pour::Copper::from_board(&b), res, !args.contains(&"--no-tracks".to_string()));
+            eprintln!("pour check {:.2} s, starved {}:", t0.elapsed().as_secs_f64(), rep.starved.len());
+            for s in &rep.starved {
+                println!("{} {}.{} spokes {}", s.layer, s.reference, s.num, s.spokes);
+            }
+        }
+        "check" => {
+            // legality of the original placement and trial moves to check rotation against KiCad
+            let pc = rubberband::rules::pad_clearances(&b);
+            let bad: Vec<_> = (0..b.footprints.len()).filter(|&i| !place::legal(&b, &[i], &pc))
+                .map(|i| b.footprints[i].reference.clone()).collect();
+            eprintln!("illegal in original placement: {bad:?}");
+            let refs = ["VT1", "DA1", "C10"];
+            let mut nb = b.clone();
+            for (k, r) in refs.iter().enumerate() {
+                let i = nb.footprints.iter().position(|f| f.reference == *r).unwrap();
+                let f = nb.footprints[i].clone();
+                place::set_fp(&mut nb, i, [f.pos[0] + 0.5 * k as f64, f.pos[1] - 0.3], f.orientation + 90.0 * (k + 1) as f64);
+            }
+            let fps: Vec<_> = refs.iter().map(|r| nb.footprints.iter().find(|f| f.reference == *r).unwrap())
+                .map(|f| json!({"ref": f.reference, "pos": f.pos, "orientation": f.orientation})).collect();
+            let pads: Vec<_> = nb.pads.iter().filter(|p| refs.contains(&p.reference.as_str()))
+                .map(|p| json!({"ref": p.reference, "num": p.num, "pos": p.pos})).collect();
+            std::fs::create_dir_all(&args[3])?;
+            std::fs::write(format!("{}/placement.json", args[3]), serde_json::to_string(&json!({"footprints": fps}))?)?;
+            std::fs::write(format!("{}/pads.json", args[3]), serde_json::to_string(&pads)?)?;
+        }
+        _ => anyhow::bail!(usage),
+    }
+    Ok(())
+}

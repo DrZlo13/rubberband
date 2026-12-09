@@ -1,0 +1,172 @@
+//! Board from the JSON written by `kicad/export_board.py`. Lengths in mm.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+pub type Pt = [f64; 2];
+/// Polygon: the first contour is the outer one, the rest are holes.
+pub type Poly = Vec<Vec<Pt>>;
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Layer {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Rules {
+    pub min_clearance: f64,
+    pub min_track: f64,
+    pub min_via: f64,
+    pub min_drill: f64,
+    pub edge_clearance: f64,
+    pub hole_clearance: f64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct NetClass {
+    pub clearance: f64,
+    pub track_width: f64,
+    pub via_diameter: f64,
+    pub via_drill: f64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct NetInfo {
+    pub class: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Pad {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub num: String,
+    pub net: String,
+    pub pos: Pt,
+    pub layers: Vec<String>,
+    /// layer -> pad polygons on it (only layers where the pad has copper)
+    pub shapes: BTreeMap<String, Vec<Poly>>,
+    pub drill: f64,
+    #[serde(default)]
+    pub orientation: f64,
+    #[serde(default = "default_spoke_angle")]
+    pub spoke_angle: f64,
+}
+
+fn default_spoke_angle() -> f64 {
+    90.0
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Track {
+    pub net: String,
+    pub layer: String,
+    pub width: f64,
+    pub start: Pt,
+    pub end: Pt,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Via {
+    pub net: String,
+    pub pos: Pt,
+    pub diameter: f64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Zone {
+    pub name: String,
+    pub net: String,
+    pub layers: Vec<String>,
+    pub poly: Vec<Poly>,
+    #[serde(default)]
+    pub clearance: f64,
+    #[serde(default)]
+    pub min_thickness: f64,
+    #[serde(default)]
+    pub thermal_gap: f64,
+    #[serde(default)]
+    pub spoke_width: f64,
+    /// pad connection to the zone (KiCad ZONE_CONNECTION): 1 = thermal relief
+    #[serde(default)]
+    pub pad_connection: i32,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Keepout {
+    pub name: String,
+    pub layers: Vec<String>,
+    pub poly: Vec<Poly>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Footprint {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub lib: String,
+    pub pos: Pt,
+    pub orientation: f64,
+    pub side: String,
+    pub locked: bool,
+    pub courtyard: Vec<Poly>,
+    /// indices into `Board::pads`
+    pub pads: Vec<usize>,
+}
+
+/// A `.kicad_dru` rule: inside courtyards of matching footprints a track may neck down to `min`.
+#[derive(Deserialize, Debug, Clone)]
+pub struct WidthRule {
+    pub name: String,
+    pub courtyard: String,
+    pub min: f64,
+    #[serde(default)]
+    pub opt: Option<f64>,
+    /// nets the rule applies to (the rule's net condition); None: old JSON, all nets
+    #[serde(default)]
+    pub nets: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Board {
+    pub layers: Vec<Layer>,
+    pub outline: Vec<Poly>,
+    pub rules: Rules,
+    pub classes: BTreeMap<String, NetClass>,
+    pub nets: BTreeMap<String, NetInfo>,
+    pub pads: Vec<Pad>,
+    pub zones: Vec<Zone>,
+    #[serde(default)]
+    pub keepouts: Vec<Keepout>,
+    #[serde(default)]
+    pub footprints: Vec<Footprint>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub vias: Vec<Via>,
+    #[serde(default)]
+    pub width_rules: Vec<WidthRule>,
+    /// pairwise clearance tables from KiCad rules (`kicad/dru.py`); see [`crate::rules::Clr`]
+    #[serde(default)]
+    pub clr: Option<ClrJson>,
+}
+
+/// A clearance table row: default value and exceptions by column index.
+pub type ClrRow = (f64, BTreeMap<String, f64>);
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ClrJson {
+    pub nets: Vec<String>,
+    pub layers: Vec<String>,
+    pub ww: BTreeMap<String, BTreeMap<String, Vec<ClrRow>>>,
+    pub pw: BTreeMap<String, BTreeMap<String, Vec<ClrRow>>>,
+    pub zw: BTreeMap<String, BTreeMap<String, Vec<ClrRow>>>,
+    pub zp: BTreeMap<String, Vec<ClrRow>>,
+}
+
+impl Board {
+    pub fn load(path: &str) -> anyhow::Result<Board> {
+        let f = std::fs::File::open(path)?;
+        Ok(serde_json::from_reader(std::io::BufReader::new(f))?)
+    }
+}

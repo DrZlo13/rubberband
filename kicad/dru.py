@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""KiCad clearance rules (.kicad_dru + net classes) -> pairwise clearance tables in the board JSON.
+
+One rule parser for everything: the export (`export_board.py`) calls `clearance_tables`, the router and
+`tools/clearance.py` only read the tables. Works without pcbnew, so an already exported board can be recomputed
+(e.g. after editing classes in the JSON):
+
+    python3 kicad/dru.py board.json            # recompute b['clr'] in place
+
+Semantics (as DRC_ENGINE::EvalRules in KiCad):
+- clearance rules are scanned from the end of the file, the first matching one is the answer; the condition is checked
+  for (A, B) and (B, A); `(layer ...)` restricts the layer;
+- if none matches, the larger of the items' clearances: the local clearance of the pad/footprint,
+  otherwise the net class (Default for a pad without a net);
+- the result is not less than the board minimum clearance.
+
+The condition language is a subset: `== != < > <= >= && || !`, parentheses, single-quoted strings
+(with `*`/`?` wildcards in `==`/`!=`, case-insensitive), numbers with units; properties Type, NetName,
+NetClass, Reference, Library_Link, Pad_Number; functions hasNetclass, memberOfFootprint,
+existsOnLayer. Anything else in a clearance rule is an error (not silently skipped).
+
+Tables (`b['clr']`): per layer (or a single key "*" if no clearance rule has `(layer ...)`):
+  ww[type A + type B]: net × net, types T (track) and V (via): "TT", "TV", "VV";
+  pw[type]: pad (in b['pads'] order) × net, type "T" or "V";
+  zw[type]: zone (in b['zones'] order) × net; zp: zone × pad.
+A table row is [default value, {net index: value}]; nets are b['clr']['nets'],
+index len(nets) means "no net".
+"""
+import fnmatch
+import json
+import re
+import sys
+
+
+# ---- S-expressions
+
+def sexpr(text):
+    toks = re.findall(r'"(?:[^"\\]|\\.)*"|[()]|[^\s()]+', text)
+    pos = 0
+
+    def node():
+        nonlocal pos
+        t = toks[pos]
+        pos += 1
+        if t == '(':
+            out = []
+            while toks[pos] != ')':
+                out.append(node())
+            pos += 1
+            return out
+        if t.startswith('"'):
+            return bytes(t[1:-1], 'utf-8').decode('unicode_escape') if '\\' in t else t[1:-1]
+        return t
+
+    items = []
+    while pos < len(toks):
+        items.append(node())
+    return items
+
+
+UNITS = {'mm': 1.0, 'mil': 0.0254, 'mils': 0.0254, 'in': 25.4, 'um': 1e-3}
+
+
+def length(s):
+    m = re.fullmatch(r'([-\d.]+)\s*([a-z]*)', s.strip())
+    if not m:
+        raise ValueError(f'not a length: {s!r}')
+    return float(m.group(1)) * UNITS[m.group(2) or 'mm']
+
+
+def parse_width_rules(text):
+    """Track width rules: [(name, condition or None, min, opt or None)]."""
+    out = []
+    for it in sexpr(text):
+        if not isinstance(it, list) or not it or it[0] != 'rule':
+            continue
+        cond, wmin, wopt = None, None, None
+        for sub in it[2:]:
+            if isinstance(sub, list) and sub[0] == 'condition':
+                cond = sub[1]
+            elif isinstance(sub, list) and sub[0] == 'constraint' and sub[1] == 'track_width':
+                for q in sub[2:]:
+                    if isinstance(q, list) and q[0] == 'min':
+                        wmin = length(' '.join(q[1:]))
+                    elif isinstance(q, list) and q[0] == 'opt':
+                        wopt = length(' '.join(q[1:]))
+        if wmin is not None:
+            out.append((it[1], cond, wmin, wopt))
+    return out
+
+
+def parse_rules(text):
+    """Clearance rules: [(name, layer or None, condition or None, min, index in file)]."""
+    out = []
+    for it in sexpr(text):
+        if not isinstance(it, list) or not it or it[0] != 'rule':
+            continue
+        name, layer, cond, cmin = it[1], None, None, None
+        for sub in it[2:]:
+            if not isinstance(sub, list):
+                continue
+            if sub[0] == 'layer':
+                layer = sub[1]
+            elif sub[0] == 'condition':
+                cond = sub[1]
+            elif sub[0] == 'constraint' and sub[1] == 'clearance':
+                for q in sub[2:]:
+                    if isinstance(q, list) and q[0] == 'min':
+                        cmin = length(' '.join(q[1:]))
+        if cmin is not None:
+            out.append((name, layer, cond, cmin))
+    return out
+
+
+# ---- conditions
+
+TOK = re.compile(r"\s*(?:(?P<str>'[^']*')|(?P<num>\d+(?:\.\d+)?\s*(?:mm|mils?|in|um)?)|"
+                 r"(?P<op>==|!=|<=|>=|&&|\|\||[<>!(),])|(?P<id>[AB]\.\w+|\w+))")
+
+
+def tokenize(s):
+    out, pos = [], 0
+    while pos < len(s):
+        if s[pos:].strip() == '':
+            break
+        m = TOK.match(s, pos)
+        if not m:
+            raise ValueError(f'cannot parse condition at {s[pos:]!r}')
+        pos = m.end()
+        k = m.lastgroup
+        v = m.group(k)
+        out.append((k, v.strip()))
+    return out
+
+
+class Expr:
+    """A parsed condition: a tree of tuples; eval(a, b) takes items A and B (dicts)."""
+
+    def __init__(self, s):
+        self.src = s
+        self.t = tokenize(s)
+        self.i = 0
+        self.tree = self.or_()
+        if self.i != len(self.t):
+            raise ValueError(f'trailing input in condition {s!r}: {self.t[self.i:]}')
+
+    def peek(self):
+        return self.t[self.i] if self.i < len(self.t) else (None, None)
+
+    def take(self, v=None):
+        tok = self.peek()
+        if v is not None and tok[1] != v:
+            raise ValueError(f'expected {v!r} in {self.src!r}, got {tok[1]!r}')
+        self.i += 1
+        return tok
+
+    def or_(self):
+        x = self.and_()
+        while self.peek()[1] == '||':
+            self.take()
+            x = ('or', x, self.and_())
+        return x
+
+    def and_(self):
+        x = self.cmp()
+        while self.peek()[1] == '&&':
+            self.take()
+            x = ('and', x, self.cmp())
+        return x
+
+    def cmp(self):
+        x = self.unary()
+        if self.peek()[1] in ('==', '!=', '<', '>', '<=', '>='):
+            op = self.take()[1]
+            x = ('cmp', op, x, self.unary())
+        return x
+
+    def unary(self):
+        k, v = self.peek()
+        if v == '!':
+            self.take()
+            return ('not', self.unary())
+        if v == '(':
+            self.take()
+            x = self.or_()
+            self.take(')')
+            return x
+        if k == 'str':
+            self.take()
+            return ('lit', v[1:-1])
+        if k == 'num':
+            self.take()
+            return ('lit', length(v))
+        if k == 'id':
+            self.take()
+            if '.' not in v:
+                raise ValueError(f'unknown name {v!r} in {self.src!r}')
+            who, prop = v.split('.', 1)
+            if self.peek()[1] == '(':
+                self.take()
+                args = []
+                while self.peek()[1] != ')':
+                    a = self.take()
+                    if a[0] != 'str':
+                        raise ValueError(f'argument {a[1]!r} in {self.src!r}')
+                    args.append(a[1][1:-1])
+                    if self.peek()[1] == ',':
+                        self.take()
+                self.take(')')
+                if prop not in FUNCS:
+                    raise ValueError(f'function {prop} in condition {self.src!r} is not supported')
+                return ('call', who, prop, args)
+            if prop not in PROPS:
+                raise ValueError(f'property {prop} in condition {self.src!r} is not supported')
+            return ('prop', who, prop)
+        raise ValueError(f'cannot parse {v!r} in {self.src!r}')
+
+    def eval(self, a, b):
+        return truthy(ev(self.tree, {'A': a, 'B': b}))
+
+
+PROPS = {'Type': 'type', 'NetName': 'net', 'NetClass': 'netclass', 'Reference': 'ref',
+         'Library_Link': 'lib', 'Pad_Number': 'num'}
+
+
+def wild(x, pat):
+    return fnmatch.fnmatchcase(str(x).lower(), str(pat).lower())
+
+
+def _courtyard(it, p):
+    raise ValueError('intersectsCourtyard in a clearance rule is not supported (needs geometry)')
+
+
+FUNCS = {
+    'intersectsCourtyard': _courtyard,
+    'hasNetclass': lambda it, p: it.get('netclass') is not None
+    and any(wild(c, p) for c in it['netclass'].split(',')),
+    'memberOfFootprint': lambda it, p: it.get('ref') is not None and wild(it['ref'], p),
+    'existsOnLayer': lambda it, p: any(wild(l, p) for l in it.get('layers', [])),
+}
+
+
+def truthy(x):
+    return bool(x) if x is not None else False
+
+
+def ev(n, env):
+    k = n[0]
+    if k == 'or':
+        return truthy(ev(n[1], env)) or truthy(ev(n[2], env))
+    if k == 'and':
+        return truthy(ev(n[1], env)) and truthy(ev(n[2], env))
+    if k == 'not':
+        return not truthy(ev(n[1], env))
+    if k == 'lit':
+        return n[1]
+    if k == 'prop':
+        it = env[n[1]]
+        return None if it is None else it.get(PROPS[n[2]])
+    if k == 'call':
+        it = env[n[1]]
+        return it is not None and FUNCS[n[2]](it, *n[3])
+    if k == 'cmp':
+        op, x, y = n[1], ev(n[2], env), ev(n[3], env)
+        if op in ('==', '!='):
+            if x is None or y is None:  # the item lacks the property: equal to nothing
+                eq = False
+            elif isinstance(x, str) or isinstance(y, str):
+                eq = wild(x, y) if isinstance(y, str) else wild(y, x)
+            else:
+                eq = abs(x - y) < 1e-9
+            return eq if op == '==' else not eq
+        if x is None or y is None:
+            return False
+        return {'<': x < y, '>': x > y, '<=': x <= y, '>=': x >= y}[op]
+    raise ValueError(n)
+
+
+# ---- width rules
+
+def width_rules(b, dru_text):
+    """Neck-down rules: the condition is about the net (properties, hasNetclass, …) and
+    `A.intersectsCourtyard('pattern')`. Inside the courtyards of footprints matching the pattern, the net's track may
+    be narrowed to min (opt is the working width). For each net the condition is checked twice: "in courtyard"
+    (true) and "outside" (false); a rule that also holds outside the courtyard is not supported yet: error."""
+    out = []
+    layers = [l['name'] for l in b['layers']]
+    for name, cond, wmin, wopt in parse_width_rules(dru_text or ''):
+        if cond is None:
+            raise ValueError(f'width rule {name!r} without a condition (board-wide) is not supported')
+        e = Expr(cond)
+        pats = []
+
+        def run(inside, n):
+            def court(it, p):
+                if p not in pats:
+                    pats.append(p)
+                return inside
+            saved = FUNCS['intersectsCourtyard']
+            FUNCS['intersectsCourtyard'] = court
+            try:
+                c = b['nets'][n]['class']
+                return e.eval({'type': 'Track', 'net': n, 'netclass': c, 'layers': layers}, None)
+            finally:
+                FUNCS['intersectsCourtyard'] = saved
+        nets = [n for n in sorted(b['nets']) if run(True, n)]
+        if any(run(False, n) for n in nets):
+            raise ValueError(f'width rule {name!r} also applies outside the courtyard: not supported')
+        if len(pats) != 1:
+            raise ValueError(f'width rule {name!r}: exactly one intersectsCourtyard required, got {pats}')
+        out.append({'name': name, 'courtyard': pats[0], 'min': wmin, 'opt': wopt, 'nets': nets})
+    return out
+
+
+# ---- tables
+
+def clearance_tables(b, dru_text):
+    rules = [(name, layer, Expr(cond) if cond else None, cmin) for name, layer, cond, cmin in parse_rules(dru_text or '')]
+    layers = [l['name'] for l in b['layers']]
+    lkeys = layers if any(r[1] for r in rules) else ['*']
+    nets = sorted(b['nets'])
+    cls = b['classes']
+    floor = b['rules'].get('min_clearance', 0.0)
+    default_clr = cls.get('Default', {}).get('clearance', 0.2)
+    fp_by_ref = {f['ref']: f for f in b['footprints']}
+
+    def net_item(n, typ):
+        c = b['nets'][n]['class'] if n else 'Default'
+        return {'type': typ, 'net': n or '', 'netclass': c, 'layers': layers,
+                'own': cls.get(c, {}).get('clearance', default_clr)}
+
+    def pad_item(p):
+        fp = fp_by_ref.get(p['ref'], {})
+        c = b['nets'][p['net']]['class'] if p['net'] else 'Default'
+        own = p.get('local_clearance')
+        if own is None:
+            own = fp.get('local_clearance')
+        if own is None:
+            own = cls.get(c, {}).get('clearance', default_clr)
+        return {'type': 'Pad', 'net': p['net'], 'netclass': c, 'ref': p['ref'], 'num': p['num'],
+                'lib': fp.get('lib'), 'layers': p['layers'], 'own': own}
+
+    def zone_item(z):
+        c = b['nets'][z['net']]['class'] if z['net'] in b['nets'] else 'Default'
+        own = z.get('clearance') or cls.get(c, {}).get('clearance', default_clr)
+        return {'type': 'Zone', 'net': z['net'], 'netclass': c, 'layers': z['layers'], 'own': own}
+
+    def layer_ok(rl, l):
+        if rl is None or l == '*':
+            return True
+        if rl == 'outer':
+            return l in (layers[0], layers[-1])
+        if rl == 'inner':
+            return l not in (layers[0], layers[-1])
+        return wild(l, rl)
+
+    def pair(a, c, l):
+        for _, rl, cond, cmin in reversed(rules):
+            if layer_ok(rl, l) and (cond is None or cond.eval(a, c) or cond.eval(c, a)):
+                return max(cmin, floor)
+        return max(a['own'], c['own'], floor)
+
+    def row(vals):
+        d = max(set(vals), key=vals.count)
+        return [round(d, 6), {str(i): round(v, 6) for i, v in enumerate(vals) if abs(v - d) > 1e-9}]
+
+    items = {t: [net_item(n, typ) for n in nets] + [net_item('', typ)] for t, typ in (('T', 'Track'), ('V', 'Via'))}
+    pads = [pad_item(p) for p in b['pads']]
+    zones = [zone_item(z) for z in b['zones']]
+    ww, pw, zw, zp = {}, {}, {}, {}
+    for l in lkeys:
+        ww[l] = {k: [row([pair(x, y, l) for y in items[k[1]]]) for x in items[k[0]]] for k in ('TT', 'TV', 'VV')}
+        pw[l] = {t: [row([pair(p, y, l) for y in items[t]]) for p in pads] for t in ('T', 'V')}
+        zw[l] = {t: [row([pair(z, y, l) for y in items[t]]) for z in zones] for t in ('T', 'V')}
+        zp[l] = [row([pair(z, p, l) for p in pads]) if pads else [0.0, {}] for z in zones]
+    return {'nets': nets, 'layers': lkeys, 'ww': ww, 'pw': pw, 'zw': zw, 'zp': zp,
+            'rules': [{'name': r[0], 'layer': r[1], 'condition': r[2].src if r[2] else None, 'min': r[3]} for r in rules]}
+
+
+def lookup(row, j):
+    """Value of a table row for column j."""
+    return row[1].get(str(j), row[0])
+
+
+def main(path):
+    b = json.load(open(path))
+    b['clr'] = clearance_tables(b, b.get('dru', ''))
+    b['width_rules'] = width_rules(b, b.get('dru', ''))
+    json.dump(b, open(path, 'w'), ensure_ascii=False)
+    print(f"{path}: clearance rules {len(b['clr']['rules'])}, nets {len(b['clr']['nets'])}")
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

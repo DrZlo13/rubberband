@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Tracks and vias from `rb route` into a copy of the board (KiCad Python).
+
+    "$PY" kicad/write_route.py board.kicad_pcb route.json out.kicad_pcb [board.json]
+
+Takes `tracks` (tracks with width); old tracks and vias are removed, zones are refilled. Via drill comes from
+the net class (from board.json: in KiCad 10 the board settings are not accessible from Python). .kicad_pro/.kicad_dru
+are copied alongside.
+"""
+import json
+import os
+import shutil
+import sys
+
+import pcbnew
+
+
+def main():
+    src, route, out = sys.argv[1:4]
+    r = json.load(open(route))
+    bj = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else None
+    b = pcbnew.LoadBoard(src)
+    for t in list(b.GetTracks()):
+        b.Remove(t)
+    mm = pcbnew.FromMM
+
+    def net(name):
+        # GetNetsByName is broken in KiCad 10 (swig): look up by name
+        return b.FindNet(name)
+
+    for t in r['tracks']:
+        lid = b.GetLayerID(t['layer'])
+        n = net(t['net'])
+        for p, q in zip(t['pts'], t['pts'][1:]):
+            s = pcbnew.PCB_TRACK(b)
+            s.SetStart(pcbnew.VECTOR2I(mm(p[0]), mm(p[1])))
+            s.SetEnd(pcbnew.VECTOR2I(mm(q[0]), mm(q[1])))
+            s.SetWidth(mm(t['width']))
+            s.SetLayer(lid)
+            if n:
+                s.SetNet(n)
+            b.Add(s)
+    for v in r['vias']:
+        n = net(v['net'])
+        via = pcbnew.PCB_VIA(b)
+        via.SetPosition(pcbnew.VECTOR2I(mm(v['pos'][0]), mm(v['pos'][1])))
+        via.SetWidth(mm(v['diameter']))
+        drill = None
+        if bj and v['net'] in bj['nets']:
+            drill = bj['classes'][bj['nets'][v['net']]['class']]['via_drill']
+        else:
+            try:
+                drill = n.GetNetClass().GetViaDrill() * 1e-6 if n else None
+            except Exception:
+                drill = None
+        via.SetDrill(mm(drill or 0.3))
+        via.SetLayerPair(b.GetLayerID('F.Cu'), b.GetLayerID('B.Cu'))
+        if n:
+            via.SetNet(n)
+        b.Add(via)
+    # pour against the new copper (the old one is left over from the original routing)
+    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    for ext in ('.kicad_pro', '.kicad_dru'):
+        s = os.path.splitext(src)[0] + ext
+        if os.path.exists(s):
+            shutil.copy(s, os.path.splitext(out)[0] + ext)
+    pcbnew.SaveBoard(out, b)
+    print('tracks', sum(len(t['pts']) - 1 for t in r['tracks']), 'vias', len(r['vias']), '→', out)
+    sys.stdout.flush()
+    os._exit(0)
+
+
+if __name__ == '__main__':
+    main()

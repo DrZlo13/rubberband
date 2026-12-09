@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""KiCad board -> JSON for the router core. Run with KiCad's Python (needs pcbnew).
+
+    PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
+    "$PY" kicad/export_board.py board.kicad_pcb out/board.json
+
+All lengths in mm. Polygons are lists of contours [[x, y], ...]: the first is the outer one, the rest are holes.
+.kicad_pro must be next to the board: net classes come from it.
+"""
+import json
+import os
+import sys
+
+import pcbnew
+
+MM = 1e-6  # nm -> mm
+
+
+def pt(p):
+    return [round(p.x * MM, 5), round(p.y * MM, 5)]
+
+
+def polyset(ps):
+    out = []
+    for i in range(ps.OutlineCount()):
+        contours = [[pt(ps.Outline(i).CPoint(k)) for k in range(ps.Outline(i).PointCount())]]
+        for h in range(ps.HoleCount(i)):
+            hole = ps.Hole(i, h)
+            contours.append([pt(hole.CPoint(k)) for k in range(hole.PointCount())])
+        out.append(contours)
+    return out
+
+
+def opt_mm(v):
+    """KiCad local clearance (optional or a number, 0 = not set) -> mm or None."""
+    if hasattr(v, 'has_value'):
+        v = v.value() if v.has_value() else None
+    return v * MM if v else None
+
+
+def main(src, dst):
+    b = pcbnew.LoadBoard(src)
+    copper = [l for l in b.GetEnabledLayers().CuStack()]
+    lname = b.GetLayerName
+    ds = b.GetDesignSettings()
+
+    outline = pcbnew.SHAPE_POLY_SET()
+    b.GetBoardPolygonOutlines(outline, False)
+
+    classes, nets = {}, {}
+    ns = ds.m_NetSettings
+    # GetNetsByName is broken in KiCad 10 (swig): nets by number
+    for code in range(b.GetNetCount()):
+        n = b.FindNet(code)
+        name = str(n.GetNetname()) if n else ''
+        if not name:
+            continue
+        nc = ns.GetEffectiveNetClass(name)
+        cname = str(nc.GetName())
+        classes[cname] = {
+            'clearance': nc.GetClearance() * MM,
+            'track_width': nc.GetTrackWidth() * MM,
+            'via_diameter': nc.GetViaDiameter() * MM,
+            'via_drill': nc.GetViaDrill() * MM,
+        }
+        nets[name] = {'class': cname}
+
+    pads, footprints = [], []
+    for fp in b.GetFootprints():
+        fp.BuildCourtyardCaches()
+        side = pcbnew.B_CrtYd if fp.IsFlipped() else pcbnew.F_CrtYd
+        crt = polyset(fp.GetCourtyard(side))
+        if not crt:  # no courtyard: footprint bounding box without texts
+            bb = fp.GetBoundingBox(False)
+            crt = [[[pt(pcbnew.VECTOR2I(bb.GetLeft(), bb.GetTop())), pt(pcbnew.VECTOR2I(bb.GetRight(), bb.GetTop())),
+                     pt(pcbnew.VECTOR2I(bb.GetRight(), bb.GetBottom())), pt(pcbnew.VECTOR2I(bb.GetLeft(), bb.GetBottom()))]]]
+        footprints.append({
+            'ref': fp.GetReference(), 'lib': str(fp.GetFPID().GetUniStringLibId()),
+            'pos': pt(fp.GetPosition()), 'orientation': fp.GetOrientationDegrees(),
+            'side': 'B' if fp.IsFlipped() else 'F', 'locked': fp.IsLocked(),
+            'courtyard': crt, 'pads': [], 'local_clearance': opt_mm(fp.GetLocalClearance()),
+        })
+        for p in fp.Pads():
+            footprints[-1]['pads'].append(len(pads))
+            layers = [lname(l) for l in copper if p.IsOnLayer(l)]
+            shapes = {}
+            for l in copper:
+                if p.IsOnLayer(l) and p.FlashLayer(l):
+                    shapes[lname(l)] = polyset(p.GetEffectivePolygon(l, pcbnew.ERROR_INSIDE))
+            pads.append({
+                'ref': fp.GetReference(), 'num': p.GetNumber(), 'net': p.GetNetname(),
+                'pos': pt(p.GetPosition()), 'layers': layers, 'shapes': shapes,
+                'drill': p.GetDrillSize().x * MM if p.HasHole() else 0,
+                'clearance': p.GetOwnClearance(copper[0]) * MM,
+                'local_clearance': opt_mm(p.GetLocalClearance()),
+                'orientation': p.GetOrientationDegrees(), 'spoke_angle': p.GetThermalSpokeAngleDegrees(),
+            })
+
+    tracks, vias = [], []
+    for t in b.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T:
+            vias.append({'net': t.GetNetname(), 'pos': pt(t.GetPosition()),
+                         'diameter': t.GetWidth(copper[0]) * MM, 'drill': t.GetDrillValue() * MM,
+                         'locked': t.IsLocked()})
+        else:
+            d = {'net': t.GetNetname(), 'layer': lname(t.GetLayer()), 'width': t.GetWidth() * MM,
+                 'start': pt(t.GetStart()), 'end': pt(t.GetEnd()), 'locked': t.IsLocked()}
+            if t.Type() == pcbnew.PCB_ARC_T:
+                d['mid'] = pt(t.GetMid())
+            tracks.append(d)
+
+    zones, keepouts = [], []
+    for z in b.Zones():
+        layers = [lname(l) for l in copper if z.IsOnLayer(l)]
+        poly = polyset(z.Outline())
+        if z.GetIsRuleArea():
+            keepouts.append({'name': z.GetZoneName(), 'layers': layers, 'poly': poly,
+                             'no_tracks': z.GetDoNotAllowTracks(), 'no_vias': z.GetDoNotAllowVias(),
+                             'no_pour': z.GetDoNotAllowZoneFills()})
+        else:
+            clr = z.GetLocalClearance()
+            clr = clr.value() if hasattr(clr, 'value') else clr
+            zones.append({'name': z.GetZoneName(), 'net': z.GetNetname(), 'layers': layers,
+                          'poly': poly, 'priority': z.GetAssignedPriority(),
+                          'clearance': (clr or 0) * MM, 'min_thickness': z.GetMinThickness() * MM,
+                          'thermal_gap': z.GetThermalReliefGap() * MM,
+                          'spoke_width': z.GetThermalReliefSpokeWidth() * MM,
+                          'pad_connection': int(z.GetPadConnection())})
+
+    out = {
+        'source': src,
+        'layers': [{'name': lname(l), 'type': pcbnew.LAYER.ShowType(b.GetLayerType(l))} for l in copper],
+        'outline': polyset(outline),
+        'rules': {'min_clearance': ds.m_MinClearance * MM, 'min_track': ds.m_TrackMinWidth * MM,
+                  'min_via': ds.m_ViasMinSize * MM, 'min_drill': ds.m_MinThroughDrill * MM,
+                  'edge_clearance': ds.m_CopperEdgeClearance * MM,
+                  'hole_clearance': ds.m_HoleClearance * MM},
+        'classes': classes, 'nets': nets, 'pads': pads, 'tracks': tracks, 'vias': vias,
+        'zones': zones, 'keepouts': keepouts, 'footprints': footprints,
+    }
+    dru = os.path.splitext(src)[0] + '.kicad_dru'
+    out['dru'] = open(dru).read() if os.path.exists(dru) else ''
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import dru as dru_mod
+    out['clr'] = dru_mod.clearance_tables(out, out['dru'])
+    out['width_rules'] = dru_mod.width_rules(out, out['dru'])
+    with open(dst, 'w') as f:
+        json.dump(out, f, ensure_ascii=False)
+    print(f'{len(pads)} pads, {len(nets)} nets, {len(tracks)} tracks, {len(vias)} vias, '
+          f'{len(zones)} zones, {len(keepouts)} keepouts → {dst}')
+    sys.stdout.flush()
+    os._exit(0)  # KiCad 10 Python crashes in GC on exit
+
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])

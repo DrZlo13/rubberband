@@ -1,0 +1,48 @@
+# rubberband
+
+A topological PCB autorouter for KiCad.
+
+Topology is solved first: which side of which obstacles each trace passes (PathFinder-style
+negotiation on a triangulation of the board, with edge capacities and Leiserson–Maley critical cuts).
+Geometry is then built from it: the shortest "rubber thread" in its topological class, inflated to
+track width and clearances (channels after Gao et al.). There is also a part placer that scores
+candidates by a full topological routing.
+
+Status: research prototype. 2 layers, through vias, net classes and `.kicad_dru` rules, neck-down
+at pins, pours.
+
+## Build
+
+    cargo build --release        # ./target/release/rb
+
+KiCad I/O is done by the scripts in `kicad/`, run with KiCad's Python (needs `pcbnew`); the
+clearance check is `tools/clearance.py` (Python 3.12, `shapely`).
+
+    PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
+
+## Routing a board
+
+    "$PY" kicad/export_board.py board.kicad_pcb out/board.json        # board → JSON (with clearance tables)
+    ./target/release/rb route out/board.json out/route.json           # routing
+    python tools/clearance.py out/board.json out/route.json --list 10 # our own clearance check
+    kicad/drc_route.sh board.kicad_pcb out/route.json out/kc out/board.json
+                                                                      # → out/kc/routed.kicad_pcb (zones filled) + KiCad DRC
+
+The source board is not modified: the result is written to a copy.
+
+## Placement
+
+    ./target/release/rb place out/board.json out/place --fix 'XS*' --rounds 80
+    "$PY" kicad/apply_placement.py board.kicad_pcb out/place/placement.json out/placed.kicad_pcb
+
+## Layout
+
+- `kicad/`: KiCad ↔ JSON (`export_board.py`, `write_route.py`, `apply_placement.py`),
+  `.kicad_dru` rules → clearance tables (`dru.py`).
+- `src/`: the Rust core, KiCad-agnostic: `mesh` (triangulation, via sites), `router`
+  (topology, negotiation, cuts), `geometry` (rubber thread and channel), `pour` (pours),
+  `place`, `global` (placement).
+- `rb/`: the first Python version, kept as a reference for cross-checking.
+- `boards/`: test boards.
+
+The work plan is in `PLAN.md`.

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.hqc/
+out/
+ext/
+
+
+# Added by cargo
+
+/target
+
+.worktrees/
