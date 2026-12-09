@@ -1555,7 +1555,23 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     } else { [c[0] - side * n[0] * 1e-4, c[1] - side * n[1] * 1e-4] };
                     // stack on the ray from vertex to trace, from topology, as the cut flow
                     let lim = if dist(c, q) < 1e-3 { reach } else { 2.0 * dist(c, q) + 0.5 };
-                    let st = r.ray_stack(l, v, q, &own, lim, &cidx);
+                    // the ray runs through the copper of a vertex w the thread wraps (the zero-width thread
+                    // passes w's center; the real one goes around w's stack): our pass may cross the ray before
+                    // w and again beyond it, and the one beyond is on the far side of w. A vertex inside the
+                    // bend meets w first and our pass only beyond it: ray_stack falls back to the nearest
+                    let before = near
+                        .iter()
+                        .filter(|x| x.2 && x.1.abs() > 1.5 && x.0 != v)
+                        .filter_map(|x| {
+                            let w = m.xy[x.0];
+                            let (lq, d) = (dist(c, q).max(1e-12), [q[0] - c[0], q[1] - c[1]]);
+                            let s = ((w[0] - c[0]) * d[0] + (w[1] - c[1]) * d[1]) / lq;
+                            let h = ((w[0] - c[0]) * d[1] - (w[1] - c[1]) * d[0]).abs() / lq;
+                            let core = vertex_core(r, x.0, l, net).max(1e-3);
+                            (h < core && s > 0.0 && s < lq + core).then_some(s)
+                        })
+                        .min_by(f64::total_cmp);
+                    let st = r.ray_stack(l, v, q, &own, lim, &cidx, before);
                     // own pad needs no clearance from own trace; it holds the trace only via
                     // foreign traces between them (a loop returning to its own pin)
                     let mine = mine_of(v, run.v0) || mine_of(v, run.v1);

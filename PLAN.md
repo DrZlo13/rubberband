@@ -12,9 +12,13 @@ only after it succeeds.
   the BGA topology (229 vias instead of 191).
   - ~~11 shorts: a thread touching a via site with collinear neighbours got a near-full-circle fan
     (noise sign of a zero turn vs the topology side). Now 197/10, s9 4 shorts.~~
-  - Left: a 1 mm via cluster at (197.8, 73.3), NET_183/925/1075, 2 mm deficit. Threads make U-turns
-    around a foreign via (NET_925 leaves its via, wraps NET_1075's and comes back) and lie collinear;
-    the cut is free (1.30 for 1.00), the channel is not: class 3 of item 1.
+  - ~~A 1 mm via cluster at (197.8, 73.3), NET_183/925/1075, 2 mm deficit: a ray from a pad to a
+    thread point at a wrapped via's center crossed our pass twice (before and beyond the via) and took
+    the far crossing, counting the via's own stack. Now the last own crossing before the via.
+    Cypress 196/6, s9 1 short.~~
+  - Left there: 0.25 mm on NET_925. A ray to the thread's end at its own via center has no own
+    crossing at all and counts NET_1075, which wraps that via. s10 worst place 0.190 → 0.155
+    (still not deep): check.
 - ~~`tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
   loudly, delete old output before a run.~~
 
