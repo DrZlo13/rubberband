@@ -41,6 +41,16 @@ patch the same holes; and the measurements we judged them by are unreliable. Ord
      crossings silently. This comes first, before the s9 micro-deficits.
    - Unit tests: none in the repo. Start with the audit cases (clearance window, cutout,
      keepout, warm start across layers) and `funnel`, `tangent`, `chords_cross`, `walk_cut`.
+   - Found on the bench: (a) the mesh merges pads overlapping in plan into one group and ring
+     whatever their layers and nets (an IC on B.Cu over LEDs on F.Cu): edges run through foreign
+     pads, a neighbouring pin of another net counts as own. Cross-layer overlaps of different nets:
+     s9 184, 5x5_1206_led_matrix 29, astable 6, ftdi 6, s10 2, s6 1. Fix: group only on a shared
+     layer; split crossing rings at their intersections so both are constraints; per-layer owner of
+     such a vertex. (b) The thread leaving its own pad is replaced by the pad center at the
+     portals and can cut a foreign pad next to it (3x4_tactswitch: fine pitch, rounded corner).
+     Going by the real own corners then fixes trellis-core (34 deep → 0) and part of ender3
+     (29 → 18), but breaks kick: the fan on two adjacent arc vertices of a rounded corner builds a
+     wrong wall (a tiny loop in the corner). Fan first, then this.
 2. Same margin in topology and geometry: the geometry adds `EPS` and `1/cos(FAN/2)` to stack
    radii, the topology overflows only at `need > free` (`cap_margin` 0). A cut filled exactly
    squeezes the channel: on s9, 124 of 126 places have a deficit of at most 0.005 mm. Give the

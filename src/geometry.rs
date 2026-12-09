@@ -1313,10 +1313,10 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
             // portals at own end pads: the trace goes straight through its own pad (otherwise the thread
             // bends at a corner of its own pad where there is no wall); a portal inside the pad is dropped, for a
             // portal with its own corner that end is replaced by the trace end (past a foreign vertex, right side)
-            let mut portals: Vec<(Pt, Pt)> = Vec::new();
             let n = run.edges.len();
             let lead = run.edges.iter().take_while(|&&(e, _, t)| { let (a, b) = portal_sides(r, e, t); mine0(a, run.v0) || mine0(b, run.v0) }).count();
             let trail = run.edges.iter().rev().take(n - lead).take_while(|&&(e, _, t)| { let (a, b) = portal_sides(r, e, t); mine0(a, run.v1) || mine0(b, run.v1) }).count();
+            let mut portals: Vec<(Pt, Pt)> = Vec::new();
             for (i, &(e, _, t)) in run.edges.iter().enumerate() {
                 let (a, b) = portal_sides(r, e, t);
                 let end = if i < lead { Some(run.v0) } else if i >= n - trail { Some(run.v1) } else { None };
@@ -1337,9 +1337,21 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
             // everything before the last return to the start and after the first arrival at the end is cut.
             // Arrival is any point of the end pad's copper on this layer (a corner, a foot), not only its center
             let (q0, q1) = (m.xy[run.v0], m.xy[run.v1]);
+            // the thread touches pad vertex x with nothing of another net between: at a portal with x as a
+            // side, no foreign crossing on that edge between x and our pass. Otherwise a foreign trace runs
+            // between our pad and the thread there (to a neighbouring pin), and a cut would cross it
+            let bare = |x: Pt| {
+                run.edges.iter().all(|&(e, key, t)| {
+                    let (a, b) = portal_sides(r, e, t);
+                    [a, b].iter().filter(|&&w| dist(m.xy[w], x) < 1e-9).all(|&w| {
+                        let near0 = m.edges[e][0] == w;
+                        !r.edge_crossings(run.l, e).iter().any(|&(k, n)| n as usize != run.net && if near0 { k < key } else { k > key })
+                    })
+                })
+            };
             let on_end = |x: Pt, end: usize, q: Pt| {
                 dist(x, q) < 1e-9
-                    || m.owner[end].is_some_and(|o| {
+                    || bare(x) && m.owner[end].is_some_and(|o| {
                         m.groups[m.group_of[o]].iter().any(|&pd| {
                             let ring = &m.pads[pd].ring;
                             m.pads[pd].on(run.l) && (crate::geom::in_ring(x, ring) || (0..ring.len()).any(|k| crate::geom::seg_dist(x, ring[k], ring[(k + 1) % ring.len()]) < 1e-9))
