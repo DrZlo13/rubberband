@@ -732,9 +732,11 @@ impl Router {
     /// Stack on the ray from vertex c to point o in the topology — the same picture as for cuts: nets of
     /// the chords the ray crosses, in order from c — up to the chord of our pass at o (`own`:
     /// triangle → its chords). If our own chord is not met within lim — the chords up to o.
-    /// `before`: the thread wraps a vertex at this distance along the ray (a fan at a bend there); own
-    /// chords beyond it are our pass on the far side of that vertex, so the last one before it is ours.
-    pub fn ray_stack(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx, before: Option<f64>) -> Vec<usize> {
+    /// `before`: the ray runs through a vertex of our thread at this distance (wrapped by it, or its end:
+    /// `.1`); own chords beyond it are on the far side of that vertex, so the last one before it is ours.
+    /// With none before it: at our end the stack ends there (the thread leaves the end's copper on this
+    /// side); at a wrapped vertex the ray's vertex is inside the bend, the nearest own chord as usual.
+    pub fn ray_stack(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx, before: Option<(f64, bool)>) -> Vec<usize> {
         let m = &self.m;
         let pc = m.xy[c];
         let len = dist(pc, o);
@@ -824,13 +826,14 @@ impl Router {
         // own chord of this site — the one nearest to o along the ray (the pass may cross the ray more than
         // once: a hairpin); earlier own chords — own net in the stack
         let near_o = || xs.iter().enumerate().filter(|x| x.1 .2).min_by(|a, b| (a.1 .0 - len).abs().total_cmp(&(b.1 .0 - len).abs())).map(|x| x.0);
-        let stop = match before {
-            Some(w) => xs.iter().enumerate().filter(|x| x.1 .2 && x.1 .0 < w).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)).map(|x| x.0).or_else(near_o),
-            None => near_o(),
-        };
-        let end = match stop {
-            Some(k) => k,
-            None => xs.iter().position(|x| x.0 > len).unwrap_or(xs.len()),
+        let up_to_o = || near_o().unwrap_or_else(|| xs.iter().position(|x| x.0 > len).unwrap_or(xs.len()));
+        let end = match before {
+            Some((w, is_end)) => match xs.iter().enumerate().filter(|x| x.1 .2 && x.1 .0 < w).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)) {
+                Some((k, _)) => k,
+                None if is_end => xs.iter().position(|x| x.0 >= w).unwrap_or(xs.len()),
+                None => up_to_o(),
+            },
+            None => up_to_o(),
         };
         xs[..end].iter().map(|x| x.1 as usize).collect()
     }

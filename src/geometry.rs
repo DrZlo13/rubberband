@@ -763,7 +763,9 @@ fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterat
     let wi = r.w_at(net, v);
     // own net in the stack takes space only if there is a foreign one beyond it (farther from vertex):
     // our own other pass, wrapped by a foreign trace
-    let mut list: Vec<usize> = between.filter(|&n| Some(n) != vnet).collect();
+    // the vertex's own net next to its copper leaves it and takes no space; beyond a foreign trace
+    // (it comes back around one wrapping the vertex) it does
+    let mut list: Vec<usize> = between.skip_while(|&n| Some(n) == vnet).collect();
     while list.last() == Some(&net) {
         list.pop();
     }
@@ -1416,9 +1418,13 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                             }
                             // own end acts like own pad: holds only via foreign traces between it
                             // and the thread (a foreign thread wraps our end and we go around it); side is
-                            // per cross line
+                            // per cross line, except where the thread comes back through the end's center
+                            // (a U-turn around a foreign vertex): there the topology knows the side
                             if v == run.v0 || v == run.v1 {
-                                near.push((v, 1.0, false));
+                                match topo.get(&v) {
+                                    Some(&sd) if sd != 0.0 => near.push((v, 2.0 * sd, true)),
+                                    _ => near.push((v, 1.0, false)),
+                                }
                                 continue;
                             }
                             let c = m.xy[v];
@@ -1555,22 +1561,25 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     } else { [c[0] - side * n[0] * 1e-4, c[1] - side * n[1] * 1e-4] };
                     // stack on the ray from vertex to trace, from topology, as the cut flow
                     let lim = if dist(c, q) < 1e-3 { reach } else { 2.0 * dist(c, q) + 0.5 };
-                    // the ray runs through the copper of a vertex w the thread wraps (the zero-width thread
-                    // passes w's center; the real one goes around w's stack): our pass may cross the ray before
-                    // w and again beyond it, and the one beyond is on the far side of w. A vertex inside the
-                    // bend meets w first and our pass only beyond it: ray_stack falls back to the nearest
+                    // the ray runs through the copper of a vertex w of our thread, wrapped by it or its end (the
+                    // zero-width thread passes w's center; the real one goes around w's stack or leaves w's
+                    // copper): our pass may cross the ray before w and again beyond it, and everything beyond
+                    // w is on its far side
                     let before = near
                         .iter()
-                        .filter(|x| x.2 && x.1.abs() > 1.5 && x.0 != v)
-                        .filter_map(|x| {
-                            let w = m.xy[x.0];
+                        .filter(|x| x.2 && x.1.abs() > 1.5)
+                        .map(|x| (x.0, false))
+                        .chain([(run.v0, true), (run.v1, true)])
+                        .filter(|&(w, _)| w != v)
+                        .filter_map(|(wv, is_end)| {
+                            let w = m.xy[wv];
                             let (lq, d) = (dist(c, q).max(1e-12), [q[0] - c[0], q[1] - c[1]]);
                             let s = ((w[0] - c[0]) * d[0] + (w[1] - c[1]) * d[1]) / lq;
                             let h = ((w[0] - c[0]) * d[1] - (w[1] - c[1]) * d[0]).abs() / lq;
-                            let core = vertex_core(r, x.0, l, net).max(1e-3);
-                            (h < core && s > 0.0 && s < lq + core).then_some(s)
+                            let core = vertex_core(r, wv, l, net).max(1e-3);
+                            (h < core && s > 0.0 && s < lq + core).then_some((s, is_end))
                         })
-                        .min_by(f64::total_cmp);
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
                     let st = r.ray_stack(l, v, q, &own, lim, &cidx, before);
                     // own pad needs no clearance from own trace; it holds the trace only via
                     // foreign traces between them (a loop returning to its own pin)
@@ -1592,7 +1601,10 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     let rr0 = stack_radius(r, v, l, net, st.into_iter());
                     // fan lines through FAN: a chord between adjacent portals cuts the circle arc inward
                     let rr0 = rr0 / (FAN / 2.0).cos();
-                    let rr = if mine { rr0 } else { rr0.min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002) };
+                    // the thread must reach its ends: near an end a foreign stack does not cover it. Away from
+                    // the end (the cross line farther from it than the vertex) the stack is the stack
+                    let cap = |p: Pt| if dist(o, p) < dist(c, p) { dist(c, p) - 0.002 } else { f64::INFINITY };
+                    let rr = if mine { rr0 } else { rr0.min(cap(p0)).min(cap(p1)) };
                     if !mine && m.kind[v] == Kind::Pad {
                         rrs.push((v, rr, st_dbg.clone(), side));
                     }

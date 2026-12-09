@@ -16,9 +16,12 @@ only after it succeeds.
     thread point at a wrapped via's center crossed our pass twice (before and beyond the via) and took
     the far crossing, counting the via's own stack. Now the last own crossing before the via.
     Cypress 196/6, s9 1 short.~~
-  - Left there: 0.25 mm on NET_925. A ray to the thread's end at its own via center has no own
-    crossing at all and counts NET_1075, which wraps that via. s10 worst place 0.190 → 0.155
-    (still not deep): check.
+  - ~~Left there: 0.25 mm on NET_925 and a short below the vias: a ray to the thread's end at its own
+    via center counted NET_1075 beyond it; a thread coming back through its own end's center lost that
+    end's side; the via's own net was dropped from its stack even beyond a foreign trace; the stack cap
+    by the distance to the thread's ends applied far from them. Cypress 194/4, s9 no shorts (KiCad DRC:
+    0 unconnected, 8 clearance places, worst 0.104).~~
+  - s10 worst place 0.190 → 0.155 (still not deep): check.
 - ~~`tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
   loudly, delete old output before a run.~~
 
