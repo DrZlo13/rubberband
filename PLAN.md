@@ -25,6 +25,42 @@ only after it succeeds.
 - ~~`tools/cy_all.sh` hides router crashes (`2>/dev/null`) and the check reads stale files: fail
   loudly, delete old output before a run.~~
 
+## 0a. Causes before symptoms (audits 2026-12-09)
+
+Two audits of the math and logic. The deep places fixed on s9/hihat were real bugs, but the fixes
+patch the same holes; and the measurements we judged them by are unreliable. Order:
+
+1. Measurements.
+   - ~~`tools/clearance.py`: search window by the largest rule clearance (was a fixed 0.5 mm);
+     board edge clearance and copper outside the board; shorts count as deep at any rule; exact
+     location (nearest points). Tests: `tools/test_clearance.py`.~~
+   - ~~Bundled `test_data` boards into the regression: `tools/bench.sh`.~~ Baseline (f92ede4):
+     failed nets 5 (all on `astable_multivibrator`), places 213, deep 101, edge 3. Shorts with no
+     failed nets: ender3-loadcell 21, trellis-core 33, ftdi-jtag-programmer 14,
+     5x5_1206_led_matrix 8, 3x4_tactswitch_ir_remote 4, pic-programmer 1: the router passes
+     crossings silently. This comes first, before the s9 micro-deficits.
+   - Unit tests: none in the repo. Start with the audit cases (clearance window, cutout,
+     keepout, warm start across layers) and `funnel`, `tangent`, `chords_cross`, `walk_cut`.
+2. Same margin in topology and geometry: the geometry adds `EPS` and `1/cos(FAN/2)` to stack
+   radii, the topology overflows only at `need > free` (`cap_margin` 0). A cut filled exactly
+   squeezes the channel: on s9, 124 of 126 places have a deficit of at most 0.005 mm. Give the
+   topology the same margin so that the place count means something.
+3. One width rule for neck-down: a cut takes `min` over its ends (`cut_content`), a mesh edge
+   `max` (`overflow`), the geometry each vertex separately (`stack_radius`). Pick one and use it
+   everywhere. Revisit f92ede4 (narrowing a squeezed cross line): it moves back only the wall
+   that was decisive before narrowing, not the extremum over all walls, so it can open too much
+   room; fix or drop it in favour of the single rule.
+4. Stacks from the topological order around the vertex instead of rays to a zero-width thread
+   (section 2): `before`, `is_end`, `edge_stack`, `h < vertex_core` are all patches of that.
+5. Functional holes: inner board cutouts and second outlines (`outline[0][0]` everywhere),
+   keepout zones (exported, not read), warm start keeps a path on the old layer after a pad flip
+   (no layer check of the end pad), vias near the edge (`edge_keep` hardcoded), board edge as a
+   wall only at vertices.
+
+Smaller audit items (placement gradient of nested parts, `set_fp` orientation, `core_min` of a
+pad without a net, key precision after ~40 bisections, via–via clearance from layer 0 only):
+take when touching that code.
+
 ## 1. Router: honest deficit instead of the midpoint
 
 A squeezed portal (`tl < tr`) currently places the trace in the middle. Instead: feedback into the topology.

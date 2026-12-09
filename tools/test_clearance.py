@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Regression tests of tools/clearance.py on tiny synthetic boards.
+
+    python tools/test_clearance.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def board(clr, outline, edge=0.5):
+    """Two nets A and B, one layer, every clearance `clr`, no pads."""
+    row = [[clr, {}] for _ in range(3)]
+    return {
+        'layers': [{'name': 'F.Cu'}],
+        'outline': outline,
+        'rules': {'edge_clearance': edge},
+        'pads': [],
+        'clr': {'nets': ['A', 'B'], 'ww': {'*': {'TT': row, 'TV': row, 'VV': row}}, 'pw': {'*': {'T': [], 'V': []}}},
+    }
+
+
+def check(b, tracks):
+    with tempfile.TemporaryDirectory() as d:
+        bp, rp = os.path.join(d, 'b.json'), os.path.join(d, 'r.json')
+        json.dump(b, open(bp, 'w'))
+        json.dump({'tracks': tracks, 'vias': []}, open(rp, 'w'))
+        out = subprocess.run([sys.executable, os.path.join(HERE, 'clearance.py'), bp, rp], capture_output=True, text=True, check=True).stdout
+    f = out.split()
+    return {'places': int(f[1].rstrip(',')), 'edge': int(f[f.index('edge') + 1].rstrip(','))}
+
+
+def track(net, pts, w=0.2):
+    return {'net': net, 'layer': 'F.Cu', 'width': w, 'pts': pts}
+
+
+RECT = [[[[0, 0], [20, 0], [20, 10], [0, 10]]]]
+
+
+def test_large_rule():
+    # 0.75 mm of copper gap against a 1 mm rule: beyond a fixed 0.5 mm search window
+    r = check(board(1.0, RECT), [track('A', [[2, 4], [18, 4]]), track('B', [[2, 4.95], [18, 4.95]])])
+    assert r['places'] == 1, r
+
+
+def test_rule_met():
+    r = check(board(0.2, RECT), [track('A', [[2, 4], [18, 4]]), track('B', [[2, 5], [18, 5]])])
+    assert r == {'places': 0, 'edge': 0}, r
+
+
+def test_cutout():
+    # a track straight through an inner cutout (8..12, 3..7)
+    hole = [[8, 3], [12, 3], [12, 7], [8, 7]]
+    r = check(board(0.2, [[RECT[0][0], hole]]), [track('A', [[2, 5], [18, 5]])])
+    assert r['edge'] == 1, r
+
+
+def test_edge():
+    r = check(board(0.2, RECT, edge=0.5), [track('A', [[2, 0.4], [18, 0.4]])])
+    assert r['edge'] == 1, r
+
+
+if __name__ == '__main__':
+    tests = [v for k, v in sorted(globals().items()) if k.startswith('test_')]
+    for t in tests:
+        t()
+        print('ok', t.__name__)

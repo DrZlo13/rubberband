@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 # SPDX-License-Identifier: AGPL-3.0-only
 """Our own exact clearance check of a routing (repeatable, and without the report truncation KiCad has):
-copper of tracks, vias and pads of different nets on the same layer closer than the clearance.
+copper of tracks, vias and pads of different nets on the same layer closer than the clearance, and
+routed copper (tracks, vias) closer to the board edge than the edge clearance or outside the board
+(cutouts and inner outlines included).
 
     python tools/clearance.py board.json route.json [--list N]
 
@@ -18,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from dru import lookup  # noqa: E402
 
 from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import nearest_points, unary_union
 from shapely.strtree import STRtree
 
 # maximum arc error in KiCad polygons (default m_MaxError), mm
@@ -70,12 +73,24 @@ def main():
                 # the contour is exported inscribed (ERROR_INSIDE): the KiCad arc extends beyond it by up to ARC_ERR
                 items.append((l, p['net'], Polygon(poly[0], poly[1:]).buffer(ARC_ERR, quad_segs=4), 0, 'pad', pi))
     geoms = [it[2].buffer(it[3], quad_segs=4) if it[3] else it[2] for it in items]
+
+    # search window: the largest clearance in the tables (a fixed window misses larger rules)
+    def floats(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                yield from floats(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                yield from floats(v)
+        elif isinstance(x, (int, float)) and not isinstance(x, bool):
+            yield float(x)
+    window = max([0.0, *floats(c['ww']), *floats(c['pw'])]) + 0.01
     tree = STRtree(geoms)
     worst = {}
     for i, (l, n, g, ri, k, _) in enumerate(items):
         if k == 'pad':
             continue  # pads are not checked against each other: that is the board, not the routing
-        for j in tree.query(geoms[i].buffer(0.5)):
+        for j in tree.query(geoms[i].buffer(window)):
             j = int(j)
             if j == i:
                 continue
@@ -87,16 +102,33 @@ def main():
             if d < need - 1e-6:
                 key = tuple(sorted([(n, k), (n2, k2)]))
                 if key not in worst or d < worst[key][0]:
-                    gi, gj = geoms[i], geoms[j]
-                    p = gi.intersection(gj).centroid if d == 0 else gi.boundary.interpolate(gi.boundary.project(gj.centroid))
+                    p = nearest_points(g, g2)[0]
                     worst[key] = (d, need, (round(p.x, 3), round(p.y, 3)))
     places = {tuple(sorted([k[0][0], k[1][0]])) for k in worst}
-    deep = sum(1 for v in worst.values() if v[0] < v[1] - 0.05)
+    deep = sum(1 for v in worst.values() if v[0] < v[1] - 0.05 or v[0] == 0)  # a short is deep at any rule
     shorts = sum(1 for v in worst.values() if v[0] == 0)
     mn = min((v[0] for v in worst.values()), default=None)
-    print(f"places {len(places)}, item pairs {len(worst)}, deep(>0.05) {deep}, shorts {shorts}, worst {mn}")
+    # board edge: routed copper (pads are the board's) closer to the edge than edge_clearance or outside
+    ec = b.get('rules', {}).get('edge_clearance', 0.0) or 0.0
+    area = unary_union([Polygon(poly[0], poly[1:]) for poly in b['outline']])
+    edge_line = area.boundary
+    edge = {}
+    for l, n, g, ri, k, _ in items:
+        if k == 'pad':
+            continue
+        d = g.distance(edge_line) - ri
+        if not area.contains(g):
+            d = min(d, 0.0)
+        if d < ec - 1e-6 and (n not in edge or d < edge[n][0]):
+            p = nearest_points(g, edge_line)[0]
+            edge[n] = (d, (round(p.x, 3), round(p.y, 3)))
+    edge_deep = sum(1 for v in edge.values() if v[0] < ec - 0.05)
+    print(f"places {len(places)}, item pairs {len(worst)}, deep(>0.05) {deep}, shorts {shorts}, worst {mn}, "
+          f"edge {len(edge)}, edge deep {edge_deep}")
     for k, v in sorted(worst.items(), key=lambda kv: kv[1][0])[:a.list]:
         print(f"  {v[0]:.3f}/{v[1]:.2f} {k[0][0]}:{k[0][1]} — {k[1][0]}:{k[1][1]} at {v[2]}")
+    for n, v in sorted(edge.items(), key=lambda kv: kv[1][0])[:a.list]:
+        print(f"  {v[0]:.3f}/{ec:.2f} {n} — board edge at {v[1]}")
 
 
 if __name__ == '__main__':
