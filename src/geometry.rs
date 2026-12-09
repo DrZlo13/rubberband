@@ -1334,13 +1334,24 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
             p.dedup_by(|a, b| dist(*a, *b) < 1e-12);
             // own end pad is contracted to the trace end point, but a pad is an area: a thread that
             // returned into it (left, wrapped a foreign corner, came back) may leave from there again;
-            // everything before the last return to the start and after the first arrival at the end is cut
+            // everything before the last return to the start and after the first arrival at the end is cut.
+            // Arrival is any point of the end pad's copper on this layer (a corner, a foot), not only its center
             let (q0, q1) = (m.xy[run.v0], m.xy[run.v1]);
-            if let Some(j) = p.iter().rposition(|&x| dist(x, q0) < 1e-9).filter(|&j| j > 0 && j + 1 < p.len()) {
+            let on_end = |x: Pt, end: usize, q: Pt| {
+                dist(x, q) < 1e-9
+                    || m.owner[end].is_some_and(|o| {
+                        m.groups[m.group_of[o]].iter().any(|&pd| {
+                            let ring = &m.pads[pd].ring;
+                            m.pads[pd].on(run.l) && (crate::geom::in_ring(x, ring) || (0..ring.len()).any(|k| crate::geom::seg_dist(x, ring[k], ring[(k + 1) % ring.len()]) < 1e-9))
+                        })
+                    })
+            };
+            if let Some(j) = p.iter().rposition(|&x| on_end(x, run.v0, q0)).filter(|&j| j > 0 && j + 1 < p.len()) {
                 p.drain(1..=j);
             }
-            if let Some(i) = p.iter().position(|&x| dist(x, q1) < 1e-9).filter(|&i| i > 0 && i + 1 < p.len()) {
-                p.truncate(i + 1);
+            if let Some(i) = p.iter().position(|&x| on_end(x, run.v1, q1)).filter(|&i| i > 0 && i + 1 < p.len()) {
+                p.truncate(i);
+                p.push(q1);
             }
             p
         })

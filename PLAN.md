@@ -33,6 +33,10 @@ Squeeze classes (`RB_OVERDIAG`):
 2. there is no cut (`nocut`: 5 mm cutoff, "blocked", touches a pad);
 3. the cut exists and is free, but the channel is squeezed: the cut and channel models disagree.
 
+Survey (2026-12-09, after the s9/s5 fixes): no class 1; class 3 is mostly the first inflate round
+before neck-down (gone in the result); the deep ones left were geometry bugs (s9, s5), not missing cuts.
+Feedback into topology would have hidden them: look at each remaining squeeze first.
+
 - Collect squeezes as (layer, lv, rv) pairs; if there is no cut, add one (Arc::make_mut on the cutset),
   run another negotiation round from the current state; repeat until geometry finds no new ones.
 - Class 3: investigate the discrepancy rather than papering over it with cuts.
@@ -54,7 +58,8 @@ Squeeze classes (`RB_OVERDIAG`):
   (chosen after a regression on the local boards); the stack cap by the distance to the thread's
   ends only on cross lines nearer the end.
 - PathFinder: a lower bound, compare against it.
-- Shorts: s10 (2, topological crossing that negotiation does not remove), s5 (1, not investigated).
+- Shorts: s10 (2, topological crossing that negotiation does not remove), ~~s5 (1: a loop that
+  reached a corner of its own end pad was not cut, only one through the pad center)~~, s8 (1).
 - Nondeterminism (s9: 16 and 21 places with the same settings).
 
 ## 3. Routing quality (from another model's review of a test board)
