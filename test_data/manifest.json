@@ -1,0 +1,4108 @@
+{
+ "description": "rubberband test boards. Bundled boards live under test_data/<id>; the rest are fetched into test_data/extended/<id> by tools/fetch_test_data.py and verified by git blob hash.",
+ "boards": [
+  {
+   "id": "1layer/triangle_problem",
+   "category": "1layer",
+   "name": "triangle_problem",
+   "path": "1layer/triangle_problem",
+   "bundled": true,
+   "title": "Topola unilayer test: triangle problem (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/triangle_problem",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "triangle_problem.kicad_pcb": "tests/unilayer/triangle_problem/triangle_problem.kicad_pcb",
+     "triangle_problem.kicad_pro": "tests/unilayer/triangle_problem/triangle_problem.kicad_pro"
+    },
+    "blobs": {
+     "triangle_problem.kicad_pcb": "555a7b5dff4d4170386cb72bb135f02fb8d2d52d",
+     "triangle_problem.kicad_pro": "a9403dfd3e77d8ff69321a65e05d8a9c94948449"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     102.5,
+     94.5
+    ],
+    "footprints": 6,
+    "pads": 6,
+    "nets": 3,
+    "connections": 3,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 3,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 14.2
+   }
+  },
+  {
+   "id": "1layer/short_squeeze_through_under_bends",
+   "category": "1layer",
+   "name": "short_squeeze_through_under_bends",
+   "path": "1layer/short_squeeze_through_under_bends",
+   "bundled": true,
+   "title": "Topola unilayer test: squeeze through under bends (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/short_squeeze_through_under_bends",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "short_squeeze_through_under_bends.kicad_pcb": "tests/unilayer/short_squeeze_through_under_bends/short_squeeze_through_under_bends.kicad_pcb",
+     "short_squeeze_through_under_bends.kicad_pro": "tests/unilayer/short_squeeze_through_under_bends/short_squeeze_through_under_bends.kicad_pro"
+    },
+    "blobs": {
+     "short_squeeze_through_under_bends.kicad_pcb": "ff7b7d41a7b844692e6fc8544432abf1de0e8387",
+     "short_squeeze_through_under_bends.kicad_pro": "b2fc993d98684fe5984fa3dc193bf0ccbee21352"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     55.0,
+     80.0
+    ],
+    "footprints": 2,
+    "pads": 10,
+    "nets": 5,
+    "connections": 5,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 5,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 18.2
+   }
+  },
+  {
+   "id": "1layer/smd_non_rectangular_buck_converter",
+   "category": "1layer",
+   "name": "smd_non_rectangular_buck_converter",
+   "path": "1layer/smd_non_rectangular_buck_converter",
+   "bundled": true,
+   "title": "Topola unilayer test: non-rectangular outline (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/smd_non_rectangular_buck_converter",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "smd_non_rectangular_buck_converter.kicad_pcb": "tests/unilayer/smd_non_rectangular_buck_converter/smd_non_rectangular_buck_converter.kicad_pcb",
+     "smd_non_rectangular_buck_converter.kicad_pro": "tests/unilayer/smd_non_rectangular_buck_converter/smd_non_rectangular_buck_converter.kicad_pro"
+    },
+    "blobs": {
+     "smd_non_rectangular_buck_converter.kicad_pcb": "b67785f710380d7847c731c890d0bc6c9db7199e",
+     "smd_non_rectangular_buck_converter.kicad_pro": "dd0ffe802e0c16ac9bb1e234582227bf324cebc5"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     24.5,
+     17.0
+    ],
+    "footprints": 4,
+    "pads": 8,
+    "nets": 3,
+    "connections": 5,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 5,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 6.6
+   }
+  },
+  {
+   "id": "1layer/tht_db25_to_tht_db25",
+   "category": "1layer",
+   "name": "tht_db25_to_tht_db25",
+   "path": "1layer/tht_db25_to_tht_db25",
+   "bundled": true,
+   "title": "Topola unilayer test: 25-bit THT bus (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/tht_db25_to_tht_db25",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "tht_db25_to_tht_db25.kicad_pcb": "tests/unilayer/tht_db25_to_tht_db25/tht_db25_to_tht_db25.kicad_pcb",
+     "tht_db25_to_tht_db25.kicad_pro": "tests/unilayer/tht_db25_to_tht_db25/tht_db25_to_tht_db25.kicad_pro"
+    },
+    "blobs": {
+     "tht_db25_to_tht_db25.kicad_pcb": "6e06616eb801fa046656d37e65317adeebbdb3c6",
+     "tht_db25_to_tht_db25.kicad_pro": "756999996336c4d058f29235d702fb8463ae7ccf"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     41.9,
+     25.4
+    ],
+    "footprints": 2,
+    "pads": 50,
+    "nets": 25,
+    "connections": 25,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 25,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 88.1
+   }
+  },
+  {
+   "id": "1layer/vga_dac_breakout",
+   "category": "1layer",
+   "name": "vga_dac_breakout",
+   "path": "1layer/vga_dac_breakout",
+   "bundled": true,
+   "title": "Topola unilayer test: VGA resistor DAC breakout (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/vga_dac_breakout",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "vga_dac_breakout.kicad_pcb": "tests/unilayer/vga_dac_breakout/vga_dac_breakout.kicad_pcb",
+     "vga_dac_breakout.kicad_pro": "tests/unilayer/vga_dac_breakout/vga_dac_breakout.kicad_pro"
+    },
+    "blobs": {
+     "vga_dac_breakout.kicad_pcb": "5b797c61209abd2d7493fbb86f47d92e7948cbef",
+     "vga_dac_breakout.kicad_pro": "7bf216e242a5b6e51f8052287e945368226fb503"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     33.0,
+     41.8
+    ],
+    "footprints": 14,
+    "pads": 51,
+    "nets": 17,
+    "connections": 29,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 29,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 73.0
+   }
+  },
+  {
+   "id": "1layer/4x4_1206_led_matrix_breakout",
+   "category": "1layer",
+   "name": "4x4_1206_led_matrix_breakout",
+   "path": "1layer/4x4_1206_led_matrix_breakout",
+   "bundled": true,
+   "title": "Topola unilayer test: 4x4 LED matrix (planar)",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/unilayer/4x4_1206_led_matrix_breakout",
+   "notes": "Unrouted topological unit test; guaranteed 1-layer planar routable on F.Cu.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "4x4_1206_led_matrix_breakout.kicad_pcb": "tests/unilayer/4x4_1206_led_matrix_breakout/4x4_1206_led_matrix_breakout.kicad_pcb",
+     "4x4_1206_led_matrix_breakout.kicad_pro": "tests/unilayer/4x4_1206_led_matrix_breakout/4x4_1206_led_matrix_breakout.kicad_pro"
+    },
+    "blobs": {
+     "4x4_1206_led_matrix_breakout.kicad_pcb": "a5d92368eaf357cbe5ad4c02b6396330ee2d0036",
+     "4x4_1206_led_matrix_breakout.kicad_pro": "b364cd2fe4b49336bcd07c50704ef531fd32ddd0"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     23.5,
+     26.0
+    ],
+    "footprints": 22,
+    "pads": 48,
+    "nets": 12,
+    "connections": 36,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 36,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 41.6
+   }
+  },
+  {
+   "id": "2layer/prerouted_lm317_breakout",
+   "category": "2layer",
+   "name": "prerouted_lm317_breakout",
+   "path": "2layer/prerouted_lm317_breakout",
+   "bundled": true,
+   "title": "Topola multilayer test: prerouted_lm317_breakout",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/multilayer/prerouted_lm317_breakout",
+   "notes": "Topola two-layer test, already routed in the file.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "prerouted_lm317_breakout.kicad_pcb": "tests/multilayer/prerouted_lm317_breakout/prerouted_lm317_breakout.kicad_pcb",
+     "prerouted_lm317_breakout.kicad_pro": "tests/multilayer/prerouted_lm317_breakout/prerouted_lm317_breakout.kicad_pro"
+    },
+    "blobs": {
+     "prerouted_lm317_breakout.kicad_pcb": "d6985b3d79860feaee6dcc5deaa7778ab9e77d09",
+     "prerouted_lm317_breakout.kicad_pro": "2bc4a8cff1be1d6a1f0b62a479d3be064fb2b87c"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     38.0,
+     14.0
+    ],
+    "footprints": 9,
+    "pads": 19,
+    "nets": 4,
+    "connections": 15,
+    "human_ref": {
+     "tracks": 18,
+     "tracks_per_layer": {
+      "B.Cu": 9,
+      "F.Cu": 9
+     },
+     "length_mm": 43.8,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 27.7
+   }
+  },
+  {
+   "id": "2layer/astable_multivibrator",
+   "category": "2layer",
+   "name": "astable_multivibrator",
+   "path": "2layer/astable_multivibrator",
+   "bundled": true,
+   "title": "Topola multilayer test: astable_multivibrator",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/multilayer/astable_multivibrator",
+   "notes": "Unrouted Topola two-layer test (tests/multilayer upstream).",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "astable_multivibrator.kicad_pcb": "tests/multilayer/astable_multivibrator/astable_multivibrator.kicad_pcb",
+     "astable_multivibrator.kicad_pro": "tests/multilayer/astable_multivibrator/astable_multivibrator.kicad_pro"
+    },
+    "blobs": {
+     "astable_multivibrator.kicad_pcb": "2f34aed3c7ee57aa417aef59b7c1c8a6e3a16158",
+     "astable_multivibrator.kicad_pro": "d4ea2ce2e4268df56879481eccb450a4fe0c58d3"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     5.8,
+     7.3
+    ],
+    "footprints": 12,
+    "pads": 36,
+    "nets": 8,
+    "connections": 16,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 16,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 23.6
+   }
+  },
+  {
+   "id": "2layer/ecc83",
+   "category": "2layer",
+   "name": "ecc83",
+   "path": "2layer/ecc83",
+   "bundled": true,
+   "title": "KiCad demo: ecc83",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/ecc83",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "ecc83.kicad_pcb": "demos/ecc83/ecc83-pp.kicad_pcb",
+     "ecc83.kicad_pro": "demos/ecc83/ecc83-pp.kicad_pro"
+    },
+    "blobs": {
+     "ecc83.kicad_pcb": "52879bcad3a717c98a9caa09263eb6d78ba24788",
+     "ecc83.kicad_pro": "a08dcd4eba1de8b77f1e13cade47805da5e8bfca"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "top_cu",
+      "type": "signal"
+     },
+     {
+      "name": "bottom_cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     52.1,
+     46.4
+    ],
+    "footprints": 15,
+    "pads": 33,
+    "nets": 9,
+    "connections": 20,
+    "human_ref": {
+     "tracks": 59,
+     "tracks_per_layer": {
+      "bottom_cu": 59
+     },
+     "length_mm": 211.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "bottom_cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 80.0
+   }
+  },
+  {
+   "id": "2layer/water-level-monitor",
+   "category": "2layer",
+   "name": "water-level-monitor",
+   "path": "2layer/water-level-monitor",
+   "bundled": true,
+   "title": "Arduino water-level monitor",
+   "author": "Srushti D",
+   "licence": "MIT",
+   "home": "https://github.com/Srushti-D-Hebbar/arduino-water-level-monitor/tree/7b47f46949e99d8075590de0c5a08a550d646d84",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "Srushti-D-Hebbar/arduino-water-level-monitor",
+    "ref": "7b47f46949e99d8075590de0c5a08a550d646d84",
+    "files": {
+     "water-level-monitor.kicad_pcb": "hardware/water_level.kicad_pcb",
+     "water-level-monitor.kicad_pro": "hardware/water_level.kicad_pro"
+    },
+    "blobs": {
+     "water-level-monitor.kicad_pcb": "8e54e1c8a51efd8823ed474afbd033a513e02da3",
+     "water-level-monitor.kicad_pro": "5fe259676cf918e7e722e6764ef3e782614800ae"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     88.6,
+     78.8
+    ],
+    "footprints": 19,
+    "pads": 94,
+    "nets": 20,
+    "connections": 52,
+    "human_ref": {
+     "tracks": 193,
+     "tracks_per_layer": {
+      "F.Cu": 139,
+      "B.Cu": 54
+     },
+     "length_mm": 793.9,
+     "vias_through": 24,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 161.9,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (14s)",
+     "zap": "0/0 (5s)",
+     "freerouting": "0/7 (17s)"
+    }
+   }
+  },
+  {
+   "id": "2layer/3x4_tactswitch_ir_remote",
+   "category": "2layer",
+   "name": "3x4_tactswitch_ir_remote",
+   "path": "2layer/3x4_tactswitch_ir_remote",
+   "bundled": true,
+   "title": "Topola multilayer test: 3x4_tactswitch_ir_remote",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/multilayer/3x4_tactswitch_ir_remote",
+   "notes": "Unrouted Topola two-layer test (tests/multilayer upstream).",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "3x4_tactswitch_ir_remote.kicad_pcb": "tests/multilayer/3x4_tactswitch_ir_remote/3x4_tactswitch_ir_remote.kicad_pcb",
+     "3x4_tactswitch_ir_remote.kicad_pro": "tests/multilayer/3x4_tactswitch_ir_remote/3x4_tactswitch_ir_remote.kicad_pro"
+    },
+    "blobs": {
+     "3x4_tactswitch_ir_remote.kicad_pcb": "c36381c32ad8a18a7a14e869e780a6d2bd88c8d7",
+     "3x4_tactswitch_ir_remote.kicad_pro": "60614c04eda7ae62a791626b2375370a9de1fe13"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     34.3,
+     48.9
+    ],
+    "footprints": 21,
+    "pads": 102,
+    "nets": 17,
+    "connections": 74,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 74,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 140.0
+   }
+  },
+  {
+   "id": "2layer/5x5_1206_led_matrix",
+   "category": "2layer",
+   "name": "5x5_1206_led_matrix",
+   "path": "2layer/5x5_1206_led_matrix",
+   "bundled": true,
+   "title": "Topola multilayer test: 5x5_1206_led_matrix",
+   "author": "Topola contributors",
+   "licence": "MIT",
+   "home": "https://codeberg.org/topola/topola/src/commit/2d92f8d9231f4ed96f8e80936d4cc69a828d3d97/tests/multilayer/5x5_1206_led_matrix",
+   "notes": "Unrouted Topola two-layer test (tests/multilayer upstream). Upstream file has 20 copper_edge_clearance DRC errors.",
+   "upstream": {
+    "kind": "codeberg",
+    "repo": "topola/topola",
+    "ref": "2d92f8d9231f4ed96f8e80936d4cc69a828d3d97",
+    "files": {
+     "5x5_1206_led_matrix.kicad_pcb": "tests/multilayer/5x5_1206_led_matrix/5x5_1206_led_matrix.kicad_pcb",
+     "5x5_1206_led_matrix.kicad_pro": "tests/multilayer/5x5_1206_led_matrix/5x5_1206_led_matrix.kicad_pro"
+    },
+    "blobs": {
+     "5x5_1206_led_matrix.kicad_pcb": "a7fb28a34934b3289ff874a15c73f776b6f67567",
+     "5x5_1206_led_matrix.kicad_pro": "658f7f0a50c510795741fb007e736092417e1f87"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     22.9,
+     32.6
+    ],
+    "footprints": 41,
+    "pads": 126,
+    "nets": 26,
+    "connections": 91,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 91,
+     "copper_drc_errors": 20,
+     "copper_drc_types": {
+      "copper_edge_clearance": 20
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 107.7
+   }
+  },
+  {
+   "id": "2layer/complex_hierarchy",
+   "category": "2layer",
+   "name": "complex_hierarchy",
+   "path": "2layer/complex_hierarchy",
+   "bundled": true,
+   "title": "KiCad demo: complex_hierarchy",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/complex_hierarchy",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "complex_hierarchy.kicad_pcb": "demos/complex_hierarchy/complex_hierarchy.kicad_pcb",
+     "complex_hierarchy.kicad_pro": "demos/complex_hierarchy/complex_hierarchy.kicad_pro"
+    },
+    "blobs": {
+     "complex_hierarchy.kicad_pcb": "3d37a6c827fd04462f73c929cc1520b4cee37cad",
+     "complex_hierarchy.kicad_pro": "a6f17938fdb76f83a446be86131b6417790abfd5"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "top_copper",
+      "type": "power"
+     },
+     {
+      "name": "bottom_copper",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     100.7,
+     80.0
+    ],
+    "footprints": 68,
+    "pads": 165,
+    "nets": 50,
+    "connections": 112,
+    "human_ref": {
+     "tracks": 364,
+     "tracks_per_layer": {
+      "top_copper": 37,
+      "bottom_copper": 327
+     },
+     "length_mm": 1265.7,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 166,
+     "zones_per_layer": {
+      "top_copper": [
+       "-VAA",
+       "HT",
+       "Net-(Q201-E)",
+       "Net-(Q204-E)"
+      ],
+      "bottom_copper": [
+       "+12V",
+       "-VAA",
+       "/12Vext",
+       "/ampli_ht_horizontal/PIEZO_IN",
+       "/ampli_ht_horizontal/PIEZO_OUT",
+       "/ampli_ht_horizontal/S_OUT+",
+       "/ampli_ht_horizontal/Vpil_0_3,3V",
+       "/ampli_ht_vertical/PIEZO_IN",
+       "/ampli_ht_vertical/PIEZO_OUT",
+       "/ampli_ht_vertical/S_OUT+",
+       "/ampli_ht_vertical/Vpil_0_3,3V",
+       "GND",
+       "HT",
+       "Net-(C201-Pad2)",
+       "Net-(C202-Pad1)",
+       "Net-(C204-Pad1)",
+       "Net-(C301-Pad2)",
+       "Net-(C302-Pad1)",
+       "Net-(C304-Pad1)",
+       "Net-(D201-K)",
+       "Net-(D202-K)",
+       "Net-(D203-A)",
+       "Net-(D203-K)",
+       "Net-(D204-K)",
+       "Net-(D301-K)",
+       "Net-(D302-K)",
+       "Net-(D303-A)",
+       "Net-(D303-K)",
+       "Net-(D304-K)",
+       "Net-(Q202-E)",
+       "Net-(Q203-E)",
+       "Net-(Q204-B)",
+       "Net-(Q301-E)",
+       "Net-(Q302-E)",
+       "Net-(Q303-E)",
+       "Net-(Q304-B)",
+       "Net-(Q304-E)",
+       "Net-(R212-Pad2)",
+       "Net-(R213-Pad1)",
+       "Net-(R312-Pad2)",
+       "Net-(R313-Pad1)",
+       "Net-(U102-CAP+)",
+       "Net-(U102-CAP-)",
+       "Net-(U201A--)",
+       "Net-(U201B-+)",
+       "Net-(U301A--)",
+       "Net-(U301B-+)",
+       "VCC"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.2,
+     "min_track": 0.2032,
+     "min_via": 0.889,
+     "min_drill": 0.508
+    },
+    "export_json_kb": 325.4
+   }
+  },
+  {
+   "id": "2layer/pic-programmer",
+   "category": "2layer",
+   "name": "pic-programmer",
+   "path": "2layer/pic-programmer",
+   "bundled": true,
+   "title": "KiCad demo: PIC programmer",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/pic_programmer",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "pic-programmer.kicad_pcb": "demos/pic_programmer/pic_programmer.kicad_pcb",
+     "pic-programmer.kicad_pro": "demos/pic_programmer/pic_programmer.kicad_pro"
+    },
+    "blobs": {
+     "pic-programmer.kicad_pcb": "b4d4adb82a1345cf5a6e97f78162e723292186e5",
+     "pic-programmer.kicad_pro": "2e5e93ba4da1e873e6f200f4a446de7a9497df8f"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "top_layer",
+      "type": "signal"
+     },
+     {
+      "name": "bottom_layer",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     160.0,
+     99.1
+    ],
+    "footprints": 63,
+    "pads": 247,
+    "nets": 34,
+    "connections": 125,
+    "human_ref": {
+     "tracks": 370,
+     "tracks_per_layer": {
+      "top_layer": 65,
+      "bottom_layer": 305
+     },
+     "length_mm": 1745.7,
+     "vias_through": 6,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "bottom_layer": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.25,
+     "min_via": 0.9,
+     "min_drill": 0.5
+    },
+    "export_json_kb": 412.6,
+    "published_baselines": {
+     "source": "autorouter-bench 2026-10",
+     "koppar": "100% 0 DRC 6 vias (17s)",
+     "freerouting": "100% 5 DRC 0 vias (4.8s)",
+     "zap": "100% 0 DRC 28 vias (79s)"
+    }
+   }
+  },
+  {
+   "id": "2layer/ender3-loadcell",
+   "category": "2layer",
+   "name": "ender3-loadcell",
+   "path": "2layer/ender3-loadcell",
+   "bundled": true,
+   "title": "Ender-3 load-cell bed-levelling sensor",
+   "author": "Lakshminarayanan",
+   "licence": "MIT",
+   "home": "https://github.com/jujojujo2003/Ender-3-3DPrinter-Load-Cell-Bed-Leveling-Sensor/tree/eae5c6f3e67d0b7f83a500bfb3d1aef38cb69b0b",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "jujojujo2003/Ender-3-3DPrinter-Load-Cell-Bed-Leveling-Sensor",
+    "ref": "eae5c6f3e67d0b7f83a500bfb3d1aef38cb69b0b",
+    "files": {
+     "ender3-loadcell.kicad_pcb": "PCB/LoadcellSensor.kicad_pcb",
+     "ender3-loadcell.kicad_pro": "PCB/LoadcellSensor.kicad_pro"
+    },
+    "blobs": {
+     "ender3-loadcell.kicad_pcb": "460e95c9b7dd97b88463d99f2047f325375a836d",
+     "ender3-loadcell.kicad_pro": "bf99b0ee11b064679d5ba5a213cc5a3932b4ffcc"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "power"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     42.0,
+     42.0
+    ],
+    "footprints": 56,
+    "pads": 243,
+    "nets": 43,
+    "connections": 157,
+    "human_ref": {
+     "tracks": 651,
+     "tracks_per_layer": {
+      "F.Cu": 621,
+      "B.Cu": 30
+     },
+     "length_mm": 989.0,
+     "vias_through": 55,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.1016,
+     "min_via": 0.5,
+     "min_drill": 0.2
+    },
+    "export_json_kb": 236.0,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (78s)",
+     "zap": "0/2 (29s)",
+     "freerouting": "1/2 (71s)"
+    }
+   }
+  },
+  {
+   "id": "2layer/rp2040-minimal",
+   "category": "2layer",
+   "name": "rp2040-minimal",
+   "path": "2layer/rp2040-minimal",
+   "bundled": true,
+   "title": "RP2040 Minimal Design Example, rev 3",
+   "author": "Raspberry Pi Ltd",
+   "licence": "MIT",
+   "home": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
+   "notes": "Rev 3 (MIT) from the Raspberry Pi design-files zip; rev 2 had non-SPDX terms.",
+   "upstream": {
+    "kind": "zip",
+    "url": "https://datasheets.raspberrypi.com/rp2040/Minimal-KiCAD.zip",
+    "files": {
+     "rp2040-minimal.kicad_pcb": "RPI-RP2040-MINIMAL_R3-S1_public/RPI-RP2040-MINIMAL_R3-S1.kicad_pcb",
+     "rp2040-minimal.kicad_pro": "RPI-RP2040-MINIMAL_R3-S1_public/RPI-RP2040-MINIMAL_R3-S1.kicad_pro"
+    },
+    "blobs": {
+     "rp2040-minimal.kicad_pcb": "4228a9059f1a9d9f22332a45abd6e7257a07bce7",
+     "rp2040-minimal.kicad_pro": "91ee76945496607cde99a356e17dc5c628433f99"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     52.0,
+     51.0
+    ],
+    "footprints": 34,
+    "pads": 219,
+    "nets": 51,
+    "connections": 163,
+    "human_ref": {
+     "tracks": 313,
+     "tracks_per_layer": {
+      "F.Cu": 303,
+      "B.Cu": 10
+     },
+     "length_mm": 1035.5,
+     "vias_through": 28,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 6,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+1V1",
+       "+3V3",
+       "GND",
+       "VBUS"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.15,
+     "min_via": 0.6,
+     "min_drill": 0.25
+    },
+    "export_json_kb": 245.5
+   }
+  },
+  {
+   "id": "2layer/bm7",
+   "category": "2layer",
+   "name": "bm7",
+   "path": "extended/2layer/bm7",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm7",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm7",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm7.kicad_pcb": "bm7/bm7.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm7.kicad_pcb": "4b1e27c05c2834260b4defef931a59b216edddbc"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     20.5,
+     13.9
+    ],
+    "footprints": 8,
+    "pads": 40,
+    "nets": 9,
+    "connections": 25,
+    "human_ref": {
+     "tracks": 89,
+     "tracks_per_layer": {
+      "Top": 89
+     },
+     "length_mm": 128.3,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 33.2
+   }
+  },
+  {
+   "id": "2layer/bm6",
+   "category": "2layer",
+   "name": "bm6",
+   "path": "extended/2layer/bm6",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm6",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm6",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm6.kicad_pcb": "bm6/bm6.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm6.kicad_pcb": "3f00372c080118a3b4f474ce2e1f1facf44f2b29"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     22.0,
+     60.0
+    ],
+    "footprints": 28,
+    "pads": 140,
+    "nets": 51,
+    "connections": 86,
+    "human_ref": {
+     "tracks": 346,
+     "tracks_per_layer": {
+      "Top": 268,
+      "Bottom": 78
+     },
+     "length_mm": 778.9,
+     "vias_through": 30,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 175.5
+   }
+  },
+  {
+   "id": "2layer/bm4",
+   "category": "2layer",
+   "name": "bm4",
+   "path": "extended/2layer/bm4",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm4",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm4",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm4.kicad_pcb": "bm4/bm4.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm4.kicad_pcb": "6be30d559cd545a787f4fda2afb940ac931db5cf"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     40.0,
+     41.0
+    ],
+    "footprints": 48,
+    "pads": 163,
+    "nets": 47,
+    "connections": 107,
+    "human_ref": {
+     "tracks": 430,
+     "tracks_per_layer": {
+      "Top": 339,
+      "Bottom": 91
+     },
+     "length_mm": 1043.2,
+     "vias_through": 37,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 154.2
+   }
+  },
+  {
+   "id": "2layer/bm8",
+   "category": "2layer",
+   "name": "bm8",
+   "path": "extended/2layer/bm8",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm8",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm8",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm8.kicad_pcb": "bm8/bm8.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm8.kicad_pcb": "abd6ddbd9ce3a7548a4b6f15ca0f9cbc8dbe65c3"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     56.4,
+     86.4
+    ],
+    "footprints": 36,
+    "pads": 188,
+    "nets": 58,
+    "connections": 116,
+    "human_ref": {
+     "tracks": 398,
+     "tracks_per_layer": {
+      "Bottom": 310,
+      "Top": 88
+     },
+     "length_mm": 1483.4,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 412.7
+   }
+  },
+  {
+   "id": "2layer/bm3",
+   "category": "2layer",
+   "name": "bm3",
+   "path": "extended/2layer/bm3",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm3",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm3",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm3.kicad_pcb": "bm3/bm3.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm3.kicad_pcb": "aaabd4e35a6d2c9ab89113c6de1716671b895d8e"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     43.9,
+     35.1
+    ],
+    "footprints": 58,
+    "pads": 229,
+    "nets": 44,
+    "connections": 143,
+    "human_ref": {
+     "tracks": 706,
+     "tracks_per_layer": {
+      "Top": 519,
+      "Bottom": 187
+     },
+     "length_mm": 1300.7,
+     "vias_through": 44,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 217.7
+   }
+  },
+  {
+   "id": "2layer/bm1",
+   "category": "2layer",
+   "name": "bm1",
+   "path": "extended/2layer/bm1",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm1",
+   "author": "Arduino (adapted by T.-C. Lin et al., UCSD, ASP-DAC 2021)",
+   "licence": "NOASSERTION",
+   "licence_note": "Arduino Mega derivative (CC-BY-SA per upstream bm1.license.txt); not redistributed until the exact licence text is verified.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm1",
+   "notes": "Standard academic 2-layer routing benchmark; human-routed reference included.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm1.kicad_pcb": "bm1/bm1.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm1.kicad_pcb": "554eed39c77cb476fecbdc76dc86eb625ecf29fb"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     101.5,
+     53.3
+    ],
+    "footprints": 57,
+    "pads": 319,
+    "nets": 99,
+    "connections": 195,
+    "human_ref": {
+     "tracks": 1736,
+     "tracks_per_layer": {
+      "Top": 1084,
+      "Bottom": 652
+     },
+     "length_mm": 5034.8,
+     "vias_through": 129,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 543.0,
+    "upstream_origin": "https://www.arduino.cc/en/Main/arduinoBoardMega/"
+   }
+  },
+  {
+   "id": "2layer/stickhub",
+   "category": "2layer",
+   "name": "stickhub",
+   "path": "extended/2layer/stickhub",
+   "bundled": false,
+   "title": "KiCad demo: stickhub",
+   "author": "Stefan Hamminga (rbts.co) / KiCad demos",
+   "licence": "LicenseRef-CC-BY-NC-SA-4.0-with-commercial-exemption",
+   "licence_note": "Non-commercial; see demos/stickhub/LICENSE.md upstream. Not redistributed.",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/stickhub",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "stickhub.kicad_pcb": "demos/stickhub/StickHub.kicad_pcb",
+     "stickhub.kicad_pro": "demos/stickhub/StickHub.kicad_pro"
+    },
+    "blobs": {
+     "stickhub.kicad_pcb": "34fb7f3c6a1e4d0bcb44785462cc1b729590ad4c",
+     "stickhub.kicad_pro": "986c1dcba856af9d94e9ff4815cef432e67c1eea"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     16.5,
+     40.0
+    ],
+    "footprints": 94,
+    "pads": 278,
+    "nets": 45,
+    "connections": 226,
+    "human_ref": {
+     "tracks": 1293,
+     "tracks_per_layer": {
+      "F.Cu": 772,
+      "B.Cu": 521
+     },
+     "length_mm": 742.7,
+     "vias_through": 87,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 5,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "+1V8",
+       "+5V",
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.15,
+     "min_track": 0.15,
+     "min_via": 0.5,
+     "min_drill": 0.25
+    },
+    "export_json_kb": 399.5
+   }
+  },
+  {
+   "id": "2layer/discretesim-hwtest",
+   "category": "2layer",
+   "name": "discretesim-hwtest",
+   "path": "extended/2layer/discretesim-hwtest",
+   "bundled": false,
+   "title": "discretesim test board",
+   "author": "cnlohr",
+   "licence": "MIT",
+   "home": "https://github.com/cnlohr/discretesim/tree/f7a169ee07b18b6c857d23582474b8ba20185436",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "cnlohr/discretesim",
+    "ref": "f7a169ee07b18b6c857d23582474b8ba20185436",
+    "files": {
+     "discretesim-hwtest.kicad_pcb": "hwtest/hwtest.kicad_pcb",
+     "discretesim-hwtest.kicad_pro": "hwtest/hwtest.kicad_pro"
+    },
+    "blobs": {
+     "discretesim-hwtest.kicad_pcb": "5609025048916f5df25c210f6560c973ad5e11cc",
+     "discretesim-hwtest.kicad_pro": "f51bd16ab84f8f97fa18fb1f725f6da12e67fa58"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     99.7,
+     73.5
+    ],
+    "footprints": 362,
+    "pads": 743,
+    "nets": 161,
+    "connections": 582,
+    "human_ref": {
+     "tracks": 1311,
+     "tracks_per_layer": {
+      "F.Cu": 1081,
+      "B.Cu": 230
+     },
+     "length_mm": 1552.1,
+     "vias_through": 354,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 312,
+     "zones_per_layer": {
+      "F.Cu": [
+       "FAA",
+       "FAB",
+       "FACi",
+       "GND",
+       "Net-(D13-A)",
+       "Net-(D16-A)",
+       "Net-(D8-K)",
+       "Net-(N14-D)",
+       "Net-(N17-G)",
+       "Net-(N18-G)",
+       "Net-(N19-G)",
+       "Net-(N20-D)",
+       "Net-(N21-G)",
+       "Net-(N22-D)",
+       "Net-(N23-G)",
+       "Net-(N24-D)",
+       "Net-(N33-S)",
+       "Net-(N35-D)",
+       "Net-(N35-G)",
+       "Net-(N35-S)",
+       "Net-(N36-G)",
+       "Net-(N37-G)",
+       "Net-(N39-G)",
+       "Net-(N45-G)",
+       "Net-(N46-G)",
+       "Net-(N52-S)",
+       "Net-(P47-D)",
+       "VDD",
+       "X"
+      ],
+      "B.Cu": [
+       "FAA",
+       "FAB",
+       "FACi",
+       "GND",
+       "Net-(D13-A)",
+       "Net-(D16-A)",
+       "Net-(D8-K)",
+       "Net-(N14-D)",
+       "Net-(N17-G)",
+       "Net-(N18-G)",
+       "Net-(N19-G)",
+       "Net-(N20-D)",
+       "Net-(N21-G)",
+       "Net-(N22-D)",
+       "Net-(N23-G)",
+       "Net-(N24-D)",
+       "Net-(N33-S)",
+       "Net-(N35-D)",
+       "Net-(N35-G)",
+       "Net-(N35-S)",
+       "Net-(N36-G)",
+       "Net-(N37-G)",
+       "Net-(N39-G)",
+       "Net-(N45-G)",
+       "Net-(N46-G)",
+       "Net-(N52-S)",
+       "Net-(P47-D)",
+       "VDD",
+       "X"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.45,
+     "min_drill": 0.25
+    },
+    "export_json_kb": 867.6,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "7/0 (1136s)",
+     "zap": "0/0 (40s)",
+     "freerouting": "62/0 (613s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_signal/bm10",
+   "category": "multilayer_signal",
+   "name": "bm10",
+   "path": "extended/multilayer_signal/bm10",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm10 (4L signal)",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm10",
+   "notes": "4-layer all-signal benchmark (Top/Route2/Route15/Bottom), 0 zones, 37 through vias; original Eagle->KiCad file has 3 minor track-end unconnected artifacts on U28/U29.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm10.kicad_pcb": "bm10/bm10.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm10.kicad_pcb": "e4ad687ae853cc7253ff7b26fe8720852c0b9a67"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Route2",
+      "type": "signal"
+     },
+     {
+      "name": "Route15",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [
+     "Route2",
+     "Route15"
+    ],
+    "inner_plane_layers": [],
+    "size_mm": [
+     58.0,
+     59.5
+    ],
+    "footprints": 58,
+    "pads": 233,
+    "nets": 35,
+    "connections": 160,
+    "human_ref": {
+     "tracks": 776,
+     "tracks_per_layer": {
+      "Top": 612,
+      "Bottom": 125,
+      "Route2": 20,
+      "Route15": 19
+     },
+     "length_mm": 1743.4,
+     "vias_through": 37,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 3,
+     "copper_drc_errors": 35,
+     "copper_drc_types": {
+      "annular_width": 31,
+      "hole_clearance": 4
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.127,
+     "min_via": 0.2,
+     "min_drill": 0.1
+    },
+    "export_json_kb": 306.0
+   }
+  },
+  {
+   "id": "multilayer_signal/bm9",
+   "category": "multilayer_signal",
+   "name": "bm9",
+   "path": "extended/multilayer_signal/bm9",
+   "bundled": false,
+   "title": "DAC 2020 / PCBBenchmarks bm9 (4L signal)",
+   "author": "Unknown (stripped for ASP-DAC 2021 double-blind review; curated by T.-C. Lin et al., UCSD)",
+   "licence": "NOASSERTION",
+   "licence_note": "Licence and authorship stripped from the blinded ASP-DAC 2021 benchmark repository; not redistributed.",
+   "home": "https://github.com/aspdac-submission-pcb-layout/PCBBenchmarks/tree/4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0/bm9",
+   "notes": "4-layer all-signal benchmark (Top/Route2/Route15/Bottom), 0 zones, 166 through vias, 0 unconnected.",
+   "upstream": {
+    "kind": "github",
+    "repo": "aspdac-submission-pcb-layout/PCBBenchmarks",
+    "ref": "4fc65cdbcfc8ffed76dddd2caf23add2ed5c02a0",
+    "files": {
+     "bm9.kicad_pcb": "bm9/bm9.routed.kicad_pcb"
+    },
+    "blobs": {
+     "bm9.kicad_pcb": "510ff6e0c0420e08101b9f670c085e4b1c33dfb5"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "Top",
+      "type": "signal"
+     },
+     {
+      "name": "Route2",
+      "type": "signal"
+     },
+     {
+      "name": "Route15",
+      "type": "signal"
+     },
+     {
+      "name": "Bottom",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [
+     "Route2",
+     "Route15"
+    ],
+    "inner_plane_layers": [],
+    "size_mm": [
+     86.0,
+     71.5
+    ],
+    "footprints": 61,
+    "pads": 314,
+    "nets": 63,
+    "connections": 199,
+    "human_ref": {
+     "tracks": 1175,
+     "tracks_per_layer": {
+      "Top": 875,
+      "Bottom": 201,
+      "Route2": 74,
+      "Route15": 25
+     },
+     "length_mm": 3721.3,
+     "vias_through": 166,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 0,
+     "copper_drc_errors": 1,
+     "copper_drc_types": {
+      "hole_clearance": 1
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.127,
+     "min_via": 0.4,
+     "min_drill": 0.2
+    },
+    "export_json_kb": 368.6
+   }
+  },
+  {
+   "id": "multilayer_planes/dual-ipex-csi-interposer",
+   "category": "multilayer_planes",
+   "name": "dual-ipex-csi-interposer",
+   "path": "multilayer_planes/dual-ipex-csi-interposer",
+   "bundled": true,
+   "title": "Antmicro dual IPEX CSI interposer",
+   "author": "Antmicro",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/antmicro/dual-ipex-csi-interposer/tree/6b6bd0af5aafe13c02377d534a23a6373922f350",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "antmicro/dual-ipex-csi-interposer",
+    "ref": "6b6bd0af5aafe13c02377d534a23a6373922f350",
+    "files": {
+     "dual-ipex-csi-interposer.kicad_pcb": "dual-ipex-csi-interposer.kicad_pcb",
+     "dual-ipex-csi-interposer.kicad_pro": "dual-ipex-csi-interposer.kicad_pro"
+    },
+    "blobs": {
+     "dual-ipex-csi-interposer.kicad_pcb": "da7050ccd413e9aaff2a46699ff8e9b99ed42880",
+     "dual-ipex-csi-interposer.kicad_pro": "0c350235c7676dbfd19c64b159e969e0e712ae0f"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "power"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     26.5,
+     64.3
+    ],
+    "footprints": 29,
+    "pads": 152,
+    "nets": 41,
+    "connections": 85,
+    "human_ref": {
+     "tracks": 511,
+     "tracks_per_layer": {
+      "F.Cu": 262,
+      "B.Cu": 249
+     },
+     "length_mm": 866.3,
+     "vias_through": 107,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 13,
+     "zones_per_layer": {
+      "F.Cu": [
+       "3V3_FFC",
+       "5V0_SYS",
+       "GND"
+      ],
+      "In1.Cu": [
+       "3V3_FFC",
+       "GND"
+      ],
+      "In2.Cu": [
+       "5V0_SYS",
+       "GND"
+      ],
+      "B.Cu": [
+       "3V3_FFC",
+       "5V0_SYS"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.15,
+     "min_via": 0.6,
+     "min_drill": 0.25
+    },
+    "export_json_kb": 163.7,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (64s)",
+     "zap": "0/9 (33s)",
+     "freerouting": "0/68 (71s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/trellis-core",
+   "category": "multilayer_planes",
+   "name": "trellis-core",
+   "path": "multilayer_planes/trellis-core",
+   "bundled": true,
+   "title": "Trellis Core",
+   "author": "Protolux Electronics SARL-S",
+   "licence": "CERN-OHL-P-2.0",
+   "home": "https://github.com/protolux-electronics/trellis_core/tree/db4fe71623c14bcea47d7457d0db4c99d3899124",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "protolux-electronics/trellis_core",
+    "ref": "db4fe71623c14bcea47d7457d0db4c99d3899124",
+    "files": {
+     "trellis-core.kicad_pcb": "src/trellis_core.kicad_pcb",
+     "trellis-core.kicad_pro": "src/trellis_core.kicad_pro"
+    },
+    "blobs": {
+     "trellis-core.kicad_pcb": "d63b0c9f78b7cd6eebaddb4488c83136baea8de8",
+     "trellis-core.kicad_pro": "bdf8ec4052d7d8d9fbff7a835dd5c25701bf1010"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     50.0,
+     50.0
+    ],
+    "footprints": 89,
+    "pads": 342,
+    "nets": 43,
+    "connections": 208,
+    "human_ref": {
+     "tracks": 540,
+     "tracks_per_layer": {
+      "F.Cu": 451,
+      "B.Cu": 89
+     },
+     "length_mm": 853.2,
+     "vias_through": 80,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 7,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+0V9",
+       "+3V3",
+       "GND",
+       "Net-(U1-SW)",
+       "Net-(U2-SW)",
+       "Net-(U4-VBUS)"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "+3V3"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.1,
+     "min_track": 0.1,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 328.6,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (25s)",
+     "zap": "0/0 (20s)",
+     "freerouting": "0/2 (130s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/ftdi-jtag-programmer",
+   "category": "multilayer_planes",
+   "name": "ftdi-jtag-programmer",
+   "path": "multilayer_planes/ftdi-jtag-programmer",
+   "bundled": true,
+   "title": "FTDI JTAG programmer",
+   "author": "Anthony Bernaert",
+   "licence": "CERN-OHL-P-2.0",
+   "home": "https://github.com/anthony-bernaert/ftdi-jtag-programmer/tree/c33005ef528526c137ba8fd1e9cf4e8ceab63a1f",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "anthony-bernaert/ftdi-jtag-programmer",
+    "ref": "c33005ef528526c137ba8fd1e9cf4e8ceab63a1f",
+    "files": {
+     "ftdi-jtag-programmer.kicad_pcb": "JTAGProgrammer/JTAGProgrammer.kicad_pcb",
+     "ftdi-jtag-programmer.kicad_pro": "JTAGProgrammer/JTAGProgrammer.kicad_pro"
+    },
+    "blobs": {
+     "ftdi-jtag-programmer.kicad_pcb": "6b48e13e3342de5e9d6eea11a8be39b036eb98d7",
+     "ftdi-jtag-programmer.kicad_pro": "383f38ee87b3ef1ad1ff3c9558d38aa3200afb7d"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     44.0,
+     64.0
+    ],
+    "footprints": 122,
+    "pads": 365,
+    "nets": 63,
+    "connections": 264,
+    "human_ref": {
+     "tracks": 791,
+     "tracks_per_layer": {
+      "F.Cu": 735,
+      "B.Cu": 56
+     },
+     "length_mm": 1008.0,
+     "vias_through": 123,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 6,
+     "zones_per_layer": {
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "+2V5",
+       "+3V3",
+       "/JTAG/VIO_JTAG",
+       "/UART/VIO_UART",
+       "/VBUS_FILT"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 387.0,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (222s)",
+     "zap": "0/1 (20s)",
+     "freerouting": "11/4 (205s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/cvbs-mipi-bridge",
+   "category": "multilayer_planes",
+   "name": "cvbs-mipi-bridge",
+   "path": "extended/multilayer_planes/cvbs-mipi-bridge",
+   "bundled": false,
+   "title": "Antmicro CVBS-to-MIPI bridge",
+   "author": "Antmicro",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/antmicro/cvbs-mipi-bridge/tree/7cbcec2bceaf6e1efd25cce1d73ff4989dfcfe02",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "antmicro/cvbs-mipi-bridge",
+    "ref": "7cbcec2bceaf6e1efd25cce1d73ff4989dfcfe02",
+    "files": {
+     "cvbs-mipi-bridge.kicad_pcb": "cvbs-mipi-bridge.kicad_pcb",
+     "cvbs-mipi-bridge.kicad_pro": "cvbs-mipi-bridge.kicad_pro"
+    },
+    "blobs": {
+     "cvbs-mipi-bridge.kicad_pcb": "4c700d9765b2ac4273b08db9715dcca34d6cf44c",
+     "cvbs-mipi-bridge.kicad_pro": "c1e9114a7e337cbd0526812c532c35bf54666615"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "power"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     55.0,
+     70.0
+    ],
+    "footprints": 116,
+    "pads": 316,
+    "nets": 63,
+    "connections": 211,
+    "human_ref": {
+     "tracks": 578,
+     "tracks_per_layer": {
+      "F.Cu": 464,
+      "In2.Cu": 18,
+      "B.Cu": 96
+     },
+     "length_mm": 981.6,
+     "vias_through": 295,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 14,
+     "zones_per_layer": {
+      "F.Cu": [
+       "3V3_SYS",
+       "AVDD_1V8",
+       "DVDD_1V8",
+       "GND",
+       "Net-(C12-Pad1)",
+       "Net-(IC2-VOUT)",
+       "PVDD_1V8"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "3V3_SYS",
+       "AVDD_1V8",
+       "DVDD_1V8",
+       "PVDD_1V8"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.125,
+     "min_track": 0.125,
+     "min_via": 0.4,
+     "min_drill": 0.25
+    },
+    "export_json_kb": 379.3,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (47s)",
+     "zap": "0/2 (109s)",
+     "freerouting": "4/16 (410s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/argos-demo",
+   "category": "multilayer_planes",
+   "name": "argos-demo",
+   "path": "extended/multilayer_planes/argos-demo",
+   "bundled": false,
+   "title": "Argos demo board",
+   "author": "CNES",
+   "licence": "CERN-OHL-S-2.0",
+   "home": "https://github.com/CNES/argos-demo-board/tree/1eccb3f20cb9004c046dba82b72bf85c500efcaa",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "CNES/argos-demo-board",
+    "ref": "1eccb3f20cb9004c046dba82b72bf85c500efcaa",
+    "files": {
+     "argos-demo.kicad_pcb": "ARGOS DEMO.kicad_pcb",
+     "argos-demo.kicad_pro": "ARGOS DEMO.kicad_pro"
+    },
+    "blobs": {
+     "argos-demo.kicad_pcb": "e1ebb1455e9182d7cc54ce94a4e4e2e729e855d8",
+     "argos-demo.kicad_pro": "e128ec07bfbd6e632b09f01bf84358891855d1f2"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     50.0,
+     80.0
+    ],
+    "footprints": 91,
+    "pads": 335,
+    "nets": 74,
+    "connections": 234,
+    "human_ref": {
+     "tracks": 608,
+     "tracks_per_layer": {
+      "F.Cu": 503,
+      "B.Cu": 98,
+      "In2.Cu": 7
+     },
+     "length_mm": 1156.6,
+     "vias_through": 252,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 3,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND",
+       "Shield"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.15,
+     "min_track": 0.1,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 433.4,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (44s)",
+     "zap": "0/0 (24s)",
+     "freerouting": "0/1 (104s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/rp2350-pico2-bb48",
+   "category": "multilayer_planes",
+   "name": "rp2350-pico2-bb48",
+   "path": "extended/multilayer_planes/rp2350-pico2-bb48",
+   "bundled": false,
+   "title": "RP2350-PICO2-BB48",
+   "author": "Olimex Ltd",
+   "licence": "MIT",
+   "home": "https://github.com/OLIMEX/RP2350-PICO2-BB48/tree/74b030363ca03eea5bfa6dac59cbcd9e4277e910",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "OLIMEX/RP2350-PICO2-BB48",
+    "ref": "74b030363ca03eea5bfa6dac59cbcd9e4277e910",
+    "files": {
+     "rp2350-pico2-bb48.kicad_pcb": "HARDWARE/RP2350-PICO2-BB48.REV.A/PICO2-BB48_Rev_A.kicad_pcb",
+     "rp2350-pico2-bb48.kicad_pro": "HARDWARE/RP2350-PICO2-BB48.REV.A/PICO2-BB48_Rev_A.kicad_pro"
+    },
+    "blobs": {
+     "rp2350-pico2-bb48.kicad_pcb": "7ffd1c1eb2d561c6265223b8f313591d6264b572",
+     "rp2350-pico2-bb48.kicad_pro": "1307f2267ad8c014c5fee77e98facd1c09ea1e77"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     18.3,
+     69.0
+    ],
+    "footprints": 85,
+    "pads": 476,
+    "nets": 85,
+    "connections": 269,
+    "human_ref": {
+     "tracks": 1486,
+     "tracks_per_layer": {
+      "F.Cu": 798,
+      "In1.Cu": 128,
+      "B.Cu": 468,
+      "In2.Cu": 92
+     },
+     "length_mm": 2119.6,
+     "vias_through": 126,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 416,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+3.3V",
+       "/+1V1",
+       "/3V3_EN",
+       "/ADC_AVDD",
+       "/BOOTSEL#",
+       "/D+",
+       "/D-",
+       "/GPIO0\\UART0_TX",
+       "/GPIO10\\SPI1_SCK\\SD_CLK",
+       "/GPIO11\\SPI1_TX\\SD_CMD",
+       "/GPIO12",
+       "/GPIO13",
+       "/GPIO14",
+       "/GPIO15",
+       "/GPIO16",
+       "/GPIO17",
+       "/GPIO18",
+       "/GPIO19",
+       "/GPIO1\\UART0_RX",
+       "/GPIO20",
+       "/GPIO21",
+       "/GPIO22",
+       "/GPIO23",
+       "/GPIO24\\SPI1_RX\\SD_DAT0",
+       "/GPIO25\\User_Led",
+       "/GPIO26",
+       "/GPIO27",
+       "/GPIO28",
+       "/GPIO29",
+       "/GPIO2\\I2C1_SDA",
+       "/GPIO30",
+       "/GPIO31",
+       "/GPIO32",
+       "/GPIO33",
+       "/GPIO34",
+       "/GPIO35",
+       "/GPIO36",
+       "/GPIO37",
+       "/GPIO38",
+       "/GPIO39",
+       "/GPIO3\\I2C1_SCL",
+       "/GPIO40",
+       "/GPIO41",
+       "/GPIO42",
+       "/GPIO43",
+       "/GPIO44",
+       "/GPIO45",
+       "/GPIO46",
+       "/GPIO47",
+       "/GPIO4\\SPI0_RX(MISO)",
+       "/GPIO5\\SPI0_CSn(CS#)",
+       "/GPIO6\\SPI0_SCK(SCK)",
+       "/GPIO7\\SPI0_TX(MOSI)",
+       "/GPIO8\\QMI_CS1n",
+       "/GPIO9\\SPI1_CSn",
+       "/QSPI_CLK",
+       "/QSPI_CSn",
+       "/QSPI_SD0",
+       "/QSPI_SD1",
+       "/QSPI_SD2",
+       "/QSPI_SD3",
+       "/RUN",
+       "/SW1",
+       "/SWCLK",
+       "/SWDIO",
+       "/USB_CC1",
+       "/USB_CC2",
+       "/USB_D+",
+       "/USB_D-",
+       "/VREG_AVDD",
+       "GND",
+       "Net-(C20-Pad1)",
+       "Net-(LED1-A)",
+       "Net-(U2-FB)",
+       "Net-(U3-XIN)",
+       "Net-(U3-XOUT)",
+       "VBUS",
+       "VSYS"
+      ],
+      "In1.Cu": [
+       "/GPIO16",
+       "/GPIO17",
+       "/GPIO18",
+       "/GPIO19",
+       "/GPIO20",
+       "/GPIO21",
+       "/GPIO22",
+       "/GPIO23",
+       "/GPIO40",
+       "/GPIO41",
+       "/GPIO42",
+       "/GPIO43",
+       "/GPIO44",
+       "GND"
+      ],
+      "B.Cu": [
+       "+3.3V",
+       "/+1V1",
+       "/D+",
+       "/D-",
+       "/GPIO0\\UART0_TX",
+       "/GPIO10\\SPI1_SCK\\SD_CLK",
+       "/GPIO11\\SPI1_TX\\SD_CMD",
+       "/GPIO1\\UART0_RX",
+       "/GPIO24\\SPI1_RX\\SD_DAT0",
+       "/GPIO25\\User_Led",
+       "/GPIO26",
+       "/GPIO27",
+       "/GPIO28",
+       "/GPIO29",
+       "/GPIO2\\I2C1_SDA",
+       "/GPIO30",
+       "/GPIO32",
+       "/GPIO35",
+       "/GPIO36",
+       "/GPIO37",
+       "/GPIO38",
+       "/GPIO39",
+       "/GPIO3\\I2C1_SCL",
+       "/GPIO4\\SPI0_RX(MISO)",
+       "/GPIO5\\SPI0_CSn(CS#)",
+       "/GPIO6\\SPI0_SCK(SCK)",
+       "/GPIO7\\SPI0_TX(MOSI)",
+       "/GPIO8\\QMI_CS1n",
+       "/GPIO9\\SPI1_CSn",
+       "/QSPI_CLK",
+       "/QSPI_CSn",
+       "/QSPI_SD0",
+       "/QSPI_SD1",
+       "/QSPI_SD2",
+       "/QSPI_SD3",
+       "/RUN",
+       "/SD_VDD",
+       "/USB_CC1",
+       "/USB_D+",
+       "/USB_D-",
+       "GND",
+       "Net-(MICRO_SD1-CD{slash}DAT3{slash}CS)",
+       "Net-(MICRO_SD1-CLK{slash}SCLK)",
+       "Net-(MICRO_SD1-DAT0{slash}DO)",
+       "Net-(MICRO_SD1-DAT1{slash}RES)",
+       "Net-(MICRO_SD1-DAT2{slash}RES)",
+       "VSYS"
+      ],
+      "In2.Cu": [
+       "+3.3V",
+       "/+1V1",
+       "/GPIO31",
+       "/GPIO45",
+       "/GPIO46",
+       "/GPIO47",
+       "/GPIO8\\QMI_CS1n"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.127,
+     "min_track": 0.127,
+     "min_via": 0.7,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 661.9,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "19/0 (1170s)",
+     "zap": "34/2 (376s)",
+     "freerouting": "8/245 (557s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/xerxes",
+   "category": "multilayer_planes",
+   "name": "xerxes",
+   "path": "extended/multilayer_planes/xerxes",
+   "bundled": false,
+   "title": "Xerxes",
+   "author": "Rapid Analysis",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/rapidanalysis/xerxes/tree/43abf5730d092358bc6d10e9faa7233818b5412e",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "rapidanalysis/xerxes",
+    "ref": "43abf5730d092358bc6d10e9faa7233818b5412e",
+    "files": {
+     "xerxes.kicad_pcb": "Xerxes/Xerxes.kicad_pcb",
+     "xerxes.kicad_pro": "Xerxes/Xerxes.kicad_pro"
+    },
+    "blobs": {
+     "xerxes.kicad_pcb": "631041f285da4a5d3b63623c12242cfe67906046",
+     "xerxes.kicad_pro": "377ee38bef1dacca9b78529f993306d79965fbde"
+    }
+   },
+   "stats": {
+    "layers": 6,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In3.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In4.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu",
+     "In3.Cu",
+     "In4.Cu"
+    ],
+    "size_mm": [
+     120.0,
+     40.0
+    ],
+    "footprints": 58,
+    "pads": 544,
+    "nets": 100,
+    "connections": 314,
+    "human_ref": {
+     "tracks": 1770,
+     "tracks_per_layer": {
+      "F.Cu": 927,
+      "B.Cu": 649,
+      "In3.Cu": 194
+     },
+     "length_mm": 3130.1,
+     "vias_through": 328,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 10,
+     "zones_per_layer": {
+      "F.Cu": [
+       "/CM5_5V",
+       "/PoE_5V",
+       "/USB_5V",
+       "GND"
+      ],
+      "B.Cu": [
+       "/CM5_5V",
+       "/M2_3v3",
+       "/PoE_5V",
+       "/USB_5V",
+       "GND"
+      ],
+      "In2.Cu": [
+       "/CM5_3V3",
+       "/CM5_5V",
+       "/M2_3v3",
+       "/PoE_5V",
+       "/USB_5V"
+      ],
+      "In3.Cu": [
+       "/CM5_5V",
+       "/PoE_5V",
+       "/USB_5V"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In4.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.1,
+     "min_track": 0.1,
+     "min_via": 0.2,
+     "min_drill": 0.2
+    },
+    "export_json_kb": 636.7,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (393s)",
+     "zap": "11/15 (518s)",
+     "freerouting": "0/237 (172s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/cm4-lvds-adapter",
+   "category": "multilayer_planes",
+   "name": "cm4-lvds-adapter",
+   "path": "extended/multilayer_planes/cm4-lvds-adapter",
+   "bundled": false,
+   "title": "Antmicro CM4 baseboard LVDS adapter",
+   "author": "Antmicro",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/antmicro/cm4-baseboard-lvds-adapter/tree/4af945ed558e58e4b8aea6fe909fc33d78b63f6f",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "antmicro/cm4-baseboard-lvds-adapter",
+    "ref": "4af945ed558e58e4b8aea6fe909fc33d78b63f6f",
+    "files": {
+     "cm4-lvds-adapter.kicad_pcb": "cm4-lvds-adapter.kicad_pcb",
+     "cm4-lvds-adapter.kicad_pro": "cm4-lvds-adapter.kicad_pro"
+    },
+    "blobs": {
+     "cm4-lvds-adapter.kicad_pcb": "e8bb05a3b4d139f24841d194ce307980b70975dc",
+     "cm4-lvds-adapter.kicad_pro": "6369dfb8d7c95c5d91f34c74c89a3fbc1175685e"
+    }
+   },
+   "stats": {
+    "layers": 6,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In3.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In4.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [
+     "In3.Cu"
+    ],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu",
+     "In4.Cu"
+    ],
+    "size_mm": [
+     52.0,
+     43.0
+    ],
+    "footprints": 155,
+    "pads": 519,
+    "nets": 106,
+    "connections": 377,
+    "human_ref": {
+     "tracks": 1596,
+     "tracks_per_layer": {
+      "F.Cu": 375,
+      "B.Cu": 1128,
+      "In2.Cu": 43,
+      "In3.Cu": 50
+     },
+     "length_mm": 2227.7,
+     "vias_through": 254,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 27,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND",
+       "Net-(C10-Pad2)"
+      ],
+      "B.Cu": [
+       "+10V5",
+       "+3V3",
+       "+5V",
+       "+VLED",
+       "-VLED",
+       "/Power/Vi_{BOOST}",
+       "GND",
+       "Net-(D9-A)",
+       "Net-(Q4-D)",
+       "Net-(Q5-D)",
+       "Net-(U5-SW)",
+       "Net-(U5-V_{CC})"
+      ],
+      "In2.Cu": [
+       "+3V3",
+       "+5V",
+       "+VLED",
+       "-VLED"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In4.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.15,
+     "min_track": 0.15,
+     "min_via": 0.45,
+     "min_drill": 0.15
+    },
+    "export_json_kb": 583.8,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (564s)",
+     "zap": "0/13 (478s)",
+     "freerouting": "6/137 (733s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/coldfire",
+   "category": "multilayer_planes",
+   "name": "coldfire",
+   "path": "extended/multilayer_planes/coldfire",
+   "bundled": false,
+   "title": "KiCad demo: coldfire",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/kit-dev-coldfire-xilinx_5213",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "coldfire.kicad_pcb": "demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb",
+     "coldfire.kicad_pro": "demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pro"
+    },
+    "blobs": {
+     "coldfire.kicad_pcb": "a4ed1e0328db8992d9acbcf34963b9c7e14ca87c",
+     "coldfire.kicad_pro": "7bb124a7869587a7ba13509d88a5aa281e60572f"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "Top_layer",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     157.5,
+     91.4
+    ],
+    "footprints": 160,
+    "pads": 825,
+    "nets": 209,
+    "connections": 538,
+    "human_ref": {
+     "tracks": 2935,
+     "tracks_per_layer": {
+      "Top_layer": 1531,
+      "In2.Cu": 132,
+      "B.Cu": 802,
+      "In1.Cu": 470
+     },
+     "length_mm": 9412.2,
+     "vias_through": 253,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 3,
+     "zones_per_layer": {
+      "B.Cu": [
+       "GND"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "+3.3V"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.1,
+     "min_track": 0.1981,
+     "min_via": 0.5,
+     "min_drill": 0.4
+    },
+    "export_json_kb": 1610.2
+   }
+  },
+  {
+   "id": "multilayer_planes/emberone",
+   "category": "multilayer_planes",
+   "name": "emberone",
+   "path": "extended/multilayer_planes/emberone",
+   "bundled": false,
+   "title": "EmberOne",
+   "author": "256 Foundation",
+   "licence": "CERN-OHL-S-2.0",
+   "home": "https://github.com/256foundation/emberone00-pcb/tree/b21b32ca49710b99cb75f86406b0df5190c9beb4",
+   "notes": "",
+   "upstream": {
+    "kind": "github",
+    "repo": "256foundation/emberone00-pcb",
+    "ref": "b21b32ca49710b99cb75f86406b0df5190c9beb4",
+    "files": {
+     "emberone.kicad_pcb": "emberone.kicad_pcb",
+     "emberone.kicad_pro": "emberone.kicad_pro"
+    },
+    "blobs": {
+     "emberone.kicad_pcb": "feee9b99ab84a9250e3c88cd70dcbe33a3ece27a",
+     "emberone.kicad_pro": "d4f961782ef937669e5637d4bc0bd88a9e67bd18"
+    }
+   },
+   "stats": {
+    "layers": 6,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In3.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In4.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [
+     "In2.Cu"
+    ],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In3.Cu",
+     "In4.Cu"
+    ],
+    "size_mm": [
+     128.0,
+     128.0
+    ],
+    "footprints": 395,
+    "pads": 1500,
+    "nets": 225,
+    "connections": 1125,
+    "human_ref": {
+     "tracks": 3368,
+     "tracks_per_layer": {
+      "F.Cu": 1543,
+      "B.Cu": 1731,
+      "In2.Cu": 94
+     },
+     "length_mm": 6145.1,
+     "vias_through": 1010,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 36,
+     "zones_per_layer": {
+      "F.Cu": [
+       "/3V3",
+       "/3V6",
+       "/5V",
+       "/Power/LOOP1",
+       "/Power/LOOP2",
+       "/Power/SW1",
+       "/Power/SW2",
+       "/Power/VIN",
+       "/Power/VIN_M",
+       "GND",
+       "unconnected-(L1-NC-Pad3)",
+       "unconnected-(L2-NC-Pad3)"
+      ],
+      "In1.Cu": [
+       "/3V6",
+       "/Power/LOOP1",
+       "/Power/LOOP2",
+       "/Power/SW1",
+       "/Power/SW2",
+       "/Power/VIN",
+       "/Power/VIN_M",
+       "/stack4/GND0",
+       "/stack4/GND1",
+       "/stack4/GND2",
+       "/stack5/GND0",
+       "/stack5/GND1",
+       "/stack5/GND2",
+       "/stack6/GND0",
+       "/stack6/GND1",
+       "/stack6/GND2",
+       "/stack7/GND0",
+       "/stack7/GND1",
+       "GND"
+      ],
+      "In4.Cu": [
+       "/3V6",
+       "/Power/VIN",
+       "/Power/VIN_M",
+       "/stack4/GND0",
+       "/stack4/GND1",
+       "/stack4/GND2",
+       "/stack5/GND0",
+       "/stack5/GND1",
+       "/stack5/GND2",
+       "/stack6/GND0",
+       "/stack6/GND1",
+       "/stack6/GND2",
+       "/stack7/GND0",
+       "/stack7/GND1",
+       "GND"
+      ],
+      "B.Cu": [
+       "/3V6",
+       "/Power/VIN_M"
+      ],
+      "In2.Cu": [
+       "/3V3"
+      ],
+      "In3.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.1651,
+     "min_track": 0.1651,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 2133.4,
+    "published_baselines": {
+     "source": "autorouter-bench zap25",
+     "koppar": "0/0 (660s)",
+     "zap": "5/1 (445s)",
+     "freerouting": "0/218 (2653s)"
+    }
+   }
+  },
+  {
+   "id": "multilayer_planes/video",
+   "category": "multilayer_planes",
+   "name": "video",
+   "path": "extended/multilayer_planes/video",
+   "bundled": false,
+   "title": "KiCad demo: video",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/video",
+   "notes": "",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "video.kicad_pcb": "demos/video/video.kicad_pcb",
+     "video.kicad_pro": "demos/video/video.kicad_pro"
+    },
+    "blobs": {
+     "video.kicad_pcb": "e9adf841c19fcb881549b0c63b6fe5834a000328",
+     "video.kicad_pro": "b1100ce363804e3363011235c9b97388dbbf56e4"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "top_copper",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     312.0,
+     106.7
+    ],
+    "footprints": 189,
+    "pads": 2118,
+    "nets": 371,
+    "connections": 1458,
+    "human_ref": {
+     "tracks": 7932,
+     "tracks_per_layer": {
+      "top_copper": 3685,
+      "B.Cu": 3639,
+      "In2.Cu": 539,
+      "In1.Cu": 69
+     },
+     "length_mm": 35416.8,
+     "vias_through": 808,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "+5V"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.1,
+     "min_track": 0.2,
+     "min_via": 0.8,
+     "min_drill": 0.4
+    },
+    "export_json_kb": 4204.2
+   }
+  },
+  {
+   "id": "cypress/s4",
+   "category": "cypress",
+   "name": "s4",
+   "path": "cypress/s4",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-4 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s4.kicad_pcb": "artifacts/kicad/small-4.kicad_pcb",
+     "s4.kicad_pro": "artifacts/kicad/small-4.kicad_pro"
+    },
+    "blobs": {
+     "s4.kicad_pcb": "6e1166c5fdebdda8e9efdfcc7077d3c7f87ee748",
+     "s4.kicad_pro": "db2197433766f2ad35216374206afa8d14dacbfc"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     28.3,
+     23.4
+    ],
+    "footprints": 43,
+    "pads": 129,
+    "nets": 39,
+    "connections": 47,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 47,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 61.1
+   }
+  },
+  {
+   "id": "cypress/s5",
+   "category": "cypress",
+   "name": "s5",
+   "path": "cypress/s5",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-5 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s5.kicad_pcb": "artifacts/kicad/small-5.kicad_pcb",
+     "s5.kicad_pro": "artifacts/kicad/small-5.kicad_pro"
+    },
+    "blobs": {
+     "s5.kicad_pcb": "d0a853e598b140b1de23f07c6538e74668f9270c",
+     "s5.kicad_pro": "4aca52ada915e5461265d0268f0058028d3e7c5a"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     22.5,
+     19.4
+    ],
+    "footprints": 41,
+    "pads": 105,
+    "nets": 29,
+    "connections": 56,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 56,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 49.9
+   }
+  },
+  {
+   "id": "cypress/s7",
+   "category": "cypress",
+   "name": "s7",
+   "path": "cypress/s7",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-7 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s7.kicad_pcb": "artifacts/kicad/small-7.kicad_pcb",
+     "s7.kicad_pro": "artifacts/kicad/small-7.kicad_pro"
+    },
+    "blobs": {
+     "s7.kicad_pcb": "3d352fef10638a253ce7e31337a6664afd92a20f",
+     "s7.kicad_pro": "fc628cd1d025f38c531693bbd03365c78862b38e"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     27.2,
+     18.0
+    ],
+    "footprints": 50,
+    "pads": 153,
+    "nets": 44,
+    "connections": 58,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 58,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 71.7
+   }
+  },
+  {
+   "id": "cypress/s6",
+   "category": "cypress",
+   "name": "s6",
+   "path": "cypress/s6",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-6 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s6.kicad_pcb": "artifacts/kicad/small-6.kicad_pcb",
+     "s6.kicad_pro": "artifacts/kicad/small-6.kicad_pro"
+    },
+    "blobs": {
+     "s6.kicad_pcb": "a31db465168b1e6c30d62cff15e4aa10f4954f38",
+     "s6.kicad_pro": "5508375c4d9aba990706d2f4aa5ee4003454d927"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     15.0,
+     21.1
+    ],
+    "footprints": 46,
+    "pads": 85,
+    "nets": 22,
+    "connections": 59,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 59,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 42.7
+   }
+  },
+  {
+   "id": "cypress/s1",
+   "category": "cypress",
+   "name": "s1",
+   "path": "cypress/s1",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-1 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s1.kicad_pcb": "artifacts/kicad/small-1.kicad_pcb",
+     "s1.kicad_pro": "artifacts/kicad/small-1.kicad_pro"
+    },
+    "blobs": {
+     "s1.kicad_pcb": "deb5e35124c62de0fecc13197faebc77c1e88d60",
+     "s1.kicad_pro": "5de919fd6185e42d0cd8134614d2e43c4a02eb66"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     39.0,
+     31.4
+    ],
+    "footprints": 57,
+    "pads": 167,
+    "nets": 35,
+    "connections": 72,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 72,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 75.0
+   }
+  },
+  {
+   "id": "cypress/s3",
+   "category": "cypress",
+   "name": "s3",
+   "path": "cypress/s3",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-3 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s3.kicad_pcb": "artifacts/kicad/small-3.kicad_pcb",
+     "s3.kicad_pro": "artifacts/kicad/small-3.kicad_pro"
+    },
+    "blobs": {
+     "s3.kicad_pcb": "7981579c187fd1b75ef0c67aaadc4e485a99e937",
+     "s3.kicad_pro": "cdce525654ccf74a54fb44b1acbc0ac78adb20d2"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     25.2,
+     39.6
+    ],
+    "footprints": 63,
+    "pads": 156,
+    "nets": 26,
+    "connections": 105,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 105,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 72.1
+   }
+  },
+  {
+   "id": "cypress/s8",
+   "category": "cypress",
+   "name": "s8",
+   "path": "cypress/s8",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-8 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s8.kicad_pcb": "artifacts/kicad/small-8.kicad_pcb",
+     "s8.kicad_pro": "artifacts/kicad/small-8.kicad_pro"
+    },
+    "blobs": {
+     "s8.kicad_pcb": "7c9e764b3f3ddbcb579d851c12952e44c12c9e3c",
+     "s8.kicad_pro": "49d15f592c58be38921aac842eaf855ee5daa16f"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     165.8,
+     82.4
+    ],
+    "footprints": 115,
+    "pads": 334,
+    "nets": 84,
+    "connections": 135,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 135,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 157.0
+   }
+  },
+  {
+   "id": "cypress/s10",
+   "category": "cypress",
+   "name": "s10",
+   "path": "cypress/s10",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-10 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s10.kicad_pcb": "artifacts/kicad/small-10.kicad_pcb",
+     "s10.kicad_pro": "artifacts/kicad/small-10.kicad_pro"
+    },
+    "blobs": {
+     "s10.kicad_pcb": "56052114ddf1ad55d096b695a00857fdb5a4ac11",
+     "s10.kicad_pro": "58b4720d2101441385b7b4dbfbd7fa74f512f280"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     85.5,
+     199.3
+    ],
+    "footprints": 136,
+    "pads": 582,
+    "nets": 93,
+    "connections": 174,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 174,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 252.4
+   }
+  },
+  {
+   "id": "cypress/s2",
+   "category": "cypress",
+   "name": "s2",
+   "path": "cypress/s2",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-2 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s2.kicad_pcb": "artifacts/kicad/small-2.kicad_pcb",
+     "s2.kicad_pro": "artifacts/kicad/small-2.kicad_pro"
+    },
+    "blobs": {
+     "s2.kicad_pcb": "9c42b2dc24c0f92d949d5f799c08cc38771b1ea6",
+     "s2.kicad_pro": "ab242aa6845dc0318ec2d9d1bf1056ddc123990b"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     147.2,
+     41.5
+    ],
+    "footprints": 240,
+    "pads": 612,
+    "nets": 88,
+    "connections": 428,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 428,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 278.3
+   }
+  },
+  {
+   "id": "cypress/s9",
+   "category": "cypress",
+   "name": "s9",
+   "path": "cypress/s9",
+   "bundled": true,
+   "title": "Cypress PCB placement benchmark small-9 (with outline)",
+   "author": "NVIDIA (NVlabs/Cypress)",
+   "licence": "Apache-2.0",
+   "home": "https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad",
+   "notes": "2 layers, SMD on both sides, no zones. Modified: outline added (kicad/add_outline.py); upstream blobs differ.",
+   "upstream": {
+    "kind": "github",
+    "repo": "NVlabs/Cypress",
+    "ref": "743b07c4e33dc52a00584d55d2e67f38f70957f5",
+    "modified": true,
+    "files": {
+     "s9.kicad_pcb": "artifacts/kicad/small-9.kicad_pcb",
+     "s9.kicad_pro": "artifacts/kicad/small-9.kicad_pro"
+    },
+    "blobs": {
+     "s9.kicad_pcb": "bdf289d1f42efdcd0f61972a91a4f31b066f21cb",
+     "s9.kicad_pro": "ef2780edc6689fca4b986afd1a289d48259588fb"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     471.3,
+     317.8
+    ],
+    "footprints": 476,
+    "pads": 2212,
+    "nets": 253,
+    "connections": 699,
+    "human_ref": {
+     "tracks": 0,
+     "tracks_per_layer": {},
+     "length_mm": 0.0,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 0,
+     "zones_per_layer": {},
+     "unconnected": 499,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 962.5
+   }
+  }
+ ]
+}

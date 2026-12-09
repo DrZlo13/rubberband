@@ -43,7 +43,7 @@ The source board is not modified: the result is written to a copy.
   (topology, negotiation, cuts), `geometry` (rubber thread and channel), `pour` (pours),
   `place`, `global` (placement).
 - `rb/`: the first Python version, kept as a reference for cross-checking.
-- `boards/`: test boards.
+- `test_data/`: test boards (see `test_data/README.md`).
 
 The work plan is in `PLAN.md`.
 
@@ -52,10 +52,10 @@ The work plan is in `PLAN.md`.
 Copyright © 2026 Sergei Gavrilov.
 
 rubberband is free software under the [GNU Affero General Public License v3](LICENSE)
-(`AGPL-3.0-only`). If the AGPL does not suit you (for example, to ship it inside a closed-source
-product or service), commercial licenses are available from the author.
+(`AGPL-3.0-only`). If the AGPL does not suit you, contact the author and we'll work something out.
 
-The boards in `boards/` are third-party test data and are not covered by this license.
+The boards in `test_data/` are third-party test data and are not covered by this license; each
+bundled board carries its own `LICENSE`.
 
 Contributions are accepted under the [Contributor License Agreement](CLA.md); see
 [CONTRIBUTING.md](CONTRIBUTING.md).

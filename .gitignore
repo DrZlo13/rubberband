@@ -10,3 +10,7 @@ ext/
 /target
 
 .worktrees/
+
+# Fetched test boards (tools/fetch_test_data.py) and KiCad per-user state
+/test_data/extended/
+*.kicad_prl

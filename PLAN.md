@@ -69,3 +69,12 @@ negotiation → repeat.
 ## 5. Cypress
 
 After 1–2: s9 (14 places), s7, s8, s2.
+
+## 6. Test set (`test_data/`)
+
+- 2-layer first: the bundled `1layer/`, `2layer/` and `cypress/` boards, then extended `bm*`,
+  `discretesim-hwtest`, `stickhub`.
+- Multilayer signal (`bm9`, `bm10`, extended): more than 2 layers, through vias only.
+- Inner planes: treat an inner layer as a plane when it is typed `power` *or* carries a large
+  zone (most real boards keep In1/In2 typed `signal` with a GND/supply pour); vias into the
+  plane instead of routing. Start from `trellis-core`, `dual-ipex-csi-interposer`.
