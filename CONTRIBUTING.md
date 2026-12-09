@@ -72,7 +72,7 @@ issue, leave a comment on it to avoid duplication. The planned work is in [PLAN.
 
 New source files start with an SPDX header:
 
-    // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+    // SPDX-FileCopyrightText: <year> Sergei Gavrilov
     // SPDX-License-Identifier: AGPL-3.0-only
 
 (`#` instead of `//` in Python and shell; after the shebang line, if there is one.)
@@ -81,10 +81,8 @@ Code, comments and documentation are in English. Don't reformat code you are not
 
 ### Test boards
 
-The boards in `test_data/` are third-party work under their own licences. A new board needs a
-licence that allows redistribution and an entry in `test_data/manifest.json`; a board that is
-too large or not redistributable goes into the manifest as an extended board fetched from its
-upstream at a pinned commit. See [test_data/README.md](test_data/README.md).
+The boards in `test_data/` are third-party work under their own licences. Bundle a board only
+if its licence allows redistribution; details: [test_data/README.md](test_data/README.md).
 
 ## Commits
 

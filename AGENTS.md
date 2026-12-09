@@ -6,9 +6,8 @@ repeating them.
 
 ## What this is
 
-A topological PCB autorouter and part placer for KiCad. The core is Rust (`src/`, binary `rb`)
-and knows nothing about KiCad; the scripts in `kicad/` convert boards to and from JSON with
-KiCad's Python (`pcbnew`). Status: research prototype.
+A topological PCB autorouter and part placer for KiCad. The Rust core knows nothing about
+KiCad; the scripts in `kicad/` convert boards to and from JSON.
 
 ## Layout, build and check
 
@@ -16,12 +15,9 @@ Layout, build and the route/place commands: [README.md](README.md). The work pla
 [PLAN.md](PLAN.md). Test boards and how to fetch the extended set:
 [test_data/README.md](test_data/README.md).
 
-A change to the router is checked on boards: route, then run
-`tools/clearance.py` and KiCad DRC through `kicad/drc_route.sh` (commands in the README). Get one
-board right before running the whole set.
-
-Two Pythons: the `kicad/` scripts and `tools/audit_boards.py` need KiCad's bundled Python (`$PY`
-in the README); `tools/clearance.py` needs Python 3.12 with `shapely`.
+A change to the router is also checked on boards: route, then the clearance check and KiCad DRC
+(commands and the Python each script needs are in the README). Get one board right before
+running the whole set.
 
 ## Opening a pull request
 
@@ -43,13 +39,9 @@ them:
 
 - Everything in the repository is in English: code, comments, docs, commit messages.
 - New source files start with the SPDX header from [CONTRIBUTING.md](CONTRIBUTING.md#source-files).
-- `test_data/` holds third-party boards, each under its own `LICENSE`. Add a board only with a
-  licence that allows redistribution, and record it in `test_data/manifest.json`; otherwise add
-  it to the manifest as an extended board fetched by `tools/fetch_test_data.py`. Never commit
-  private boards.
+- `test_data/` holds third-party boards under their own licences: never commit a board whose
+  licence does not allow redistribution, and never commit private boards. Details:
+  [test_data/README.md](test_data/README.md).
 - The source `.kicad_pcb` is never modified: results go to a copy.
-- `out/`, `target/` and `test_data/extended/` are generated or fetched and ignored by git.
-- `rb/` is the first Python version, kept only as a reference for cross-checking; new work goes
-  into `src/`.
-- The code is not `rustfmt`-clean as a whole: don't reformat code you are not changing.
+- Don't reformat code you are not changing.
 - Markdown prose is wrapped at about 100 columns, like the existing files.
