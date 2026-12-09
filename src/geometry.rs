@@ -1579,7 +1579,7 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     let before = near
                         .iter()
                         .filter(|x| x.2 && x.1.abs() > 1.5)
-                        .map(|x| (x.0, false))
+                        .map(|x| (x.0, x.0 == run.v0 || x.0 == run.v1))
                         .chain([(run.v0, true), (run.v1, true)])
                         .filter(|&(w, _)| w != v)
                         .filter_map(|(wv, is_end)| {
@@ -1624,7 +1624,7 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     }
                     let h = (rr * rr - u * u).sqrt();
                     if show && dbg_pt.is_some_and(|p| dist(p, o) < 0.6) {
-                        eprintln!("  line {:.3?} n {:.2?} v{v} {:.3?} q {:.3?} mine {mine} side {side} tv {tv:.3} u {u:.3} rr {rr:.3} st {:?}", o, n, c, q, st_dbg.iter().map(|&x| m.net_names[x].as_str()).collect::<Vec<_>>());
+                        eprintln!("  line {:.3?} n {:.2?} v{v} {:.3?} q {:.3?} mine {mine} side {side} tv {tv:.3} u {u:.3} rr {rr:.3} before {before:?} st {:?}", o, n, c, q, st_dbg.iter().map(|&x| m.net_names[x].as_str()).collect::<Vec<_>>());
                     }
                     if side > 0.0 {
                         if tv - h < tl {

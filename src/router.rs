@@ -826,6 +826,14 @@ impl Router {
         // own chord of this site — the one nearest to o along the ray (the pass may cross the ray more than
         // once: a hairpin); earlier own chords — own net in the stack
         let near_o = || xs.iter().enumerate().filter(|x| x.1 .2).min_by(|a, b| (a.1 .0 - len).abs().total_cmp(&(b.1 .0 - len).abs())).map(|x| x.0);
+        // no own chord on the ray: our pass crosses an edge out of c along the ray — the ray points at a
+        // thread point near c, but chords sit at rank positions on the edges, so the straight ray may pass our
+        // chord by. The stack is then the order on that edge: chords ending on it between c and ours
+        if near_o().is_none() {
+            if let Some(st) = self.edge_stack(l, c, d, own) {
+                return st;
+            }
+        }
         let up_to_o = || near_o().unwrap_or_else(|| xs.iter().position(|x| x.0 > len).unwrap_or(xs.len()));
         let end = match before {
             Some((w, is_end)) => match xs.iter().enumerate().filter(|x| x.1 .2 && x.1 .0 < w).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)) {
@@ -836,6 +844,45 @@ impl Router {
             None => up_to_o(),
         };
         xs[..end].iter().map(|x| x.1 as usize).collect()
+    }
+
+    /// Stack along an edge out of c whose direction is within FAN_EDGE of d and which our pass (`own`
+    /// chords) crosses: nets of the chords ending on it between c and our nearest crossing.
+    fn edge_stack(&self, l: usize, c: usize, d: Pt, own: &HashMap<usize, Vec<(f64, f64)>>) -> Option<Vec<usize>> {
+        const FAN_EDGE: f64 = 0.35;
+        let m = &self.m;
+        let pc = m.xy[c];
+        let mut best: Option<(f64, Vec<usize>)> = None;
+        for &t in &m.vert_tris[c] {
+            let Some(mine) = own.get(&t) else { continue };
+            let tr = m.tris[t];
+            for i in 0..3 {
+                // edge i runs tr[i] (0) -> tr[i+1] (1); position from c
+                let (a, b) = (tr[i], tr[(i + 1) % 3]);
+                let from_c = |x: f64| if a == c { x } else { 1.0 - x };
+                if a != c && b != c {
+                    continue;
+                }
+                let w = m.xy[if a == c { b } else { a }];
+                let le = dist(pc, w);
+                let ang = (((w[0] - pc[0]) * d[0] + (w[1] - pc[1]) * d[1]) / le.max(1e-12)).clamp(-1.0, 1.0).acos();
+                if ang > FAN_EDGE || best.as_ref().is_some_and(|b| b.0 <= ang) {
+                    continue;
+                }
+                let on = |x: f64| x >= i as f64 - 1e-9 && x <= i as f64 + 1.0 + 1e-9 && (x.floor() as usize).min(2) == i;
+                let Some(k) = mine.iter().flat_map(|&(x, y)| [x, y]).filter(|&x| on(x)).map(|x| from_c(x - i as f64)).min_by(f64::total_cmp) else { continue };
+                let mut xs: Vec<(f64, usize)> = self.chords[self.it(l, t)]
+                    .iter()
+                    .flat_map(|&(n, x, y)| [(x, n), (y, n)])
+                    .filter(|&(x, _)| on(x))
+                    .map(|(x, n)| (from_c(x - i as f64), n as usize))
+                    .filter(|&(x, _)| x < k - 1e-9)
+                    .collect();
+                xs.sort_by(|p, q| p.0.total_cmp(&q.0));
+                best = Some((ang, xs.into_iter().map(|x| x.1).collect()));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Chord index: (layer, triangle, net) → (path, window k, chord start, chord end) — for
