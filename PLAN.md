@@ -59,7 +59,9 @@ Feedback into topology would have hidden them: look at each remaining squeeze fi
   ends only on cross lines nearer the end.
 - PathFinder: a lower bound, compare against it.
 - Shorts: s10 (2, topological crossing that negotiation does not remove), ~~s5 (1: a loop that
-  reached a corner of its own end pad was not cut, only one through the pad center)~~, s8 (1).
+  reached a corner of its own end pad was not cut, only one through the pad center)~~, ~~s8 (1: a
+  backtrack through an edge and straight back stayed in the path; now cancelled after straightening)~~.
+  s10 shows no shorts now (at clearance 0.19).
 - Nondeterminism (s9: 16 and 21 places with the same settings).
 
 ## 3. Routing quality (from another model's review of a test board)

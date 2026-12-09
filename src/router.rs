@@ -1979,7 +1979,12 @@ impl Router {
             self.dump_net(&std::env::var("RB_DUMP_NET").unwrap());
         }
         if std::env::var("RB_NOSTRAIGHT").is_err() {
-            let n = self.straighten_empty();
+            let mut n = self.straighten_empty();
+            // a backtrack (out through an edge and straight back) wraps nothing; removing it may expose
+            // more empty bends
+            while self.reduce_backtracks() > 0 {
+                n += self.straighten_empty();
+            }
             if std::env::var("RB_CHECK").is_ok() {
                 self.check_paths();
             }
@@ -2166,6 +2171,42 @@ impl Router {
     }
 
     /// Flip a path (states j0..=j1 — edges of w's fan) to the other side of w.
+    /// Backtracks: a path crossing an edge and then the same edge straight back (a hairpin inside the
+    /// triangle beyond it) encloses no vertex, so the pair cancels without changing the homotopy class;
+    /// paths nested inside such a hairpin stay nested in nothing, so no crossing appears. Left in place,
+    /// the thread through its portals bends at an edge end it never had to wrap (a U-turn through a
+    /// foreign via). Returns the number of nets changed.
+    pub fn reduce_backtracks(&mut self) -> usize {
+        let mut changed = 0;
+        for net in 0..self.paths.len() {
+            let mut any = false;
+            let mut out: Vec<Vec<(S, Option<usize>)>> = Vec::new();
+            for (st, pt) in self.paths[net].iter().zip(&self.path_tris[net]) {
+                let mut v: Vec<(S, Option<usize>)> = st.iter().copied().zip(pt.iter().map(|t| t.map(|t| t as usize))).collect();
+                let mut i = 1;
+                while i + 1 < v.len() {
+                    match (v[i].0, v[i + 1].0) {
+                        (S::E { l: l1, e: e1, .. }, S::E { l: l2, e: e2, .. }) if l1 == l2 && e1 == e2 && v[i - 1].1.is_some() && v[i - 1].1 == v[i + 1].1 => {
+                            v.drain(i..i + 2);
+                            any = true;
+                            i = i.saturating_sub(1).max(1);
+                        }
+                        _ => i += 1,
+                    }
+                }
+                out.push(v);
+            }
+            if any {
+                self.ripup(net);
+                for p in &out {
+                    self.commit(net, p);
+                }
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     fn flip_around(&mut self, net: usize, pi: usize, _k0: usize, j0: usize, j1: usize, w: usize, l: usize) -> bool {
         let m = self.m.clone();
         let st = self.paths[net][pi].clone();
