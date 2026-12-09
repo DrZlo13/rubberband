@@ -3,7 +3,7 @@
 Thank you for contributing to rubberband (the "Project"). This agreement is between you and
 Sergei Gavrilov (the "Maintainer"), the copyright holder of the Project. It clarifies the rights you give in
 your contributions so that the Project can be distributed under the GNU Affero General Public
-License v3 and also under other terms, including commercial (proprietary) licenses.
+License v3 and also under other terms.
 
 You accept this agreement by stating so in a pull request, as described in `CONTRIBUTING.md`.
 It applies to every contribution you submit to the Project, before and after that statement.
@@ -23,11 +23,11 @@ or any other channel.
 You grant the Maintainer, and recipients of software distributed by the Maintainer, a
 perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable license to
 reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and
-distribute Your Contributions and such derivative works, **under any license terms, including
-proprietary and commercial ones**.
+distribute Your Contributions and such derivative works, **under any license terms of the
+Maintainer's choosing**, whether or not they are open source.
 
 The Maintainer may assign or transfer the rights granted here, together with the Project or
-a part of it, to a successor (for example, a buyer of the Project).
+a part of it, to a successor.
 
 ## 3. Patent license
 

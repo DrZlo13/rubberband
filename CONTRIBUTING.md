@@ -1,9 +1,9 @@
 # Contributing
 
-rubberband is licensed under the GNU AGPL v3 (see `LICENSE`). The maintainer also offers it
-under commercial licenses, so every contribution must be covered by the
-[Contributor License Agreement](CLA.md). It lets the project be relicensed and sold while you
-keep the copyright in your work.
+rubberband is licensed under the GNU AGPL v3 (see `LICENSE`). The maintainer may also offer it
+under other terms, so every contribution must be covered by the
+[Contributor License Agreement](CLA.md). It lets the project be relicensed while you keep the
+copyright in your work.
 
 ## Signing the CLA
 
