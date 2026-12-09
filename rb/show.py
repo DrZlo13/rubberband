@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Picture and check of a sketch from `rb route`: python -m rb.show board.json route.json out.png [--mesh]
 
 Check: traces of different nets on the same layer must not intersect geometrically.

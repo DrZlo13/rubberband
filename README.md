@@ -46,3 +46,16 @@ The source board is not modified: the result is written to a copy.
 - `boards/`: test boards.
 
 The work plan is in `PLAN.md`.
+
+## License
+
+Copyright © 2026 Sergei Gavrilov.
+
+rubberband is free software under the [GNU Affero General Public License v3](LICENSE)
+(`AGPL-3.0-only`). If the AGPL does not suit you (for example, to ship it inside a closed-source
+product or service), commercial licenses are available from the author.
+
+The boards in `boards/` are third-party test data and are not covered by this license.
+
+Contributions are accepted under the [Contributor License Agreement](CLA.md); see
+[CONTRIBUTING.md](CONTRIBUTING.md).

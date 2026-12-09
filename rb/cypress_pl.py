@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Cypress global placement (bookshelf .gp.pl) -> targets for our footprints.
 
 Bookshelf has the real names (R4054), the set's board has anonymized ones (COMP_…): the mapping

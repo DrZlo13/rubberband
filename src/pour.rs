@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Raster pour model: where zone copper ends up and whether thermal reliefs get enough spokes.
 //!
 //! The pour of net N on layer L = zone minus (foreign copper + clearance) minus (own pads with

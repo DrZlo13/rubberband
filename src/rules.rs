@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Clearance rules: pairwise clearance tables computed by `kicad/dru.py` from `.kicad_dru` and
 //! net classes (KiCad DRC semantics: the last matching rule, else the larger of the items'
 //! clearances, at least the board minimum). This module only reads the tables.

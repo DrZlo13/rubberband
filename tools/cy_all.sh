@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 # Routing of s1–s10 (out/cy/sN.json) and our own clearance check, summary of places.
 #   BIN=path_to_rb TAG=prefix ARGS="extra flags" tools/cy_all.sh
 # s10 runs with clearance 0.19 (at 0.2 the topology does not converge for the dense BGA, see README):

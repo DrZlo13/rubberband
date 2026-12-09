@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """A copy of the board without tracks and vias -> Specctra DSN for third-party routers (KiCad Python).
 
     "$PY" kicad/strip_dsn.py board.kicad_pcb out/cmp/board_empty.kicad_pcb out/cmp/board.dsn

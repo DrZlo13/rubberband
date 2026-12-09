@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 # Our routing -> a copy of the board -> KiCad DRC, summary of copper violations.
 #   kicad/drc_route.sh board.kicad_pcb route.json outdir [board.json]  (board.json: via drills per class)
 set -euo pipefail

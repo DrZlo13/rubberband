@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 pub mod board;
 pub mod geom;
 pub mod geometry;

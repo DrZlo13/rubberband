@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Global placement: a smooth cost over part positions and gradient descent, then legalization.
 //! The idea follows Cypress/DREAMPlace, without a density grid: a board has hundreds of parts,
 //! so overlaps are computed pairwise from courtyard boxes.

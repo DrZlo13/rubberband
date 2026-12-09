@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Tracks and vias from `rb route` into a copy of the board (KiCad Python).
 
     "$PY" kicad/write_route.py board.kicad_pcb route.json out.kicad_pcb [board.json]

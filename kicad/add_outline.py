@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """A copy of the board with a rectangular Edge.Cuts outline (KiCad Python), for boards without an outline
 (the Cypress set). Size is W×H mm, centered on the bounding box of the footprints.
 

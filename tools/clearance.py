@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Our own exact clearance check of a routing (repeatable, and without the report truncation KiCad has):
 copper of tracks, vias and pads of different nets on the same layer closer than the clearance.
 

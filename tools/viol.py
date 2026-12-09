@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 import json, re, sys, matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt

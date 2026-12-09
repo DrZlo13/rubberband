@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Experiment 1: topological routing of a board without GND. python -m rb.exp1 out/board.json out/exp1"""
 import argparse
 import json

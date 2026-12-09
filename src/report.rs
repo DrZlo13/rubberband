@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! JSON with a rough routing for `rb/show.py`.
 
 use crate::mesh::Mesh;

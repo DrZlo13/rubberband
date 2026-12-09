@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Topological routing on a triangulation (experiment 1).
 
 A trace is a sequence of crossings of triangulation edges on a layer, from vertex to vertex

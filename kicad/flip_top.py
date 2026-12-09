@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """A copy of the board with all bottom footprints flipped to the top (in place), tracks removed.
 For comparison with "everything on top" placements (Cypress).
 

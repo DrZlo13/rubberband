@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """New part positions from `rb place` (placement.json) -> a copy of the board (KiCad Python).
 
     "$PY" kicad/apply_placement.py board.kicad_pcb placement.json out.kicad_pcb

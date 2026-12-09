@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Geometry from topology: shortest path of a trace in its topological class ("rubber thread").
 //!
 //! Step 1: zero-width funnel. A trace on a layer runs from a vertex through a

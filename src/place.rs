@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Placement: component moves scored by a full topological routing.
 //!
 //! A candidate's cost is what the router achieved on it: unrouted nets, remaining conflicts,

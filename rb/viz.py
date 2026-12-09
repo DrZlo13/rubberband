@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Board picture from export_board.py JSON: python -m rb.viz out/board.json out/board.png [--no-tracks]"""
 import argparse
 import json

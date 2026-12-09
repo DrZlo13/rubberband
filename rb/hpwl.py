@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """HPWL (mm) from a board export: sum of half-perimeters of pin bounding boxes over nets with >=2 pins.
     python rb/hpwl.py board.json [board2.json ...]"""
 import json, sys

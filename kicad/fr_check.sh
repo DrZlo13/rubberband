@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 # Independent placement check: Freerouting on an empty copy of the board, KiCad DRC, summary.
 #   kicad/fr_check.sh board.kicad_pcb outdir [passes]
 set -euo pipefail

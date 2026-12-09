@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """Board triangulation shared by all copper layers.
 
 Vertices: pad corners, pad centers (pins), outline corners and a grid of via sites.

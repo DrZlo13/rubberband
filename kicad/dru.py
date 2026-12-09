@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+# SPDX-License-Identifier: AGPL-3.0-only
 """KiCad clearance rules (.kicad_dru + net classes) -> pairwise clearance tables in the board JSON.
 
 One rule parser for everything: the export (`export_board.py`) calls `clearance_tables`, the router and

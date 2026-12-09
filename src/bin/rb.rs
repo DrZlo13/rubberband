@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
 //! rb route board.json route.json [--via-cost 4] [--site-step 1.0] [--iters 30]
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
 //!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
