@@ -1716,6 +1716,47 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                         }
                     }
                 }
+                // squeezed at working width: where the track lies in a neck-down zone of its net it is drawn
+                // at the minimum width anyway (tracks_from), so the walls of vertices laid out at working
+                // width move back by the difference — narrowing only where it is needed
+                if tl < tr && r.w_min_net(net) < r.width[net] {
+                    let (wo, wm) = (r.width[net], r.w_min_net(net));
+                    let back = |v: usize| if v == usize::MAX { 0.0 } else { (r.w_at(net, v) - wm).max(0.0) / 2.0 };
+                    let (nl, nr) = (tl + back(lv), tr - back(rv));
+                    // drawn narrow (as tracks_from decides): inside a zone of the net or next to a vertex of
+                    // one laid out narrow
+                    let narrow = |t: f64| {
+                        let p = [o[0] + t * n[0], o[1] + t * n[1]];
+                        r.w_pt(net, p) <= wm || [lv, rv].iter().any(|&v| v != usize::MAX && r.w_at(net, v) <= wm && dist(p, m.xy[v]) < wo / 2.0 + r.vclr_for(v, l, net) + 0.05)
+                    };
+                    // the part of the narrowed portal (from nr to nl) where the track is drawn narrow
+                    const K: usize = 32;
+                    let ts: Vec<f64> = if nl < nr { vec![(nl + nr) / 2.0] } else { (0..=K).map(|i| nr + (nl - nr) * i as f64 / K as f64).collect() };
+                    let ok: Vec<bool> = ts.iter().map(|&t| narrow(t)).collect();
+                    let mut best: Option<(usize, usize)> = None;
+                    let mut i = 0;
+                    while i < ts.len() {
+                        if !ok[i] {
+                            i += 1;
+                            continue;
+                        }
+                        let j = (i..ts.len()).take_while(|&j| ok[j]).last().unwrap();
+                        if best.is_none_or(|b| j - i > b.1 - b.0) {
+                            best = Some((i, j));
+                        }
+                        i = j + 1;
+                    }
+                    if let Some((i, j)) = best {
+                        if show {
+                            eprintln!("  narrow at {:.3?}: tl {tl:.3} -> {:.3} tr {tr:.3} -> {:.3}", o, ts[j], ts[i]);
+                        }
+                        if nl < nr {
+                            (tl, tr) = (nl, nr);
+                        } else {
+                            (tl, tr) = (ts[j], ts[i]);
+                        }
+                    }
+                }
                 if tl < tr {
                     over += 1;
                     sq.push(net);
