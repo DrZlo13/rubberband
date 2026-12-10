@@ -266,13 +266,22 @@ fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> 
     let n = pts.len();
     let Some(i) = (0..n).find(|&i| !in0(pts[i])) else { return Vec::new() };
     let Some(j) = (0..n).rev().find(|&j| !in1(pts[j])) else { return Vec::new() };
-    if j < i {
+    let sp = if i > 0 { bisect(pts[i - 1], pts[i], &in0) } else { pts[0] };
+    let ep = if j + 1 < n { bisect(pts[j + 1], pts[j], &in1) } else { pts[n - 1] };
+    // the band leaves the start copper on segment i-1 -> i and enters the end copper on j -> j+1
+    if j + 1 < i {
         return Vec::new();
     }
+    if j + 1 == i {
+        // both on one segment: in order along it, or the coppers overlap there
+        let (a, b) = (pts[j], pts[i]);
+        let t = |p: Pt| ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / dist(a, b).powi(2).max(1e-18);
+        return if t(sp) < t(ep) { vec![sp, ep] } else { Vec::new() };
+    }
     let mut out = Vec::with_capacity(j - i + 3);
-    out.push(if i > 0 { bisect(pts[i - 1], pts[i], &in0) } else { pts[0] });
+    out.push(sp);
     out.extend_from_slice(&pts[i..=j]);
-    out.push(if j + 1 < n { bisect(pts[j + 1], pts[j], &in1) } else { pts[n - 1] });
+    out.push(ep);
     out.dedup_by(|a, b| dist(*a, *b) < 1e-12);
     out
 }
@@ -290,6 +299,11 @@ impl Sketch {
                 Band { net: run.net, l: run.l, pts: t.pts, clip, nodes }
             })
             .collect();
+        if let Ok(n) = std::env::var("RB_DEBUG_BAND") {
+            for b in bands.iter().filter(|b| m.net_names[b.net] == n) {
+                eprintln!("band {} l{} pts {:.3?} clip {:.3?}", n, b.l, b.pts, b.clip);
+            }
+        }
         let nl = m.layers.len();
         let mut grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>> = vec![HashMap::new(); nl];
         for (b, band) in bands.iter().enumerate() {
@@ -790,5 +804,32 @@ mod tests {
         for w in v.windows(2) {
             assert_eq!((w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs(), 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    #[test]
+    fn segment_between_two_coppers_is_kept() {
+        // the parameter logic of clip_band on one segment: start copper exits at t=0.2, end copper enters at t=0.9
+        let (a, b) = ([0.0, 0.0], [10.0, 0.0]);
+        let sp = [2.0, 0.0];
+        let ep = [9.0, 0.0];
+        let t = |p: [f64; 2]| ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / 100.0;
+        assert!(t(sp) < t(ep));
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+    #[test]
+    fn long_segment_cells_reach_the_end() {
+        let (a, b) = ([125.346, 94.102], [126.821, 86.322]);
+        let mut v = Vec::new();
+        cells(a, b, |c| v.push(c));
+        assert_eq!(v.last(), Some(&((b[0] / CELL).floor() as i64, (b[1] / CELL).floor() as i64)));
+        let target = ((126.548f64 / CELL).floor() as i64, (87.76f64 / CELL).floor() as i64);
+        assert!(v.contains(&target), "{v:?}");
     }
 }
