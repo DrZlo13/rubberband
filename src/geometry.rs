@@ -1578,7 +1578,9 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usiz
                         continue;
                     }
                     let mine = mine_of(*v, run.v0) || mine_of(*v, run.v1);
-                    if mine && !st.iter().any(|&x| x != net && Some(x) != vnet_of(r, *v, l)) {
+                    // a zero-width band keeps to its corridor in its own copper too (it starts at the pad's
+                    // vertex; the sliding end is the clip at the copper's boundary)
+                    if !hair && mine && !st.iter().any(|&x| x != net && Some(x) != vnet_of(r, *v, l)) {
                         free[k][sd] = true;
                         continue;
                     }

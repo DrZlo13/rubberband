@@ -542,7 +542,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 }
                 let _ = total;
                 if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
-                    eprintln!("  zone v{w} {:?} {c:.3?} d {d:.4} side {} r {rr:.3} stack {:?}", m.kind[w], side > 0.0, sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| (format!("{:.4}", x.0), &m.net_names[sk.bands[x.1].net])).collect::<Vec<_>>());
+                    eprintln!("  zone [{:.3},{:.3}] v{w} {:?} {c:.3?} d {d:.4} side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| (format!("{:.4}", x.0), &m.net_names[sk.bands[x.1].net])).collect::<Vec<_>>());
                 }
                 cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w, v: w }, along));
             }
@@ -556,8 +556,8 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 .filter(|nd| nd.v != usize::MAX)
                 .filter_map(|nd| match by_v.get(&nd.v) {
                     Some(&i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
-                    // a corner without a zone keeps the band's side unless it is the wire's own copper
-                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
+                    // a corner without a zone (own copper, the wire may run over it) still keeps the band's side
+                    None => Some((Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
                 })
                 .collect();
             corners.sort_by(|a, b| a.1.total_cmp(&b.1));
