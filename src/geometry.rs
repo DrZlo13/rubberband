@@ -238,6 +238,12 @@ fn disk_path_ex(nodes: &[Nd]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
 /// With nodes `pin` that are never removed (the path without them enters them): a reverse arc on such
 /// a node becomes a kink at the tangent points.
 pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
+    disk_path_keep(nodes, pin, &|_, _, _, _, _| false)
+}
+
+/// As `disk_path_pin`; `keep(a, k, b, p, q)` (indices into `nodes`, the bypass tangent p→q from a to b) may veto
+/// removing node k: the bypass would change the wire's homotopy.
+pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, usize, usize, Pt, Pt) -> bool) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
     // a node whose arc exceeds half a turn is not touched by the path (tangent to the neighboring
     // node passes by it): remove it and recompute
     let mut nodes = nodes.to_vec();
@@ -280,6 +286,9 @@ pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>
                 // may graze the circle by microns
                 let small = tau - sw < 0.6;
                 let tol = if small { 0.005 } else { 1e-6 };
+                if keep(orig[k - 1], orig[k], orig[k + 1], a, b) {
+                    return None;
+                }
                 (margin >= -tol && (side * nd.s > 0.0 || small)).then_some((margin, k))
             })
             .max_by(|x, y| x.0.total_cmp(&y.0))
