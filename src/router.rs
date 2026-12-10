@@ -2093,7 +2093,7 @@ impl Router {
             if nets.is_empty() {
                 continue;
             }
-            let mut todo: Vec<usize> = if phase == "all" {
+            let todo: Vec<usize> = if phase == "all" {
                 let c = self.conflicts();
                 if c.is_empty() && failed.is_empty() {
                     break;
@@ -2102,67 +2102,126 @@ impl Router {
             } else {
                 nets.iter().copied().filter(|n| !self.warm_clean.contains(n)).collect()
             };
-            self.p_cross = 4.0;
-            self.p_over = 2.0;
-            // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
-            let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
-            for it in 0..self.p.iters {
-                for &n in &todo {
-                    self.ripup(n);
-                    if self.route_net(n) {
-                        failed.remove(&n);
-                    } else {
-                        failed.insert(n);
-                    }
-                }
-                let c = self.conflicts();
-                log(&format!(
-                    "{phase} iter {it}: crossings {}, overflow edges {}, cuts {}, nets in conflict {}, failed {}, vias {}, length {:.0} mm",
-                    c.tris.len(),
-                    c.edges.len(),
-                    c.cuts.len(),
-                    c.nets.len(),
-                    failed.len(),
-                    self.vias.iter().flatten().count(),
-                    self.total_length()
-                ));
-                let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), self.total_length());
-                if best.as_ref().is_none_or(|b| score < b.0) {
-                    best = Some((score, self.snapshot(), failed.clone()));
-                }
-                todo = nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect();
-                if todo.is_empty() {
-                    best = None;
-                    break;
-                }
-                if it >= 2 && self.abort_above.is_some_and(|lim| self.cost_lower_bound() >= lim) {
-                    self.aborted = true;
-                    self.failed = failed.clone();
-                    return failed;
-                }
-                for &(l, t) in &c.tris {
-                    let i = self.it(l, t);
-                    self.hist_t[i] += 1.0;
-                }
-                for &(l, e) in &c.edges {
-                    let i = self.ie(l, e);
-                    self.hist_e[i] += 1.0;
-                }
-                for &ci in &c.cuts {
-                    self.hist_c[ci] += 1.0;
-                }
-                self.p_cross *= 1.2;
-                self.p_over *= 1.2;
-            }
-            if let Some((score, snap, f)) = best {
-                log(&format!("{phase}: best state restored (crossings {}, overflow+cuts {})", score.1, score.2));
-                self.restore(snap);
-                failed = f;
+            if !self.negotiate(phase, &nets, todo, &mut failed, log) {
+                return failed;
             }
         }
         if std::env::var("RB_DUMP_NET").is_ok() {
             self.dump_net(&std::env::var("RB_DUMP_NET").unwrap());
         }
+        self.straighten(log);
+        if std::env::var("RB_ORACLE").is_ok() {
+            self.oracle(&mut failed, log);
+        }
+        self.failed = failed.clone();
+        failed
+    }
+
+    /// The theory's cut test as the oracle of negotiation: cuts whose content does not fit (with our
+    /// additions) raise the history of the mesh edges they cross, their nets are rerouted, and the
+    /// negotiation goes on (RB_ORACLE = rounds, default 3). The best state is kept.
+    fn oracle(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        let rounds: usize = std::env::var("RB_ORACLE").ok().and_then(|x| x.parse().ok()).unwrap_or(3);
+        let mut best: Option<((usize, usize, usize, usize), Snapshot, HashSet<usize>)> = None;
+        for round in 0..=rounds {
+            let sk = crate::theory::Sketch::new(self);
+            let rep = crate::theory::check(self, &sk);
+            let bad: Vec<&crate::theory::BadCut> = rep.cuts.iter().filter(|c| c.need_add > 1e-6).collect();
+            let c = self.conflicts();
+            let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), bad.len());
+            log(&format!("oracle round {round}: unsafe cuts {} (worst {:.3}), crossings {}, overflow+cuts {}, failed {}", bad.len(), rep.worst_add, score.1, score.2, score.0));
+            if best.as_ref().is_none_or(|b| score < b.0) {
+                best = Some((score, self.snapshot(), failed.clone()));
+            }
+            if bad.is_empty() || round == rounds {
+                break;
+            }
+            let mut nets: Vec<usize> = Vec::new();
+            // a wire across the cut crosses an edge of a triangle the cut runs through
+            let add = 2.0 * (round + 1) as f64;
+            for cut in &bad {
+                let mut es: Vec<usize> = self.seg_tris(cut.pv, cut.q).into_iter().flat_map(|t| self.m.tri_edges[t]).collect();
+                es.sort_unstable();
+                es.dedup();
+                for e in es {
+                    let i = self.ie(cut.l, e);
+                    self.hist_e[i] += add;
+                }
+                nets.extend(cut.nets.iter().copied());
+            }
+            nets.extend(c.nets.iter().copied());
+            nets.extend(failed.iter().copied());
+            nets.sort_unstable();
+            nets.dedup();
+            let all = self.nets.clone();
+            if !self.negotiate("oracle", &all, nets, failed, log) {
+                return;
+            }
+            self.straighten(log);
+        }
+        if let Some((score, snap, f)) = best {
+            log(&format!("oracle: best state (unsafe cuts {}, crossings {}, overflow+cuts {}, failed {})", score.3, score.1, score.2, score.0));
+            self.restore(snap);
+            *failed = f;
+        }
+    }
+
+    /// Mesh triangles the segment from vertex c to point o runs through, in order.
+    pub(crate) fn seg_tris(&self, c: usize, o: Pt) -> Vec<usize> {
+        let m = &self.m;
+        let pc = m.xy[c];
+        let len = dist(pc, o);
+        if len < 1e-12 {
+            return Vec::new();
+        }
+        let d = [(o[0] - pc[0]) / len, (o[1] - pc[1]) / len];
+        let side = |p: Pt| d[0] * (p[1] - pc[1]) - d[1] * (p[0] - pc[0]);
+        let hit = |p: Pt, q: Pt| -> Option<(f64, f64)> {
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let den = d[0] * e[1] - d[1] * e[0];
+            if den.abs() < 1e-15 {
+                return None;
+            }
+            let w = [p[0] - pc[0], p[1] - pc[1]];
+            Some(((w[0] * e[1] - w[1] * e[0]) / den, (w[0] * d[1] - w[1] * d[0]) / den))
+        };
+        let mut t = None;
+        for &tt in &m.vert_tris[c] {
+            let i = m.tris[tt].iter().position(|&x| x == c).unwrap();
+            let (a, b) = (m.xy[m.tris[tt][(i + 1) % 3]], m.xy[m.tris[tt][(i + 2) % 3]]);
+            if side(a) <= 0.0 && side(b) >= 0.0 && (dot2(pc, [pc[0] + d[0], pc[1] + d[1]], a) > 0.0 || dot2(pc, [pc[0] + d[0], pc[1] + d[1]], b) > 0.0) {
+                t = Some(tt);
+                break;
+            }
+        }
+        let Some(mut t) = t else { return Vec::new() };
+        let mut out = vec![t];
+        let mut s_in = 0.0;
+        for _ in 0..100_000 {
+            let mut best: Option<(f64, usize)> = None;
+            for i in 0..3 {
+                let (p, q) = (m.xy[m.tris[t][i]], m.xy[m.tris[t][(i + 1) % 3]]);
+                if let Some((sx, u)) = hit(p, q) {
+                    if (-1e-9..=1.0 + 1e-9).contains(&u) && sx > s_in + 1e-12 && best.is_none_or(|b| sx > b.0) {
+                        best = Some((sx, i));
+                    }
+                }
+            }
+            let Some((sx, i)) = best else { break };
+            if sx >= len - 1e-9 {
+                break;
+            }
+            let e = m.tri_edges[t][i];
+            let Some(t2) = m.other_tri(e, t) else { break };
+            out.push(t2);
+            s_in = sx;
+            t = t2;
+        }
+        out
+    }
+
+    /// Straightening after negotiation: flips through empty points and backtracks removed.
+    fn straighten(&mut self, log: &mut dyn FnMut(&str)) {
         if std::env::var("RB_NOSTRAIGHT").is_err() {
             let mut n = self.straighten_empty();
             // a backtrack (out through an edge and straight back) wraps nothing; removing it may expose
@@ -2179,8 +2238,69 @@ impl Router {
             let c = self.conflicts();
             log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
         }
-        self.failed = failed.clone();
-        failed
+    }
+
+    /// PathFinder negotiation of `nets` starting with `todo`; the best state of the phase is kept.
+    /// False: aborted (cost bound exceeded).
+    fn negotiate(&mut self, phase: &str, nets: &[usize], mut todo: Vec<usize>, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) -> bool {
+        self.p_cross = 4.0;
+        self.p_over = 2.0;
+        // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
+        let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
+        for it in 0..self.p.iters {
+            for &n in &todo {
+                self.ripup(n);
+                if self.route_net(n) {
+                    failed.remove(&n);
+                } else {
+                    failed.insert(n);
+                }
+            }
+            let c = self.conflicts();
+            log(&format!(
+                "{phase} iter {it}: crossings {}, overflow edges {}, cuts {}, nets in conflict {}, failed {}, vias {}, length {:.0} mm",
+                c.tris.len(),
+                c.edges.len(),
+                c.cuts.len(),
+                c.nets.len(),
+                failed.len(),
+                self.vias.iter().flatten().count(),
+                self.total_length()
+            ));
+            let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), self.total_length());
+            if best.as_ref().is_none_or(|b| score < b.0) {
+                best = Some((score, self.snapshot(), failed.clone()));
+            }
+            todo = nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect();
+            if todo.is_empty() {
+                best = None;
+                break;
+            }
+            if it >= 2 && self.abort_above.is_some_and(|lim| self.cost_lower_bound() >= lim) {
+                self.aborted = true;
+                self.failed = failed.clone();
+                return false;
+            }
+            for &(l, t) in &c.tris {
+                let i = self.it(l, t);
+                self.hist_t[i] += 1.0;
+            }
+            for &(l, e) in &c.edges {
+                let i = self.ie(l, e);
+                self.hist_e[i] += 1.0;
+            }
+            for &ci in &c.cuts {
+                self.hist_c[ci] += 1.0;
+            }
+            self.p_cross *= 1.2;
+            self.p_over *= 1.2;
+        }
+        if let Some((score, snap, f)) = best {
+            log(&format!("{phase}: best state restored (crossings {}, overflow+cuts {})", score.1, score.2));
+            self.restore(snap);
+            *failed = f;
+        }
+        true
     }
 
     /// Straightening through empty points: an empty vertex is not an obstacle, the path should not

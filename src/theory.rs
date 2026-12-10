@@ -445,6 +445,8 @@ impl Sketch {
 #[derive(Clone, Debug)]
 pub struct BadCut {
     pub l: usize,
+    /// the vertex the cut starts at
+    pub pv: usize,
     pub p: Pt,
     pub q: Pt,
     /// room the content needs, mm (strict / with additions); the cut's length is `dist(p, q)`
@@ -598,7 +600,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                 let nets: Vec<usize> = xs.iter().map(|x| sk.bands[x.1].net).collect();
                 let (ns, na) = (need(r, l, p, rep, &nets, false), need(r, l, p, rep, &nets, true));
                 if ns > len + 1e-6 || na > len + 1e-6 {
-                    bad.push(BadCut { l, p: pp, q, need: ns - len, need_add: na - len, nets });
+                    bad.push(BadCut { l, pv: p, p: pp, q, need: ns - len, need_add: na - len, nets });
                 }
             }
             (tested, bad)
