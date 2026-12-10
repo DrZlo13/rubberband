@@ -98,6 +98,18 @@ Known construction defects (core):
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like
   Freerouting does on s8): s8 54 / 1 / 0 -> 2 / 0 / 0, 0.1 mm necks against a 0.2 minimum.
+  The insertion loop's `break` on a pinned node that still overlaps stays: it stops at those microns.
+  Traced on s8 NET_4368 (pads 0.1 mm at 0.4 pitch, track 0.2, clearance 0.2): the wire's end, where
+  the band leaves its pad, is 0.003 off the pad's centre line (the band leaves it slanted), so it lies
+  inside the corner zone of the neighbour pad (0.347 against 0.352). Giving up the corner zone's
+  round-the-pad bulge near the ends (tried: zone radius down to the bulge-free one where an end needs
+  it) is wrong: when the neighbour's track leaves its pad parallel to ours the bulge is real and the
+  slack is exactly zero; the path then squeezes between the zones above and below its pad and
+  cascades (s8 54 / 1 / 0 -> 58 / 11 / 6).
+  Future, the exact model: a terminal is its pad plus the disk at the wire's end plus the wire's exit
+  segment to its first turn, as one element in construction and in the cut test (needs the exit
+  direction, known from the band); the bulge is then where the track really is, not round the pad.
+  Days of work on the core (`disk_path` over non-disk elements); only worth it if fine pitch needs it.
 - s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
   misses (reported as a band crossing).
 - ftdi-jtag-programmer: 19 places / 20 deep / 14 shorts under U2 (default: 23 / 4 / 0). Addition
