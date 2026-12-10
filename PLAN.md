@@ -89,7 +89,10 @@ hard part (SURF's moving points).
    empty via sites), so T-junctions at mesh vertices exist. Left: a branch in the middle of an edge
    (needs splitting a run) and moving branch points toward the Weber point.
 5. Additions one at a time, a full run before and after each. Switches: `RB_CORE_OFF=share,own,neck`.
-   Dev set, all on 98/12/6: share off 108/27/19, own off 158/46/27, neck off unchanged.
+   Dev set, all on 98/12/6: share off 108/27/19, own off 158/46/27, neck off unchanged. Full set
+   (c746fd4, oracle on), all on 106/19/10: share off 112/26/14 (ftdi, s7), own off 216/94/53 (most
+   boards), neck off 123/42/26 (only the local boards, the ones with neck-down rules). Each addition
+   pays for itself.
 6. ~~Bench history~~ `tools/history.sh` → BENCH.md (local boards as counts only).
 
 Known construction defects (core):
