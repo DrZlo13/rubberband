@@ -70,8 +70,8 @@ hard part (SURF's moving points).
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
-   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 129 / 34 / 20
-   (92bfeb1); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
+   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 125 / 33 / 20
+   (c7a4add); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
    (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
    124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
@@ -91,6 +91,8 @@ Known construction defects (core):
   lies inside that pad corner's zone, the zone is capped to the start, and node removal (arc > π)
   cannot tell this loop from a tangent overshoot, so the loop is dropped and the wire cuts NET_3505.
   Needs zones per passage (the half-cut is per passage already).
+- ~~Zones from widths without neck-down while the cut test used them~~ (the neck-down rounds of
+  `inflate` started with it off): the core lays out with the cut test's widths.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
 - s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
   misses (reported as a band crossing).
