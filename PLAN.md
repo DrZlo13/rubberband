@@ -71,8 +71,10 @@ hard part (SURF's moving points).
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
    (default since 44193ee; the previous layout is `RB_GEOM=tan`). Full set (BENCH.md): tan 190 places / 54
-   deep / 20 shorts, core 124 / 31 / 19 (f33ee5a), 117 / 24 / 11 (9b154bf: ftdi and s9 fixes; the shorts
-   left are ftdi's unroutable U2 exits and astable's unconverged negotiation); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
+   deep / 20 shorts, core 124 / 31 / 19 (f33ee5a), 117 / 24 / 11 (9b154bf: ftdi and s9 fixes), 111 / 21 / 11
+   (c34ef96: s9, s6, pic-programmer); what is left deep is ftdi's unroutable U2 exits, astable's
+   unconverged negotiation and s7's topology (all from search), and s8's zero-slack microns, which
+   KiCad DRC counts too; `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
    (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
    124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
