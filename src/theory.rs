@@ -503,6 +503,13 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
             }
             let total: f64 = band.pts.windows(2).map(|w| dist(w[0], w[1])).sum();
+            if show {
+                if let Some(p) = dbg_pt {
+                    for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
+                        eprintln!("  vert v{w} {:?} {:.4?} obst {} owner {:?}", m.kind[w], m.xy[w], is_obstacle(r, w, l), m.owner[w]);
+                    }
+                }
+            }
             // zones: (node, place along the band)
             let mut cand: Vec<(Nd, f64)> = Vec::new();
             for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
@@ -534,7 +541,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     continue;
                 }
                 let _ = total;
-                if show && dbg_pt.is_some_and(|p| dist(p, c) < 0.2) {
+                if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                     eprintln!("  zone v{w} {:?} {c:.3?} d {d:.4} side {} r {rr:.3} stack {:?}", m.kind[w], side > 0.0, sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| (format!("{:.4}", x.0), &m.net_names[sk.bands[x.1].net])).collect::<Vec<_>>());
                 }
                 cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w, v: w }, along));

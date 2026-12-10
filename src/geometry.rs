@@ -1662,14 +1662,14 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usiz
             // a portal open on one side holds the path only on its other side: no funnel portal (any point
             // standing for the open side turns the portal and can send the path back), its circle is inserted
             // like the others, by its place along the run
-            let mut half: Vec<(Nd, f64)> = Vec::new();
+            let mut half: Vec<(Nd, f64, Pt)> = Vec::new();
             for k in 0..n {
                 let open = |sd: usize| free[k][sd] || empty[k][sd];
                 if open(0) && open(1) {
                     continue;
                 }
                 if open(0) || open(1) {
-                    half.push((node(k, if open(0) { 1 } else { 0 }), k as f64 + 1.0));
+                    half.push((node(k, if open(0) { 1 } else { 0 }), k as f64 + 1.0, m.xy[sides[k][if open(0) { 0 } else { 1 }].0]));
                     continue;
                 }
                 np.push((node(k, 0), node(k, 1)));
@@ -1821,8 +1821,18 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usiz
                         }
                     }
                 }
-                for &(nd, rk) in &half {
+                for &(nd, rk, open) in &half {
                     consider(nd, Some(rk), &mut worst);
+                    // the path passes the closed side's vertex on the side of the open one: it crosses the ray from
+                    // the vertex through the open end (past the open end lies own copper or empty space); one passing
+                    // the vertex on the other side, however far, gets its circle (zero-width bands only: their circles are
+                    // too small to be entered; the full-width tan paths do better without it)
+                    let far = [open[0] + (open[0] - nd.c[0]) * 100.0, open[1] + (open[1] - nd.c[1]) * 100.0];
+                    let wrong = !path.windows(2).any(|w| touches(w[0], w[1], nd.c, far));
+                    if hair && wrong && !kept.iter().any(|x| x.id == nd.id) && !(pin.contains(&nd.id) && nodes.iter().any(|x| x.id == nd.id)) && worst.is_none_or(|w| w.0 < 1e3) {
+                        let qi = near(nd.c).1;
+                        worst = Some((1e3, qi, nd, Some(rk)));
+                    }
                 }
                 for nd in &hold_nodes {
                     consider(*nd, None, &mut worst);
