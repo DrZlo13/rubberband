@@ -99,6 +99,10 @@ Known construction defects (core):
   0.6, and crossed NET_40): penetration was the unsigned distance. Now a zone also counts as violated
   when the band and the path over its stretch wind round the feature (`winds_round`, the same test as
   the node-removal veto). Dev 88 / 11 / 5 -> 87 / 10 / 4 (s9 only).
+- ~~A wire end where the band leaves its copper, inside a foreign zone~~ (ftdi VBUS leaving a USB-C pad
+  through the corner 0.2 from the GND pad's: the path started inside that zone and looped round it,
+  shorting GND): an end inside a foreign zone moves to the closest point of its copper at least w/2 deep
+  and outside the zones (`free_end`). ftdi 19 / 20 / 14 -> 15 / 16 / 8; dev unchanged.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

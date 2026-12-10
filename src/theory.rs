@@ -268,6 +268,48 @@ fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
     c
 }
 
+/// A point of v's copper at least `depth` inside its edge and outside every zone (centre, radius), closest
+/// to q; None if there is none. Where the band leaves the copper may be next to a foreign feature (two
+/// pads at the clearance apart), while the end may stand anywhere in its copper.
+fn free_end(r: &Router, v: usize, l: usize, q: Pt, depth: f64, zones: &[(Pt, f64)]) -> Option<Pt> {
+    let m = &r.m;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    match m.kind[v] {
+        Kind::Pad | Kind::Center => {
+            for &i in &m.groups[m.group_on(v, l)] {
+                if m.pads[i].on(l) {
+                    let b = m.pads[i].bbox;
+                    (x0, y0, x1, y1) = (x0.min(b[0]), y0.min(b[1]), x1.max(b[2]), y1.max(b[3]));
+                }
+            }
+        }
+        Kind::Site => {
+            let n = r.vias[v]?;
+            let (c, rv) = (m.xy[v], r.via_d[n as usize] / 2.0);
+            (x0, y0, x1, y1) = (c[0] - rv, c[1] - rv, c[0] + rv, c[1] + rv);
+        }
+        Kind::Outline => return None,
+    }
+    if x0 > x1 {
+        return None;
+    }
+    let step = ((x1 - x0).max(y1 - y0) / 80.0).max(1e-3);
+    let mut best: Option<(f64, Pt)> = None;
+    let mut y = y0;
+    while y <= y1 {
+        let mut x = x0;
+        while x <= x1 {
+            let p = [x, y];
+            if best.is_none_or(|b| dist(p, q) < b.0) && zones.iter().all(|&(c, rr)| dist(p, c) >= rr) && copper_depth(r, v, l, p) >= depth {
+                best = Some((dist(p, q), p));
+            }
+            x += step;
+        }
+        y += step;
+    }
+    best.map(|b| b.1)
+}
+
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
 /// copper and where it last enters the end copper (bisection to the boundary).
 fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> {
@@ -956,6 +998,18 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 (Some(&a), Some(&b)) => (a, b),
                 _ => (p0, p1),
             };
+            // an end inside a foreign zone moves to the closest free point of its copper (zones of the end's own
+            // copper do not count: the end slides over them)
+            let w_end = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
+            let free = |v: usize, p: Pt| -> Pt {
+                let mine = |x: &(Nd, f64, f64, f64)| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[x.0.v] == Kind::Pad && m.group_on(v, l) == m.group_on(x.0.v, l);
+                let zs: Vec<(Pt, f64)> = cand.iter().filter(|x| !mine(x)).map(|x| (x.0.c, x.0.s.abs())).collect();
+                if zs.iter().all(|&(c, rr)| dist(p, c) >= rr - 1e-4) {
+                    return p;
+                }
+                free_end(r, v, l, p, w_end / 2.0, &zs).unwrap_or(p)
+            };
+            let (s0, e0) = (free(run.v0, s0), free(run.v1, e0));
             let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX }];
             let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
             let mut corners: Vec<(Nd, f64)> = band
@@ -1043,9 +1097,9 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 break;
             }
             let w = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
-            let ns = inset(r, run.v0, l, toward_edge(r, run.v0, l, path[1], s0), w / 2.0);
+            let ns = free(run.v0, inset(r, run.v0, l, toward_edge(r, run.v0, l, path[1], s0), w / 2.0));
             let k = path.len();
-            let ne = inset(r, run.v1, l, toward_edge(r, run.v1, l, path[k - 2], e0), w / 2.0);
+            let ne = free(run.v1, inset(r, run.v1, l, toward_edge(r, run.v1, l, path[k - 2], e0), w / 2.0));
             let n = nodes.len();
             if dist(ns, nodes[0].c) < 1e-5 && dist(ne, nodes[n - 1].c) < 1e-5 {
                 break;
