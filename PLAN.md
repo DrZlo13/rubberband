@@ -95,6 +95,9 @@ Known construction defects (core):
 - ~~Zones from widths without neck-down while the cut test used them~~ (the neck-down rounds of
   `inflate` started with it off): the core lays out with the cut test's widths.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
+  `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
+  narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like
+  Freerouting does on s8): s8 54 / 1 / 0 -> 2 / 0 / 0, 0.1 mm necks against a 0.2 minimum.
 - s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
   misses (reported as a band crossing).
 - ftdi-jtag-programmer: 19 places / 20 deep / 14 shorts under U2 (default: 23 / 4 / 0). Addition
