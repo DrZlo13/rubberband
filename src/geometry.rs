@@ -170,8 +170,6 @@ pub fn rubber(r: &Router) -> Vec<(usize, usize, Vec<Pt>)> {
         .collect()
 }
 
-
-
 /// Path node: circle with center c and signed radius s (+: circle left of travel, path wraps it
 /// counterclockwise; -: right; 0: point); id says which vertex and side.
 #[derive(Clone, Copy)]
@@ -196,7 +194,6 @@ fn tangent(a: Nd, b: Nd) -> (Pt, Pt) {
     ([a.c[0] + a.s * n[0], a.c[1] + a.s * n[1]], [b.c[0] + b.s * n[0], b.c[1] + b.s * n[1]])
 }
 
-
 fn seg_dist(c: Pt, a: Pt, b: Pt) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let l2 = ab[0] * ab[0] + ab[1] * ab[1];
@@ -207,7 +204,6 @@ fn seg_dist(c: Pt, a: Pt, b: Pt) -> f64 {
 fn cross2(a: Pt, b: Pt) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
-
 
 /// Arc angle on the node circle from t_in to t_out in travel direction (+ counterclockwise).
 fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
@@ -493,7 +489,6 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     }
 }
 
-
 /// Distance from a vertex to the copper edge of a trace of net `net`: foreign obstacle, its clearance;
 /// own pad or via, 0 (trace copper touches the corner without sticking past it); empty space,
 /// half clearance (traces on opposite sides of a free vertex diverge by the full clearance).
@@ -514,10 +509,6 @@ fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
         _ => 0.0,
     }
 }
-
-
-
-
 
 
 /// Tracks with width and clearances from topology.
@@ -622,12 +613,13 @@ fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> V
     tracks
 }
 
-/// Layout with the given `r.neck_on`; plus remaining violations (pair nets, location).
+/// Layout with the given `r.neck_on`; plus remaining violations (pair nets, location). The previous
+/// channel layout stays for comparison (`RB_GEOM=channel`).
 fn inflate_with(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
-    if std::env::var("RB_GEOM").as_deref() == Ok("disk") {
-        return inflate_stack(r);
+    if std::env::var("RB_GEOM").as_deref() == Ok("channel") {
+        return inflate_channel(r);
     }
-    inflate_channel(r)
+    inflate_tan(r)
 }
 
 fn seg_seg(a: Pt, b: Pt, c: Pt, d: Pt) -> (f64, Pt) {
@@ -643,8 +635,6 @@ fn seg_seg(a: Pt, b: Pt, c: Pt, d: Pt) -> (f64, Pt) {
     }
     best
 }
-
-
 
 /// Violations by segments: (section i, section j, segment i, segment j), worst per pair.
 fn drc_segs(r: &Router, out: &[Option<Track>]) -> Vec<(usize, usize, (Pt, Pt), (Pt, Pt))> {
@@ -690,9 +680,6 @@ fn drc_segs(r: &Router, out: &[Option<Track>]) -> Vec<(usize, usize, (Pt, Pt), (
     v.sort_by_key(|x| (x.0, x.1));
     v
 }
-
-
-
 
 /// Segment p-q touches or crosses segment a-b (with tolerance).
 fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
@@ -770,6 +757,7 @@ fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterat
             continue;
         }
         let w = r.w_at(n, v);
+        // inner edge of each trace's band; the band of the one inside is EPS wide
         pos = match prev {
             None => vertex_core(r, v, l, n) + w / 2.0,
             Some((pn, pw)) => pos + EPS + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
@@ -781,512 +769,6 @@ fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterat
         Some((pn, pw)) => (core0 + wi / 2.0).max(pos + EPS + pw / 2.0 + r.cw(l, pn, net) + wi / 2.0),
     };
     rr + EPS
-}
-
-/// Angle of direction c->p in (-pi, pi].
-fn ang(c: Pt, p: Pt) -> f64 {
-    (p[1] - c[1]).atan2(p[0] - c[0])
-}
-
-/// Angle a inside the sector from a0 counterclockwise to a1.
-fn in_sector(a: f64, a0: f64, a1: f64) -> bool {
-    let tau = std::f64::consts::TAU;
-    (a - a0).rem_euclid(tau) <= (a1 - a0).rem_euclid(tau) + 1e-12
-}
-
-/// Point of a polyline nearest to c inside sector (a0, a1): (distance, point, segment index).
-fn sector_near(c: Pt, a0: f64, a1: f64, pl: &[Pt]) -> Option<(f64, Pt, usize)> {
-    let mut best: Option<(f64, Pt, usize)> = None;
-    let far = 1e3;
-    let rays = [[c[0] + far * a0.cos(), c[1] + far * a0.sin()], [c[0] + far * a1.cos(), c[1] + far * a1.sin()]];
-    for (k, w) in pl.windows(2).enumerate() {
-        let (a, b) = (w[0], w[1]);
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let l2 = d[0] * d[0] + d[1] * d[1];
-        let t = if l2 > 0.0 { (((c[0] - a[0]) * d[0] + (c[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        let mut cand = vec![lerp(a, b, t), a, b];
-        for ray in rays {
-            if let Some((u, _)) = seg_x(a, b, c, ray) {
-                cand.push(lerp(a, b, u));
-            }
-        }
-        for p in cand {
-            if dist(p, c) < 1e-12 || !in_sector(ang(c, p), a0, a1) {
-                continue;
-            }
-            let dd = dist(p, c);
-            if best.is_none_or(|x| dd < x.0) {
-                best = Some((dd, p, k));
-            }
-        }
-    }
-    best
-}
-
-/// Layout by stacks from topology. Zero-width threads (exact topology) give, for each trace and
-/// each vertex near it, what lies between them: the segment from the vertex to the trace thread
-/// is crossed by exactly the threads of traces between. Hence the vertex circle for the trace: side,
-/// radius (vertex core plus widths and clearances of traces between plus half width) and path place,
-/// without placing neighbors. A trace is pulled taut around its circles independently of others.
-fn inflate_stack(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
-    use rayon::prelude::*;
-    let m = &r.m;
-    let st = InflateStats::default();
-    let runs = runs(r);
-    // threads: over all portals of the section
-    let rub: Vec<Vec<Pt>> = runs
-        .iter()
-        .map(|run| {
-            let portals: Vec<(Pt, Pt)> = run.edges.iter().map(|&(e, _, t)| {
-                let (a, b) = portal_sides(r, e, t);
-                (m.xy[a], m.xy[b])
-            }).collect();
-            let mut p = funnel(m.xy[run.v0], &portals, m.xy[run.v1]);
-            p.dedup_by(|a, b| dist(*a, *b) < 1e-12);
-            p
-        })
-        .collect();
-    // grid of thread segments per layer and grid of vertices
-    const CELL: f64 = 1.0;
-    let key = |p: Pt| ((p[0] / CELL).floor() as i64, (p[1] / CELL).floor() as i64);
-    let mut sg: HashMap<(usize, i64, i64), Vec<(usize, usize)>> = HashMap::new();
-    for (i, pl) in rub.iter().enumerate() {
-        for (k, w) in pl.windows(2).enumerate() {
-            let (a, b) = (key([w[0][0].min(w[1][0]), w[0][1].min(w[1][1])]), key([w[0][0].max(w[1][0]), w[0][1].max(w[1][1])]));
-            for x in a.0..=b.0 {
-                for y in a.1..=b.1 {
-                    sg.entry((runs[i].l, x, y)).or_default().push((i, k));
-                }
-            }
-        }
-    }
-    let mut vg: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for v in 0..m.xy.len() {
-        vg.entry(key(m.xy[v])).or_default().push(v);
-    }
-    // section portals (as in inflate_with): edge, vertices, a on the left, and who is inside at vertices
-    let mut at: HashMap<(usize, usize, u64), usize> = HashMap::new();
-    for (i, run) in runs.iter().enumerate() {
-        for &(e, key, _) in &run.edges {
-            at.insert((run.l, e, key.to_bits()), i);
-        }
-    }
-    type Spec = (usize, usize, usize, bool);
-    let mut specs: Vec<Vec<Spec>> = Vec::with_capacity(runs.len());
-    let mut inner: Vec<Vec<[(usize, Vec<usize>); 2]>> = Vec::with_capacity(runs.len());
-    let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
-    for run in &runs {
-        let (net, l) = (run.net, run.l);
-        let mut spec: Vec<Spec> = Vec::new();
-        let mut inn: Vec<[(usize, Vec<usize>); 2]> = Vec::new();
-        for &(e, key, t) in &run.edges {
-            let [a, b] = m.edges[e];
-            let own = |t: Option<usize>| t.and_then(|t| m.pad_at(t, l)).is_some_and(|p| m.pads[p].net == Some(net));
-            if own(m.edge_tris[e][0]) || own(m.edge_tris[e][1]) {
-                continue;
-            }
-            let mut cs: Vec<(f64, u32)> = r.edge_crossings(l, e).to_vec();
-            cs.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let j = cs.iter().position(|c| c.0.to_bits() == key.to_bits() && c.1 as usize == net).unwrap_or(0);
-            let (left, _) = portal_sides(r, e, t);
-            spec.push((e, a, b, left == a));
-            let ra = |c: &[(f64, u32)]| c.iter().filter(|c| c.1 as usize != net).filter_map(|c| at.get(&(l, e, c.0.to_bits())).copied()).collect::<Vec<_>>();
-            inn.push([(a, ra(&cs[..j])), (b, ra(&cs[(j + 1).min(cs.len())..]))]);
-        }
-        while spec.first().is_some_and(|&(_, a, b, _)| mine_of(a, run.v0) || mine_of(b, run.v0)) {
-            spec.remove(0);
-            inn.remove(0);
-        }
-        while spec.last().is_some_and(|&(_, a, b, _)| mine_of(a, run.v1) || mine_of(b, run.v1)) {
-            spec.pop();
-            inn.pop();
-        }
-        specs.push(spec);
-        inner.push(inn);
-    }
-    let dbg = std::env::var("RB_DEBUG_NET").ok();
-    let dbg_pt: Option<Pt> = std::env::var("RB_DEBUG_PT").ok().and_then(|x| {
-        let v: Vec<f64> = x.split(',').filter_map(|t| t.parse().ok()).collect();
-        (v.len() == 2).then(|| [v[0], v[1]])
-    });
-    const REACH: f64 = 2.0; // vertices farther from the thread are ignored: a stack is never wider
-    let out: Vec<Option<Track>> = (0..runs.len())
-        .into_par_iter()
-        .map(|ri| {
-            let run = &runs[ri];
-            let (net, l) = (run.net, run.l);
-            let spec = &specs[ri];
-            let my = &rub[ri];
-            let show = dbg.as_deref() == Some(m.net_names[net].as_str());
-            // portal vertex radii: stack in order on its edge; where a trace wraps a vertex
-            // with several consecutive portals (fan around it), the largest over the fan
-            let inn = &inner[ri];
-            let mut vs: Vec<[usize; 2]> = Vec::new();
-            let mut rp: Vec<[f64; 2]> = Vec::new();
-            for (k, &(_, a, b, a_left)) in spec.iter().enumerate() {
-                let lr = if a_left { [a, b] } else { [b, a] };
-                vs.push(lr);
-                let mut x = [0.0; 2];
-                for (side, &v) in lr.iter().enumerate() {
-                    let js = if inn[k][0].0 == v { &inn[k][0].1 } else { &inn[k][1].1 };
-                    x[side] = stack_radius(r, v, l, net, js.iter().map(|&j| runs[j].net));
-                }
-                rp.push(x);
-            }
-            // blocks: (vertex, side, radius); per portal, index of the left and right block
-            let mut blocks: Vec<(usize, usize, f64)> = Vec::new();
-            let mut bk: Vec<[usize; 2]> = vec![[0; 2]; vs.len()];
-            for side in 0..2 {
-                let mut k = 0;
-                while k < vs.len() {
-                    let v = vs[k][side];
-                    let mut e = k;
-                    let mut rr: f64 = 0.0;
-                    while e < vs.len() && vs[e][side] == v {
-                        rr = rr.max(rp[e][side]);
-                        e += 1;
-                    }
-                    for q in k..e {
-                        bk[q][side] = blocks.len();
-                    }
-                    blocks.push((v, side, rr));
-                    k = e;
-                }
-            }
-            let mut deficit = 0.0f64;
-            for _ in 0..3 {
-                for ia in 0..blocks.len() {
-                    for ib in 0..blocks.len() {
-                        let (la, rb) = (blocks[ia], blocks[ib]);
-                        if la.1 != 0 || rb.1 != 1 || la.0 == rb.0 {
-                            continue;
-                        }
-                        let d = dist(m.xy[la.0], m.xy[rb.0]);
-                        if la.2 + rb.2 > d + 1e-9 {
-                            let k = d / (la.2 + rb.2);
-                            deficit = deficit.max(la.2 + rb.2 - d);
-                            blocks[ia].2 = la.2 * k;
-                            blocks[ib].2 = rb.2 * k;
-                        }
-                    }
-                }
-            }
-            let _ = deficit;
-            // ends are centers of own pads (or vias)
-            let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
-            let node = |bi: usize| -> Nd {
-                let (v, side, rr) = blocks[bi];
-                let c = m.xy[v];
-                let rr = rr.min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002).max(0.0);
-                Nd { c, s: if side == 0 { rr } else { -rr }, id: (1usize << 40) + bi }
-            };
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1 };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX };
-            let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
-            for b2 in &bk {
-                np.push((node(b2[0]), node(b2[1])));
-            }
-            np.push((end, end));
-            // place of portals on the thread (path length to the edge crossing), to place vertex circles
-            // outside portals by location
-            let mut cum = vec![0.0];
-            for w in my.windows(2) {
-                cum.push(cum.last().unwrap() + dist(w[0], w[1]));
-            }
-            let total = *cum.last().unwrap();
-            let s_port: Vec<f64> = spec
-                .iter()
-                .map(|&(_, a, b, _)| {
-                    let mut best = (f64::INFINITY, 0.0);
-                    for (k, w) in my.windows(2).enumerate() {
-                        if let Some((t, _)) = seg_x(w[0], w[1], m.xy[a], m.xy[b]) {
-                            let s = cum[k] + t * (cum[k + 1] - cum[k]);
-                            best = (0.0, s);
-                            break;
-                        }
-                    }
-                    if best.0.is_infinite() {
-                        let c = lerp(m.xy[a], m.xy[b], 0.5);
-                        best.1 = nearest_on(c, my).3;
-                    }
-                    best.1
-                })
-                .collect();
-            let rank_of = |s: f64| -> f64 {
-                // portal index in np (1..=len) with fraction; start is 0, end is len+1
-                let mut prev = (0.0f64, 0.0f64);
-                for (k, &sp) in s_port.iter().enumerate() {
-                    if s <= sp {
-                        let span = (sp - prev.1).max(1e-9);
-                        return prev.0 + (s - prev.1).max(0.0) / span * ((k + 1) as f64 - prev.0);
-                    }
-                    prev = ((k + 1) as f64, sp);
-                }
-                let span = (total - prev.1).max(1e-9);
-                prev.0 + (s - prev.1).max(0.0) / span * ((spec.len() + 1) as f64 - prev.0)
-            };
-            // vertex circles near the thread, not from portals, by sectors (Gao et al.): rays from the vertex to
-            // neighboring vertices split its neighborhood; within a sector what lies between vertex and thread
-            // is constant, computed on the segment to the nearest thread point in the sector. A circle acts
-            // only in its own sector.
-            let in_np = |v: usize| vs.iter().any(|lr| lr[0] == v || lr[1] == v);
-            // (signed node, path place, sector)
-            let mut ghosts: Vec<(Nd, f64, f64, f64)> = Vec::new();
-            let mut seen: std::collections::HashSet<usize> = Default::default();
-            let between_of = |v: usize, c: Pt, q: Pt| -> Vec<(f64, usize)> {
-                let vnet = vnet_of(r, v, l);
-                let mut between: Vec<(f64, usize)> = Vec::new();
-                let (ka, kb) = (key([c[0].min(q[0]), c[1].min(q[1])]), key([c[0].max(q[0]), c[1].max(q[1])]));
-                let mut tested: std::collections::HashSet<(usize, usize)> = Default::default();
-                let mut corner_done: std::collections::HashSet<usize> = Default::default();
-                for xx in ka.0..=kb.0 {
-                    for yy in ka.1..=kb.1 {
-                        let Some(segs) = sg.get(&(l, xx, yy)) else { continue };
-                        for &(j, sk) in segs {
-                            if j == ri || runs[j].net == net || Some(runs[j].net) == vnet || !tested.insert((j, sk)) {
-                                continue;
-                            }
-                            let pj = &rub[j];
-                            let (s0, s1) = (pj[sk], pj[sk + 1]);
-                            let at_c0 = dist(s0, c) < 1e-9;
-                            let at_c1 = dist(s1, c) < 1e-9;
-                            if at_c0 || at_c1 {
-                                // thread j wraps the vertex: between if it wraps from our side
-                                let ci = if at_c0 { sk } else { sk + 1 };
-                                if ci == 0 || ci + 1 >= pj.len() || !corner_done.insert(j) {
-                                    continue; // end of thread j at the vertex: its pad/via
-                                }
-                                let d1 = [pj[ci][0] - pj[ci - 1][0], pj[ci][1] - pj[ci - 1][1]];
-                                let d2 = [pj[ci + 1][0] - pj[ci][0], pj[ci + 1][1] - pj[ci][1]];
-                                let turn = cross2(d1, d2);
-                                let (l1, l2) = (d1[0].hypot(d1[1]).max(1e-12), d2[0].hypot(d2[1]).max(1e-12));
-                                let avg = [d1[0] / l1 + d2[0] / l2, d1[1] / l1 + d2[1] / l2];
-                                // outward from the vertex: on a left turn the vertex is on the left, copper on the right
-                                let n = if turn > 0.0 { [avg[1], -avg[0]] } else { [-avg[1], avg[0]] };
-                                if n[0] * (q[0] - c[0]) + n[1] * (q[1] - c[1]) > 0.0 {
-                                    between.push((0.0, j));
-                                }
-                                continue;
-                            }
-                            if let Some((t, _)) = seg_x(c, q, s0, s1) {
-                                if t > 1e-9 && t < 1.0 - 1e-9 {
-                                    between.push((t, j));
-                                }
-                            }
-                        }
-                    }
-                }
-                between.sort_by(|x, y| x.0.total_cmp(&y.0));
-                between
-            };
-            for w in my.windows(2) {
-                let (a, b) = (key([w[0][0].min(w[1][0]) - REACH, w[0][1].min(w[1][1]) - REACH]), key([w[0][0].max(w[1][0]) + REACH, w[0][1].max(w[1][1]) + REACH]));
-                for x in a.0..=b.0 {
-                    for y in a.1..=b.1 {
-                        let Some(cell) = vg.get(&(x, y)) else { continue };
-                        for &v in cell {
-                            if seen.contains(&v) || in_np(v) || mine_of(v, run.v0) || mine_of(v, run.v1) {
-                                continue;
-                            }
-                            seen.insert(v);
-                            let c = m.xy[v];
-                            let (dq, _, _, _) = nearest_on(c, my);
-                            if dq > REACH || dq < 1e-9 {
-                                continue;
-                            }
-                            // rays to vertices closer than the thread (far ones separate nothing between them)
-                            let (ka, kb) = (key([c[0] - REACH, c[1] - REACH]), key([c[0] + REACH, c[1] + REACH]));
-                            let mut rays: Vec<f64> = Vec::new();
-                            for xx in ka.0..=kb.0 {
-                                for yy in ka.1..=kb.1 {
-                                    for &u in vg.get(&(xx, yy)).map_or(&[][..], |c| c.as_slice()) {
-                                        if u != v && dist(m.xy[u], c) <= REACH {
-                                            rays.push(ang(c, m.xy[u]));
-                                        }
-                                    }
-                                }
-                            }
-                            // bare core in all directions (stack not smaller than empty): full circle
-                            {
-                                let (_, q, k, sq) = nearest_on(c, my);
-                                let rr = stack_radius(r, v, l, net, std::iter::empty());
-                                if rr > dq - 0.6 && sq > 1e-9 && sq < total - 1e-9 {
-                                    let ww = (my[k], my[k + 1]);
-                                    let side = cross2([ww.1[0] - ww.0[0], ww.1[1] - ww.0[1]], [c[0] - q[0], c[1] - q[1]]);
-                                    let rr = rr.min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002);
-                                    if rr > 0.0 {
-                                        let id = (1usize << 48) + (v * 64 + 63) * 2 + (side < 0.0) as usize;
-                                        let pi = std::f64::consts::PI;
-                                        ghosts.push((Nd { c, s: if side >= 0.0 { rr } else { -rr }, id }, rank_of(sq), -pi, pi - 1e-9));
-                                    }
-                                }
-                            }
-                            rays.sort_by(f64::total_cmp);
-                            rays.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-                            if rays.len() < 2 {
-                                rays = vec![-std::f64::consts::PI, 0.0];
-                            }
-                            for si in 0..rays.len() {
-                                let (a0, a1) = (rays[si], rays[(si + 1) % rays.len()]);
-                                let Some((dq, q, k)) = sector_near(c, a0, a1, my) else { continue };
-                                if dq > REACH {
-                                    continue;
-                                }
-                                // place of the point on the thread
-                                let sq = cum[k] + dist(my[k], q);
-                                // past the thread end the side is undefined; near the end the trace is held by portals
-                                if sq < 1e-9 || sq > total - 1e-9 {
-                                    continue;
-                                }
-                                let between = between_of(v, c, q);
-                                if show && dbg_pt.is_some_and(|p| dist(p, c) < 0.3) {
-                                    eprintln!("cand v{v} {:?} sector {a0:.2}..{a1:.2} dq {dq:.3} q {:.3?} between {:?}", c, q, between.iter().map(|&(t, j)| (format!("{t:.3}"), &m.net_names[runs[j].net])).collect::<Vec<_>>());
-                                }
-                                let rr = stack_radius(r, v, l, net, between.iter().map(|&(_, j)| runs[j].net));
-                                if rr <= dq - 0.6 {
-                                    continue; // does not reach even with the trace shifted off portals
-                                }
-                                let ww = (my[k], my[k + 1]);
-                                let side = cross2([ww.1[0] - ww.0[0], ww.1[1] - ww.0[1]], [c[0] - q[0], c[1] - q[1]]);
-                                let rr = rr.min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002);
-                                if rr <= 0.0 {
-                                    continue;
-                                }
-                                let id = (1usize << 48) + (v * 64 + si.min(62)) * 2 + (side < 0.0) as usize;
-                                ghosts.push((Nd { c, s: if side >= 0.0 { rr } else { -rr }, id }, rank_of(sq), a0, a1));
-                            }
-                        }
-                    }
-                }
-            }
-            // overlapping circles from opposite sides (portals and outside them) shrink equally: not enough
-            // space (cut overflowed), the deficit is split
-            if !ghosts.is_empty() {
-                for _ in 0..3 {
-                    for gi in 0..ghosts.len() {
-                        let g = ghosts[gi].0;
-                        let gl = g.s > 0.0;
-                        for ia in 0..blocks.len() {
-                            let (v, side, rv) = blocks[ia];
-                            if (side == 0) == gl || rv < 1e-9 {
-                                continue;
-                            }
-                            let d = dist(m.xy[v], g.c);
-                            let sum = rv + ghosts[gi].0.s.abs();
-                            if sum > d + 1e-9 {
-                                let k = d / sum;
-                                blocks[ia].2 = rv * k;
-                                ghosts[gi].0.s *= k;
-                            }
-                        }
-                        for gj in gi + 1..ghosts.len() {
-                            let h = ghosts[gj].0;
-                            if (h.s > 0.0) == gl || h.c == g.c {
-                                continue;
-                            }
-                            let d = dist(h.c, g.c);
-                            let sum = h.s.abs() + ghosts[gi].0.s.abs();
-                            if sum > d + 1e-9 {
-                                let k = d / sum;
-                                ghosts[gj].0.s *= k;
-                                ghosts[gi].0.s *= k;
-                            }
-                        }
-                    }
-                }
-                let node = |bi: usize| -> Nd {
-                    let (v, side, rr) = blocks[bi];
-                    let c = m.xy[v];
-                    let rr = rr.min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002).max(0.0);
-                    Nd { c, s: if side == 0 { rr } else { -rr }, id: (1usize << 40) + bi }
-                };
-                for (k, b2) in bk.iter().enumerate() {
-                    np[k + 1] = (node(b2[0]), node(b2[1]));
-                }
-            }
-            // pulling taut: funnel corners over portal circles, then insert touched circles (portal and other)
-            let pick = |i: usize, sd: usize| if sd == 0 { np[i].0 } else { np[i].1 };
-            let mut idx: Vec<(f64, Nd)> = Vec::new();
-            for &(i, side) in &disk_funnel(&np) {
-                let nd = pick(i, side as usize);
-                if idx.last().map(|x| x.1.id) != Some(nd.id) {
-                    idx.push((i as f64, nd));
-                }
-            }
-            let mut pin: Vec<usize> = Vec::new();
-            let mut path: Vec<Pt>;
-            let mut rounds = 0;
-            loop {
-                let nodes: Vec<Nd> = idx.iter().map(|x| x.1).collect();
-                let (p, owner, kept) = disk_path_pin(&nodes, &pin);
-                path = p;
-                rounds += 1;
-                if rounds > 80 {
-                    break;
-                }
-                let near = |c: Pt| path.windows(2).enumerate().map(|(q, w)| (seg_dist(c, w[0], w[1]), q)).fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a });
-                let mut worst: Option<(f64, f64, Nd)> = None;
-                for i in 1..np.len() - 1 {
-                    for sd in 0..2 {
-                        let d = pick(i, sd);
-                        let rr = d.s.abs();
-                        if rr < 1e-6 || kept.iter().any(|x| x.id == d.id) || pin.contains(&d.id) && nodes.iter().any(|x| x.id == d.id) {
-                            continue;
-                        }
-                        let dmin = near(d.c).0;
-                        if dmin < rr - 1e-4 && worst.is_none_or(|w| rr - dmin > w.0) {
-                            worst = Some((rr - dmin, i as f64, d));
-                        }
-                    }
-                }
-                for &(d, rank, a0, a1) in &ghosts {
-                    let rr = d.s.abs();
-                    if kept.iter().any(|x| x.id == d.id) || pin.contains(&d.id) && nodes.iter().any(|x| x.id == d.id) {
-                        continue;
-                    }
-                    // a circle acts only in its own sector
-                    let Some((dmin, _, q)) = sector_near(d.c, a0, a1, &path) else { continue };
-                    if dmin >= rr - 1e-4 {
-                        continue;
-                    }
-                    // a circle acts where the vertex is near the thread: the path span between the nodes
-                    // enclosing its place
-                    let o = owner[q];
-                    let (lo, hi) = (idx[o.min(idx.len() - 1)].0, idx[(o + 1).min(idx.len() - 1)].0);
-                    if rank < lo - 1.0 || rank > hi + 1.0 {
-                        continue;
-                    }
-                    if worst.is_none_or(|w| rr - dmin > w.0) {
-                        worst = Some((rr - dmin, rank, d));
-                    }
-                }
-                let Some((_, rank, nd)) = worst else { break };
-                if idx.iter().any(|x| x.1.id == nd.id) {
-                    pin.push(nd.id);
-                    continue;
-                }
-                let pos = idx.iter().position(|x| x.0 > rank).unwrap_or(idx.len() - 1);
-                idx.insert(pos.max(1), (rank, nd));
-            }
-            if show {
-                eprintln!("stack {} l{l}: portals {} ghosts {} rounds {rounds}", m.net_names[net], spec.len(), ghosts.len());
-                for (rk, nd) in &idx {
-                    eprintln!("  node {rk:.2} {:.3?} s {:.3} id {}", nd.c, nd.s, nd.id);
-                }
-                for (nd, rk, a0, a1) in &ghosts {
-                    eprintln!("  ghost {rk:.2} {:.3?} s {:.3} sector {a0:.2}..{a1:.2}", nd.c, nd.s);
-                }
-            }
-            path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
-            Some(Track { net, layer: l, width: r.width[net], pts: path })
-        })
-        .collect();
-    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
-        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([runs[i].net, runs[j].net], [si, sj])).collect();
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        v
-    };
-    ((tracks_from(r, out, Vec::new()), st), left)
 }
 
 /// Channel layout (Gao, Jerrum, Kaufmann, Mehlhorn, Rülling, Storb, 1988). For a trace the forbidden
@@ -1807,4 +1289,635 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
         v
     };
     ((tracks_from(r, out, Vec::new()), st), left)
+}
+
+/// Tangent layout: the trace is the shortest path in its topological class around vertex circles.
+/// Every portal vertex gets a circle on its side of the pass; its radius is the stack between the vertex
+/// and our crossing on that edge, in the crossing order the topology keeps (no rays, no thread through
+/// vertex centers). Consecutive portals around one vertex (a wrap) share one circle, the largest.
+/// Circles of opposite sides that overlap shrink in proportion (squeezed). Own end pad corners with
+/// nothing foreign between are free: the trace starts anywhere in its own copper.
+fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+    use rayon::prelude::*;
+    let m = &r.m;
+    let runs = runs(r);
+    let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
+    let dbg = std::env::var("RB_DEBUG_NET").ok();
+    let cidx = r.chord_index();
+    const REACH: f64 = 1.5;
+    let dbg_pt: Option<Pt> = std::env::var("RB_DEBUG_PT").ok().and_then(|x| {
+        let v: Vec<f64> = x.split(',').filter_map(|t| t.parse().ok()).collect();
+        (v.len() == 2).then(|| [v[0], v[1]])
+    });
+    // portals of each run on the obstacle triangulation: every obstacle edge carries the cut content in order
+    // (from the topology chords); each crossing goes to its run, ordered along the run by window and place
+    let mut run_of: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (i, run) in runs.iter().enumerate() {
+        run_of.entry((run.net, run.pi)).or_default().push(i);
+    }
+    type Port = (f64, [(usize, Vec<usize>); 2]);
+    let obst_l: Vec<std::collections::HashSet<usize>> = (0..m.layers.len()).into_par_iter().map(|l| obstacle_edges(r, l).into_iter().flatten().collect()).collect();
+    let ports: Vec<Vec<Port>> = {
+        let per_layer: Vec<Vec<(usize, Port)>> = (0..m.layers.len())
+            .into_par_iter()
+            .map(|l| {
+                let oe = obstacle_edges(r, l);
+                // raw crossings of each obstacle edge in order from its first end: (run, place along the run, chord direction)
+                let mut lists: Vec<Vec<(usize, f64, Pt, usize)>> = Vec::with_capacity(oe.len());
+                for &[u, v] in &oe {
+                    // a chord ending on the edge (which may be a mesh edge: the walk sees the chords of one side of it)
+                    // crosses there in its travel direction; chord k ending there and chord k+1 starting at the same point,
+                    // both on the walked side, only touch the edge
+                    let mut li: Vec<(usize, f64, Pt, usize, f64)> = Vec::new();
+                    for (sx, n, pi, k, along, dir) in r.seg_chords(l, u, v, &cidx, false) {
+                        let Some(ri) = run_of.get(&(n as usize, pi)).and_then(|rs| rs.iter().copied().find(|&i| runs[i].l == l && runs[i].k0 <= k && k < runs[i].k1)) else { continue };
+                        let key = k as f64 + along;
+                        if let Some(q) = li.iter().rposition(|x| x.0 == ri && (x.4 - sx).abs() < 1e-6 && (x.1 - key).abs() < 1e-6) {
+                            li.remove(q);
+                            continue;
+                        }
+                        li.push((ri, key, dir, n as usize, sx));
+                    }
+                    let li: Vec<(usize, f64, Pt, usize)> = li.into_iter().map(|x| (x.0, x.1, x.2, x.3)).collect();
+                    lists.push(li);
+                }
+                // per run: crossings in order along it, reduced (the same edge twice in a row encloses no obstacle)
+                let mut seq: HashMap<usize, Vec<(f64, usize, usize)>> = HashMap::new();
+                for (e, li) in lists.iter().enumerate() {
+                    for (j, x) in li.iter().enumerate() {
+                        seq.entry(x.0).or_default().push((x.1, e, j));
+                    }
+                }
+                let mut alive: Vec<Vec<bool>> = lists.iter().map(|li| vec![true; li.len()]).collect();
+                let mut red: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+                for (ri, mut sq) in seq {
+                    sq.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut st: Vec<(usize, usize)> = Vec::new();
+                    for (_, e, j) in sq {
+                        if st.last().is_some_and(|x| x.0 == e) {
+                            let (e0, j0) = st.pop().unwrap();
+                            alive[e0][j0] = false;
+                            alive[e][j] = false;
+                        } else {
+                            st.push((e, j));
+                        }
+                    }
+                    // a crossing of an edge out of the run's own end with nothing foreign between the end and us: the
+                    // start pivots around its end, no obstacle passed (the same at the far end)
+                    let run = &runs[ri];
+                    let pivot = |st: &[(usize, usize)], k: usize, end: usize, alive: &Vec<Vec<bool>>| -> bool {
+                        let (e, j) = st[k];
+                        let [u, v] = oe[e];
+                        if u != end && v != end {
+                            return false;
+                        }
+                        let li = &lists[e];
+                        let between: Vec<usize> = if u == end { (0..j).collect() } else { (j + 1..li.len()).collect() };
+                        !between.into_iter().any(|q| alive[e][q] && li[q].3 != run.net)
+                    };
+                    while !st.is_empty() && pivot(&st, 0, run.v0, &alive) {
+                        let (e, j) = st.remove(0);
+                        alive[e][j] = false;
+                    }
+                    while !st.is_empty() && pivot(&st, st.len() - 1, run.v1, &alive) {
+                        let (e, j) = st.pop().unwrap();
+                        alive[e][j] = false;
+                    }
+                    red.push((ri, st));
+                }
+                // a run along an obstacle edge A-B crosses nothing: the third vertices of the two triangles at that
+                // edge hold it, with the threads between them and the edge (on the edges from them to A and to B)
+                let eid: HashMap<(usize, usize), usize> = oe.iter().enumerate().map(|(e, &[a, b])| ((a.min(b), a.max(b)), e)).collect();
+                let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+                for &[a, b] in &oe {
+                    adj.entry(a).or_default().push(b);
+                    adj.entry(b).or_default().push(a);
+                }
+                // threads between w and a trace beyond edge (x, y) of triangle (w, x, y): those on (w, x) or (w, y) that do
+                // not go on through (x, y) (those wrap x or y and the trace passes between them); in order from w
+                let wrap = |w: usize, x: usize, y: usize| -> Option<Vec<usize>> {
+                    let on_xy: std::collections::HashSet<usize> = eid.get(&(x.min(y), x.max(y))).map_or_else(Default::default, |&e| (0..lists[e].len()).filter(|&q| alive[e][q]).map(|q| lists[e][q].0).collect());
+                    let from = |z: usize| -> Option<Vec<usize>> {
+                        let &e = eid.get(&(w.min(z), w.max(z)))?;
+                        let li = &lists[e];
+                        let mut v: Vec<usize> = (0..li.len()).filter(|&q| alive[e][q] && !on_xy.contains(&li[q].0)).map(|q| li[q].3).collect();
+                        if oe[e][0] != w {
+                            v.reverse();
+                        }
+                        Some(v)
+                    };
+                    let (a, b) = (from(x)?, from(y)?);
+                    Some(if a.len() >= b.len() { a } else { b })
+                };
+                let along: Vec<usize> = (0..runs.len()).filter(|&ri| runs[ri].l == l && !red.iter().any(|x| x.0 == ri && !x.1.is_empty())).collect();
+                let mut extra: Vec<(usize, (usize, usize, Vec<usize>))> = Vec::new();
+                for ri in along {
+                    let (a, b) = (runs[ri].v0, runs[ri].v1);
+                    if !eid.contains_key(&(a.min(b), a.max(b))) {
+                        continue;
+                    }
+                    let nb = adj.get(&b).cloned().unwrap_or_default();
+                    for &w in adj.get(&a).map_or(&[][..], |x| x.as_slice()) {
+                        if !nb.contains(&w) {
+                            continue;
+                        }
+                        let (pa, pb, pw) = (m.xy[a], m.xy[b], m.xy[w]);
+                        let side = if (pb[0] - pa[0]) * (pw[1] - pa[1]) - (pb[1] - pa[1]) * (pw[0] - pa[0]) > 0.0 { 0 } else { 1 };
+                        if let Some(stk) = wrap(w, a, b) {
+                            extra.push((ri, (w, side, stk)));
+                        }
+                    }
+                }
+                // vertices just outside the corridor of a run: beyond each side edge (x, y) of the corridor triangles
+                // lies a triangle with a third vertex w; every thread crossing (x, y) runs between w and the trace
+                let side_of = |e: usize, j: usize| -> (usize, usize) {
+                    let [u, v] = oe[e];
+                    let dir = lists[e][j].2;
+                    let (pu, pv) = (m.xy[u], m.xy[v]);
+                    if dir[0] * (pu[1] - pv[1]) - dir[1] * (pu[0] - pv[0]) > 0.0 { (u, v) } else { (v, u) }
+                };
+                for (ri, st) in red.iter() {
+                    if st.is_empty() {
+                        continue;
+                    }
+                    let lr: Vec<(usize, usize)> = st.iter().map(|&(e, j)| side_of(e, j)).collect();
+                    // corridor triangles as (side edge, its side, opposite vertex inside the corridor)
+                    let mut bnd: Vec<((usize, usize), usize, usize)> = Vec::new();
+                    let (a, b) = (runs[*ri].v0, runs[*ri].v1);
+                    bnd.push(((a, lr[0].0), 0, lr[0].1));
+                    bnd.push(((a, lr[0].1), 1, lr[0].0));
+                    for k in 0..lr.len() - 1 {
+                        let (p, q) = (lr[k], lr[k + 1]);
+                        if p.0 == q.0 && p.1 != q.1 {
+                            bnd.push(((p.1, q.1), 1, p.0));
+                        } else if p.1 == q.1 && p.0 != q.0 {
+                            bnd.push(((p.0, q.0), 0, p.1));
+                        }
+                    }
+                    let z = lr[lr.len() - 1];
+                    bnd.push(((b, z.0), 0, z.1));
+                    bnd.push(((b, z.1), 1, z.0));
+                    for ((x, y), side, inner) in bnd {
+                        let Some(&e) = eid.get(&(x.min(y), x.max(y))) else { continue };
+                        let ny = adj.get(&y).cloned().unwrap_or_default();
+                        for &w in adj.get(&x).map_or(&[][..], |v| v.as_slice()) {
+                            if w == inner || w == a || w == b || !ny.contains(&w) {
+                                continue;
+                            }
+                            // w on the far side of (x, y) from the corridor
+                            let (px, py) = (m.xy[x], m.xy[y]);
+                            let sgn = |p: Pt| (py[0] - px[0]) * (p[1] - px[1]) - (py[1] - px[1]) * (p[0] - px[0]);
+                            if sgn(m.xy[w]) * sgn(m.xy[inner]) >= 0.0 {
+                                continue;
+                            }
+                            let _ = e;
+                            if let Some(stk) = wrap(w, x, y) {
+                                extra.push((*ri, (w, side, stk)));
+                            }
+                        }
+                    }
+                }
+                let mut out: Vec<(usize, Port)> = Vec::new();
+                for (ri, (w, side, st)) in extra {
+                    out.push((ri, (f64::NAN, [(w, st), (side, Vec::new())])));
+                }
+                for (ri, st) in red {
+                    for (pos, (e, j)) in st.into_iter().enumerate() {
+                        let [u, v] = oe[e];
+                        let li = &lists[e];
+                        let lo: Vec<usize> = (0..j).filter(|&q| alive[e][q]).map(|q| li[q].3).collect();
+                        let hi: Vec<usize> = (j + 1..li.len()).rev().filter(|&q| alive[e][q]).map(|q| li[q].3).collect();
+                        let dir = li[j].2;
+                        let (pu, pv) = (m.xy[u], m.xy[v]);
+                        let u_left = dir[0] * (pu[1] - pv[1]) - dir[1] * (pu[0] - pv[0]) > 0.0;
+                        let sd = if u_left { [(u, lo), (v, hi)] } else { [(v, hi), (u, lo)] };
+                        if dbg.as_deref() == Some(m.net_names[runs[ri].net].as_str()) && std::env::var("RB_DEBUG_PORT").is_ok() {
+                            eprintln!("  portal run {ri} ({:.3?}->{:.3?}) #{pos} key {:.3} edge v{u} {:.3?} v{v} {:.3?}", m.xy[runs[ri].v0], m.xy[runs[ri].v1], li[j].1, m.xy[u], m.xy[v]);
+                        }
+                        out.push((ri, (pos as f64, sd)));
+                    }
+                }
+                out
+            })
+            .collect();
+        let mut ports: Vec<Vec<Port>> = vec![Vec::new(); runs.len()];
+        for (ri, p) in per_layer.into_iter().flatten() {
+            ports[ri].push(p);
+        }
+        for p in ports.iter_mut() {
+            p.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        ports
+    };
+    // side holds of runs along an obstacle edge: (vertex, side, stack)
+    let holds: Vec<Vec<(usize, usize, Vec<usize>)>> = ports.iter().map(|p| p.iter().filter(|x| x.0.is_nan()).map(|x| (x.1[0].0, x.1[1].0, x.1[0].1.clone())).collect()).collect();
+    let ports: Vec<Vec<Port>> = ports.into_iter().map(|p| p.into_iter().filter(|x| !x.0.is_nan()).collect()).collect();
+    let res: Vec<(Option<Track>, usize, f64, Vec<usize>)> = (0..runs.len())
+        .into_par_iter()
+        .map(|ri| {
+            let run = &runs[ri];
+            let (net, l) = (run.net, run.l);
+            let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
+            let show = dbg.as_deref() == Some(m.net_names[net].as_str());
+            // per portal: (left vertex, right vertex), stacks from each toward our crossing
+            let sides: Vec<[(usize, Vec<usize>); 2]> = ports[ri].iter().map(|p| p.1.clone()).collect();
+            // nodes: id per (side, block of consecutive portals with the same vertex)
+            let n = sides.len();
+            let mut rad = vec![[0.0f64; 2]; n];
+            let mut free = vec![[false; 2]; n];
+            // empty point (via site without a via, pad not on this layer): no obstacle, that side of the portal
+            // does not constrain the path
+            let mut empty = vec![[false; 2]; n];
+            for k in 0..n {
+                for sd in 0..2 {
+                    let (v, st) = &sides[k][sd];
+                    if r.empty_pt(*v, l) {
+                        empty[k][sd] = true;
+                        continue;
+                    }
+                    let mine = mine_of(*v, run.v0) || mine_of(*v, run.v1);
+                    if mine && !st.iter().any(|&x| x != net && Some(x) != vnet_of(r, *v, l)) {
+                        free[k][sd] = true;
+                        continue;
+                    }
+                    rad[k][sd] = stack_radius(r, *v, l, net, st.iter().copied());
+                }
+            }
+            let mut bid = vec![[0usize; 2]; n];
+            let mut nb = 0usize;
+            for sd in 0..2 {
+                let mut k = 0;
+                while k < n {
+                    let v = sides[k][sd].0;
+                    let mut e = k;
+                    let mut rr: f64 = 0.0;
+                    while e < n && sides[e][sd].0 == v && free[e][sd] == free[k][sd] {
+                        rr = rr.max(rad[e][sd]);
+                        e += 1;
+                    }
+                    for q in k..e {
+                        bid[q][sd] = nb;
+                        rad[q][sd] = rr;
+                    }
+                    nb += 1;
+                    k = e;
+                }
+            }
+            // the trace must reach its ends: an end point is never inside a circle
+            for k in 0..n {
+                for sd in 0..2 {
+                    let c = m.xy[sides[k][sd].0];
+                    rad[k][sd] = rad[k][sd].min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002).max(0.0);
+                }
+            }
+            // opposite circles that overlap: not enough room, shrink both in proportion
+            let mut over = 0usize;
+            let mut deficit = 0.0f64;
+            let mut sq: Vec<usize> = Vec::new();
+            for _ in 0..3 {
+                for i in 0..n {
+                    for j in i.saturating_sub(8)..(i + 9).min(n) {
+                        let (a, b) = (sides[i][0].0, sides[j][1].0);
+                        if a == b || free[i][0] || free[j][1] || empty[i][0] || empty[j][1] {
+                            continue;
+                        }
+                        let d = dist(m.xy[a], m.xy[b]);
+                        let sum = rad[i][0] + rad[j][1];
+                        if sum > d + 1e-9 {
+                            if sum - d > 1e-4 {
+                                over += 1;
+                                deficit = deficit.max(sum - d);
+                                sq.push(net);
+                                sq.extend(sides[i][0].1.iter().chain(&sides[j][1].1));
+                                if show {
+                                    eprintln!("  squeeze v{a} {:.3?} r {:.3} {:?} | v{b} {:.3?} r {:.3} {:?} d {d:.3} | {}", m.xy[a], rad[i][0], sides[i][0].1.iter().map(|&x| &m.net_names[x]).collect::<Vec<_>>(), m.xy[b], rad[j][1], sides[j][1].1.iter().map(|&x| &m.net_names[x]).collect::<Vec<_>>(), r.pair_status(l, a, b));
+                                }
+                            }
+                            let q = d / sum;
+                            let (ba, bb) = (bid[i][0], bid[j][1]);
+                            for k in 0..n {
+                                if bid[k][0] == ba {
+                                    rad[k][0] *= q;
+                                }
+                                if bid[k][1] == bb {
+                                    rad[k][1] *= q;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1 };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX };
+            let node = |k: usize, sd: usize| -> Nd {
+                let s = rad[k][sd];
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd] }
+            };
+            // own copper with nothing foreign between does not constrain: that side is the end point of the run
+            // whose pad it is (the trace may start anywhere in its own copper); a portal free on both sides is dropped
+            let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
+            let mut keep: Vec<usize> = Vec::new();
+            // a portal open on one side holds the path only on its other side: no funnel portal (any point
+            // standing for the open side turns the portal and can send the path back), its circle is inserted
+            // like the others, by its place along the run
+            let mut half: Vec<(Nd, f64)> = Vec::new();
+            for k in 0..n {
+                let open = |sd: usize| free[k][sd] || empty[k][sd];
+                if open(0) && open(1) {
+                    continue;
+                }
+                if open(0) || open(1) {
+                    half.push((node(k, if open(0) { 1 } else { 0 }), k as f64 + 1.0));
+                    continue;
+                }
+                np.push((node(k, 0), node(k, 1)));
+                keep.push(k);
+            }
+            np.push((end, end));
+            if show && std::env::var("RB_DEBUG_PORT").is_ok() {
+                for h in &holds[ri] {
+                    eprintln!("  hold v{} {:.3?} side {} stack {:?}", h.0, m.xy[h.0], h.1, h.2.iter().map(|&x| &m.net_names[x]).collect::<Vec<_>>());
+                }
+                for k in 0..n {
+                    let f = |sd: usize| format!("v{} {:.3?} {}{} r {:.3} {:?}", sides[k][sd].0, m.xy[sides[k][sd].0], if empty[k][sd] { "E" } else { "" }, if free[k][sd] { "F" } else { "" }, rad[k][sd], m.kind[sides[k][sd].0]);
+                    eprintln!("  port {k}: L {} | R {}", f(0), f(1));
+                }
+            }
+            let pick = |i: usize, sd: usize| if sd == 0 { np[i].0 } else { np[i].1 };
+            if show && std::env::var("RB_DEBUG_PORT").is_ok() {
+                for (i, (a, b)) in np.iter().enumerate() {
+                    eprintln!("  np {i}: L {:.3?} {:.3} #{} | R {:.3?} {:.3} #{}", a.c, a.s, a.id, b.c, b.s, b.id);
+                }
+                eprintln!("  funnel {:?}", disk_funnel(&np));
+            }
+            let mut idx: Vec<(usize, Nd)> = Vec::new();
+            for &(i, side) in &disk_funnel(&np) {
+                let nd = pick(i, side as usize);
+                if idx.last().map(|x| x.1.id) != Some(nd.id) {
+                    idx.push((i, nd));
+                }
+            }
+            if idx.last().map(|x| x.1.id) != Some(end.id) {
+                idx.push((np.len() - 1, end));
+            }
+            // obstacles off the portals near the path: the stack between such a vertex w and the trace is the content
+            // of a cut from w to a portal vertex u on the other side of the trace (Leiserson–Maley), as in the
+            // topology: nets in order from w up to our pass. Of the cuts that cross our pass, the one pointing
+            // closest to the nearest path point
+            let mut own: rustc_hash::FxHashMap<usize, Vec<(f64, f64)>> = Default::default();
+            for k in run.k0..run.k1 {
+                if let Some((t, a, b)) = r.path_chord(net, run.pi, k) {
+                    own.entry(t).or_default().push((a, b));
+                }
+            }
+            let mut pv: [Vec<(usize, usize)>; 2] = [Vec::new(), Vec::new()];
+            let mut inport: std::collections::HashSet<usize> = Default::default();
+            for k in 0..n {
+                for sd in 0..2 {
+                    inport.insert(sides[k][sd].0);
+                    if !empty[k][sd] && !free[k][sd] && pv[sd].last().map(|x| x.0) != Some(sides[k][sd].0) {
+                        pv[sd].push((sides[k][sd].0, k));
+                    }
+                }
+            }
+            // off-portal obstacle circle for vertex w, by the cut toward the nearest path point q (None: not an
+            // obstacle for us, or no cut across our pass found); cached, the topology does not change
+            let ghost = |w: usize, q: Pt| -> Option<Nd> {
+                let c = m.xy[w];
+                let dq = dist(c, q);
+                if dq < 1e-9 || dist(c, p0) < 1e-9 || dist(c, p1) < 1e-9 {
+                    return None;
+                }
+                let dq_dir = [(q[0] - c[0]) / dq, (q[1] - c[1]) / dq];
+                let mut best: Option<(f64, usize)> = None;
+                for sd in 0..2 {
+                    let mut cand = pv[sd].clone();
+                    cand.sort_by(|a, b| dist(m.xy[a.0], c).total_cmp(&dist(m.xy[b.0], c)));
+                    for &(u, _) in cand.iter().take(4) {
+                        let pu = m.xy[u];
+                        let lu = dist(c, pu);
+                        // the cut w-u in the topology, each crossing tied to its run: ours is this run
+                        let xs: Vec<(f64, u32, bool)> = r
+                            .seg_chords(l, w, u, &cidx, true)
+                            .into_iter()
+                            .map(|(sx, n, pi, k, _, _)| (sx, n, n as usize == net && pi == run.pi && run.k0 <= k && k < run.k1))
+                            .collect();
+                        let _ = lu;
+                        if show && dbg_pt.is_some_and(|p| dist(p, c) < 0.02) {
+                            eprintln!("    cut v{w} -> v{u} {:.3?} side {sd}: {:?}", pu, xs.iter().map(|x| format!("{:.3} {}{}", x.0, m.net_names[x.1 as usize], if x.2 { "*" } else { "" })).collect::<Vec<_>>());
+                        }
+                        // across the trace only if the cut crosses our pass an odd number of times
+                        if xs.iter().filter(|x| x.2).count() % 2 == 0 {
+                            continue;
+                        }
+                        let cos = ((pu[0] - c[0]) * dq_dir[0] + (pu[1] - c[1]) * dq_dir[1]) / lu.max(1e-12);
+                        if best.as_ref().is_none_or(|b| -cos < b.0) {
+                            best = Some((-cos, 1 - sd));
+                        }
+                    }
+                }
+                let (_, wsd) = best?;
+                // only the obstacle's own clearance: the threads crossing that cut before ours need not pass
+                // between w and the trace (on a dense fan-out they turn away), and a stack from them pushes
+                // paths far off. A circle over an end of the run: there the end pad holds the trace
+                let rr = stack_radius(r, w, l, net, std::iter::empty());
+                (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if wsd == 0 { rr } else { -rr }, id: (1usize << 40) + w })
+            };
+            let mut gcache: HashMap<usize, Option<Nd>> = HashMap::new();
+            let hold_nodes: Vec<Nd> = holds[ri]
+                .iter()
+                .filter(|h| !sides.iter().any(|sd| sd[0].0 == h.0 || sd[1].0 == h.0))
+                .filter(|h| !r.empty_pt(h.0, l) && !((mine_of(h.0, run.v0) || mine_of(h.0, run.v1)) && !h.2.iter().any(|&x| x != net)))
+                .filter_map(|(w, side, st)| {
+                    let c = m.xy[*w];
+                    // a circle over an end of the run: there the end pad holds the trace, not this vertex
+                    let rr = stack_radius(r, *w, l, net, st.iter().copied());
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w })
+                })
+                .collect();
+            // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the
+            // funnel passed by comparing directions only, off-portal obstacles), at its place along the path
+            let mut nodes: Vec<Nd> = idx.iter().map(|x| x.1).collect();
+            // place of each node along the run: portal index (np), fractional for circles off the portals
+            // portal k has rank k + 1; start 0, end n + 1
+            let npr = |i: usize| if i == 0 { 0.0 } else if i == np.len() - 1 { n as f64 + 1.0 } else { keep[i - 1] as f64 + 1.0 };
+            let mut ranks: Vec<f64> = idx.iter().map(|x| npr(x.0)).collect();
+            let mut pin: Vec<usize> = Vec::new();
+            let mut path: Vec<Pt>;
+            let mut rounds = 0;
+            // obstacles off the corridor are looked for near the first taut path only: each circle moves the
+            // path, and near the moved path there are always new vertices (a cascade around the board)
+            let mut base: Vec<Pt> = Vec::new();
+            loop {
+                let (p, owner, kept) = disk_path_pin(&nodes, &pin);
+                path = p;
+                if base.is_empty() {
+                    base = path.clone();
+                }
+                rounds += 1;
+                if rounds > 200 {
+                    break;
+                }
+                let near = |c: Pt| path.windows(2).enumerate().map(|(q, w)| (seg_dist(c, w[0], w[1]), q)).fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a });
+                let mut worst: Option<(f64, usize, Nd, Option<f64>)> = None;
+                let consider = |d: Nd, rank: Option<f64>, worst: &mut Option<(f64, usize, Nd, Option<f64>)>| {
+                    let rr = d.s.abs();
+                    if rr < 1e-6 || kept.iter().any(|x| x.id == d.id) || pin.contains(&d.id) && nodes.iter().any(|x| x.id == d.id) {
+                        return;
+                    }
+                    let (dmin, qi) = near(d.c);
+                    if dmin < rr - 1e-4 && worst.is_none_or(|w| rr - dmin > w.0) {
+                        *worst = Some((rr - dmin, qi, d, rank));
+                    }
+                };
+                for i in 1..np.len() - 1 {
+                    for nd in [np[i].0, np[i].1] {
+                        if nd.id < (1usize << 40) {
+                            consider(nd, Some(npr(i)), &mut worst);
+                        }
+                    }
+                }
+                for &(nd, rk) in &half {
+                    consider(nd, Some(rk), &mut worst);
+                }
+                for nd in &hold_nodes {
+                    consider(*nd, None, &mut worst);
+                }
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for p in &base {
+                    (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+                }
+                for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
+                    if inport.contains(&w) || r.empty_pt(w, l) || mine_of(w, run.v0) || mine_of(w, run.v1) || hold_nodes.iter().any(|h| h.id == (1usize << 45) + w) || !obst_l[l].contains(&w) {
+                        continue;
+                    }
+                    if base.windows(2).map(|s| seg_dist(m.xy[w], s[0], s[1])).fold(f64::INFINITY, f64::min) > REACH {
+                        continue;
+                    }
+                    let (dmin, qi) = near(m.xy[w]);
+                    let g = *gcache.entry(w).or_insert_with(|| {
+                        let q = nearest_on(m.xy[w], &path[qi..=qi + 1]).1;
+                        let g = ghost(w, q);
+                        if show {
+                            if let Some(g) = g {
+                                eprintln!("  ghost v{w} {:.3?} s {:.3} dq {dmin:.3}", g.c, g.s);
+                            }
+                        }
+                        g
+                    });
+                    // a circle off the corridor moves the path off, it never flips it to the other side
+                    let same_side = |g: &Nd| {
+                        let (a, b) = (path[qi], path[qi + 1]);
+                        let sd = (b[0] - a[0]) * (g.c[1] - a[1]) - (b[1] - a[1]) * (g.c[0] - a[0]);
+                        sd * g.s > 0.0
+                    };
+                    if let Some(g) = g.filter(same_side) {
+                        consider(g, None, &mut worst);
+                    }
+                }
+                let Some((_, qi, nd, rank)) = worst else { break };
+                if nodes.iter().any(|x| x.id == nd.id) {
+                    pin.push(nd.id);
+                    continue;
+                }
+                // a portal circle by its portal; another between the nodes owning the ends of the nearest path segment
+                let pos = match rank {
+                    Some(rk) => ranks.iter().position(|&x| x > rk).unwrap_or(nodes.len() - 1),
+                    None => {
+                        let (oa, ob) = (owner[qi], owner[(qi + 1).min(owner.len() - 1)]);
+                        if oa == ob { if oa + 1 >= nodes.len() { oa } else { oa + 1 } } else { ob }
+                    }
+                };
+                let pos = pos.clamp(1, nodes.len() - 1);
+                let rk = rank.unwrap_or((ranks[pos - 1] + ranks[pos]) / 2.0);
+                // opposite circles that overlap the new one: not enough room
+                for x in [pos - 1, pos] {
+                    let o = nodes[x];
+                    if o.s * nd.s < 0.0 && o.s.abs() + nd.s.abs() > dist(o.c, nd.c) + 1e-4 {
+                        over += 1;
+                        deficit = deficit.max(o.s.abs() + nd.s.abs() - dist(o.c, nd.c));
+                        sq.push(net);
+                        if show {
+                            eprintln!("  squeeze ins {:.3?} s {:.3} | {:.3?} s {:.3}", nd.c, nd.s, o.c, o.s);
+                        }
+                    }
+                }
+                nodes.insert(pos, nd);
+                ranks.insert(pos, rk);
+            }
+            let idx: Vec<(usize, Nd)> = nodes.iter().map(|&x| (0, x)).collect();
+            if show {
+                eprintln!("tan {} l{l}: portals {n} over {over} deficit {deficit:.3} rounds {rounds}", m.net_names[net]);
+                for (k, nd) in &idx {
+                    eprintln!("  node {k} {:.3?} s {:.3} id {}", nd.c, nd.s, nd.id);
+                }
+            }
+            path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
+            if path.len() < 2 {
+                path = vec![p0, p1];
+            }
+            (Some(Track { net, layer: l, width: r.width[net], pts: path }), over, deficit, sq)
+        })
+        .collect();
+    let mut st = InflateStats::default();
+    let mut out = Vec::with_capacity(res.len());
+    for (t, o, d, sq) in res {
+        st.squeezed += o.min(1);
+        st.squeezed_nets.extend(sq);
+        st.deficit = st.deficit.max(d);
+        out.push(t);
+    }
+    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
+        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([runs[i].net, runs[j].net], [si, sj])).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    ((tracks_from(r, out, Vec::new()), st), left)
+}
+
+/// Edges of the triangulation of layer l's obstacles only: pads on the layer (corners and feet on their
+/// rings, centers), placed vias, the board outline; pad sides and the outline are constraints. Empty points
+/// (via sites without a via, pads of other layers) are not there: the topology pins threads to them, but they
+/// have no copper and no clearance, so the geometry works between real obstacles, as the cuts do.
+fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
+    use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+    let m = &r.m;
+    let on_ring = |p: Pt, ring: &[Pt]| (0..ring.len()).any(|k| crate::geom::seg_dist(p, ring[k], ring[(k + 1) % ring.len()]) < 1e-7);
+    let pads_of = |v: usize| m.owner[v].map(|o| m.groups[m.group_of[o]].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>()).unwrap_or_default();
+    let obst = |v: usize| match m.kind[v] {
+        Kind::Outline => true,
+        Kind::Site => r.vias[v].is_some(),
+        Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
+        Kind::Pad => pads_of(v).iter().any(|&p| on_ring(m.xy[v], &m.pads[p].ring) || crate::geom::in_ring(m.xy[v], &m.pads[p].ring)),
+    };
+    let vs: Vec<usize> = (0..m.xy.len()).filter(|&v| obst(v)).collect();
+    let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> = ConstrainedDelaunayTriangulation::new();
+    let mut h = HashMap::new();
+    let mut back = HashMap::new();
+    for &v in &vs {
+        if let Ok(x) = cdt.insert(Point2::new(m.xy[v][0], m.xy[v][1])) {
+            h.insert(v, x);
+            back.insert(x.index(), v);
+        }
+    }
+    // constraints: mesh edges along a pad side of this layer or along the outline
+    for (e, &[a, b]) in m.edges.iter().enumerate() {
+        let (Some(&ha), Some(&hb)) = (h.get(&a), h.get(&b)) else { continue };
+        let mid = lerp(m.xy[a], m.xy[b], 0.5);
+        let side = m.edge_tris[e].iter().any(|t| t.is_none()) || pads_of(a).iter().any(|&p| on_ring(mid, &m.pads[p].ring));
+        if side && cdt.can_add_constraint(ha, hb) {
+            cdt.add_constraint(ha, hb);
+        }
+    }
+    let mut out = Vec::new();
+    for e in cdt.undirected_edges() {
+        let [x, y] = e.vertices().map(|v| back[&v.fix().index()]);
+        // inside a pad: not a portal
+        let mid = lerp(m.xy[x], m.xy[y], 0.5);
+        let inside = pads_of(x).iter().any(|&p| crate::geom::in_ring(mid, &m.pads[p].ring) && !on_ring(mid, &m.pads[p].ring));
+        if !inside {
+            out.push([x, y]);
+        }
+    }
+    out
 }
