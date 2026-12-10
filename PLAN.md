@@ -113,6 +113,10 @@ Known construction defects (core):
   pad by right, stuck the insertion; the zone that mattered never went in): penetration is measured on
   the part of a segment that falls on the passage's stretch of the band (`part_dist`). Dev 84 / 7 / 3 ->
   83 / 6 / 3 (s9 no deep places left).
+- ~~The stub from a wire's end to its pad's centre sticks out of a notched pad~~ (pic-programmer JP1, a
+  solder jumper: the centre is 0.15 from the notch, the track 0.5 wide): the stub was drawn where its
+  centre line stays in the copper; now only where its whole width does (the end is in its copper
+  already). Dev 83 / 6 / 3 -> 82 / 5 / 3.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

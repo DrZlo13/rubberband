@@ -1172,9 +1172,10 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
                 }
             }
-            // on to the end vertices through their copper
+            // on to the end vertices through their copper, where the whole width of the wire stays in it (the end
+            // is in its copper already: a stub into a thin part, a notched pad's centre, would stick out)
             if path.len() >= 2 {
-                let inside = |v: usize, a: Pt, b: Pt| (1..10).all(|k| in_copper(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)));
+                let inside = |v: usize, a: Pt, b: Pt| (1..=10).all(|k| copper_depth(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)) >= r.w_at(net, v) / 2.0 - 1e-9);
                 if path[0] != p0 && inside(run.v0, p0, path[0]) {
                     path.insert(0, p0);
                 }
