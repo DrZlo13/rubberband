@@ -2137,18 +2137,20 @@ impl Router {
             self.dump_net(&std::env::var("RB_DUMP_NET").unwrap());
         }
         self.straighten(log);
-        if std::env::var("RB_ORACLE").is_ok() {
-            self.oracle(&mut failed, log);
-        }
+        self.oracle(&mut failed, log);
         self.failed = failed.clone();
         failed
     }
 
     /// The theory's cut test as the oracle of negotiation: cuts whose content does not fit (with our
     /// additions) raise the history of the mesh edges they cross, their nets are rerouted, and the
-    /// negotiation goes on (RB_ORACLE = rounds, default 3). The best state is kept.
+    /// negotiation goes on (RB_ORACLE = rounds, default 3; 0 turns it off). The best state is kept. A round
+    /// that does not better the state still counts: the history it raised can clear the cut in the next.
     fn oracle(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
         let rounds: usize = std::env::var("RB_ORACLE").ok().and_then(|x| x.parse().ok()).unwrap_or(3);
+        if rounds == 0 {
+            return;
+        }
         let mut best: Option<((usize, usize, usize, usize), Snapshot, HashSet<usize>)> = None;
         for round in 0..=rounds {
             let sk = crate::theory::Sketch::new(self);

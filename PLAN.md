@@ -81,7 +81,10 @@ hard part (SURF's moving points).
 3. ~~The core cut test as the negotiation oracle~~ `RB_ORACLE=rounds`: after negotiation, unsafe cuts
    raise the history of the triangles along them and their nets are renegotiated, the best state kept.
    Dev set 98/12/6 → 97/12/7 (s7 cleared). Full run (c584647): 126/35/22 vs 125/33/20 without it, so it
-   stays opt-in.
+   stayed opt-in. After the construction fixes it is better on every board: 113/21/11 → 106/19/10 (s7
+   cleared, s10, astable, 5x5_1206_led_matrix), so it is on by default (`RB_ORACLE=0` turns it off).
+   Stopping when a round does not better the state saved no time (ftdi's rounds are cheap) and lost
+   5x5_1206_led_matrix, where the history of two rounds clears the cut in the third.
 4. Steiner trees with branch points. Tree growth already branches at any tree vertex (pads, vias,
    empty via sites), so T-junctions at mesh vertices exist. Left: a branch in the middle of an edge
    (needs splitting a run) and moving branch points toward the Weber point.
