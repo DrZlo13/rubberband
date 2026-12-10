@@ -517,7 +517,9 @@ pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
 pub fn inflate(r: &Router) -> (Vec<Track>, InflateStats) {
     // neck-down only where needed: first all traces at working width, then nets with violations near
     // their neck-down zones (within 1.5 mm of courtyard) get it enabled, and layout is redone
-    if r.net_zones.iter().all(|z| z.is_empty()) {
+    // the core lays out with the widths the topology and the cut test used (neck-down at pins wherever a
+    // net has a zone): turning it off here would make zones wider than the cuts that admitted them
+    if r.net_zones.iter().all(|z| z.is_empty()) || std::env::var("RB_GEOM").as_deref() == Ok("core") {
         return inflate_with(r).0;
     }
     let mode = std::env::var("RB_NECK").unwrap_or_default();
