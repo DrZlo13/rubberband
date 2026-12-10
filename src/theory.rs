@@ -578,6 +578,28 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
 pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
     let nl = m.layers.len();
+    // wires ending in each pad group, per layer: (group, layer) -> nets
+    let mut ends: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for run in &sk.runs {
+        for v in [run.v0, run.v1] {
+            if matches!(m.kind[v], Kind::Pad | Kind::Center) {
+                let e = ends.entry((m.group_on(v, run.l), run.l)).or_default();
+                if !e.contains(&run.net) {
+                    e.push(run.net);
+                }
+            }
+        }
+    }
+    // how far the end of a wire of net n (width w) sticks out of its pad in group g sideways: a terminal is its
+    // pad with the wire's end on it (the narrow side of the pad, so an upper bound)
+    let bulge = |g: usize, l: usize, n: usize, w: f64| {
+        m.groups[g]
+            .iter()
+            .map(|&i| &m.pads[i])
+            .filter(|p| p.on(l) && p.net == Some(n))
+            .map(|p| (w / 2.0 - (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0).max(0.0))
+            .fold(f64::INFINITY, f64::min)
+    };
     let per: Vec<(usize, Vec<BadCut>)> = (0..nl)
         .flat_map(|l| (0..m.xy.len()).map(move |v| (l, v)))
         .collect::<Vec<_>>()
@@ -612,6 +634,34 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                 }
                 let xs = sk.crossings(l, pp, q, None);
                 if xs.is_empty() {
+                    // no wire across, but the end of a wire wider than its pad takes room at a cut end (feature
+                    // spacing with the terminal: zero-flow cuts count)
+                    if let (Feat::Group(gp), true) = (fp, m.kind[p] == Kind::Pad) {
+                        let mut worst: Option<(f64, f64, usize)> = None;
+                        for &n in ends.get(&(gp, l)).into_iter().flatten() {
+                            let (bs, ba) = (bulge(gp, l, n, r.width[n]), bulge(gp, l, n, r.w_at(n, p)));
+                            if !(bs.is_finite() && bs > 0.0) || r.vnet(rep, l) == Some(n) {
+                                continue;
+                            }
+                            // the far feature's clearance to the wire, without its arc sag (the wire's side faces a
+                            // flat side of the pad here)
+                            let sag = match m.kind[rep] {
+                                Kind::Pad => m.groups[m.group_on(rep, l)].iter().map(|&i| m.pads[i].sag).fold(0.0, f64::max),
+                                _ => 0.0,
+                            };
+                            let c = r.vclr_for(rep, l, n) - sag;
+                            let (ns, na) = (bs + c, ba + c);
+                            if worst.is_none_or(|w| ns > w.0) {
+                                worst = Some((ns, na, n));
+                            }
+                        }
+                        if let Some((ns, na, n)) = worst {
+                            tested += 1;
+                            if ns > len + 1e-6 || na > len + 1e-6 {
+                                bad.push(BadCut { l, pv: p, p: pp, q, need: ns - len, need_add: na - len, nets: vec![n] });
+                            }
+                        }
+                    }
                     continue;
                 }
                 tested += 1;
@@ -856,14 +906,14 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     if own(w) && !stack.iter().any(|&n| n != net) {
                         continue;
                     }
-                    // a zone may not swallow an end of the wire, unless it is a zone of that end's own copper: the end
-                    // lies in it and is cut off from the passage by it
+                    // a zone may not swallow an end of the wire, unless it is a zone of that end's own copper for a
+                    // passage that does not reach the end: the end's copper cuts it off from that passage
                     let mut rr = zone_radius(r, w, l, net, &stack, off);
                     let of_end = |v: usize| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[w] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
-                    if !of_end(run.v0) {
+                    if !(of_end(run.v0) && lo > f64::NEG_INFINITY) {
                         rr = rr.min(dist(c, p0) - 0.002);
                     }
-                    if !of_end(run.v1) {
+                    if !(of_end(run.v1) && hi < f64::INFINITY) {
                         rr = rr.min(dist(c, p1) - 0.002);
                     }
                     if rr <= 1e-6 {
@@ -960,7 +1010,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 let Some((pen, i)) = worst else { break };
                 let (nd, a, _, _) = cand[i];
                 if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
-                    eprintln!("  round {rounds}: insert v{} pen {pen:.5} path {:.4?}", nd.v, path);
+                    eprintln!("  round {rounds}: insert v{} pen {pen:.5} nodes {:?}", nd.v, nodes.iter().map(|x| (x.v as i64, format!("{:.3?} {:.3}", x.c, x.s))).collect::<Vec<_>>());
                 }
                 if nodes.iter().any(|x| x.id == nd.id) {
                     if pin.contains(&nd.id) {

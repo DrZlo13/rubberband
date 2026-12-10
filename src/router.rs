@@ -353,6 +353,23 @@ impl Router {
                 }
             }
         }
+        // neck-down at pins narrower than the trace (RB_PIN_NECK, our addition, off by default): a trace wider
+        // than its pad cannot leave a fine-pitch pin within clearance; around such a pad the trace narrows to the
+        // pad's narrow side (KiCad-style neck-down without a rule on the board)
+        if std::env::var("RB_PIN_NECK").is_ok() {
+            for pad in &m.pads {
+                let Some(n) = pad.net else { continue };
+                let narrow = (pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]).max(b.rules.min_track);
+                if narrow >= width[n] - 1e-9 {
+                    continue;
+                }
+                let e = width[n];
+                let (x0, y0, x1, y1) = (pad.bbox[0] - e, pad.bbox[1] - e, pad.bbox[2] + e, pad.bbox[3] + e);
+                let z = neck_zones.len() as u32;
+                neck_zones.push((vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], narrow));
+                net_zones[n].push(z);
+            }
+        }
         let vzone: Vec<Vec<u32>> = m
             .xy
             .iter()
