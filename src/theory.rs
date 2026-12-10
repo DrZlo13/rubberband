@@ -626,6 +626,65 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     rep
 }
 
+/// Our additions to the theory in the zone radius, each switchable off for measurements
+/// (RB_CORE_OFF=share,own,neck).
+#[derive(Clone, Copy, Default)]
+struct Off {
+    /// adjacent wires of one net in a half-cut share copper (one width, no spacing between)
+    share: bool,
+    /// wires of the feature's own net next to it leave its copper and take no room; our own net
+    /// outermost takes none either
+    own: bool,
+    /// neck-down widths at the feature
+    neck: bool,
+}
+
+impl Off {
+    fn from_env() -> Off {
+        let v = std::env::var("RB_CORE_OFF").unwrap_or_default();
+        let has = |k: &str| v.split(',').any(|x| x == k);
+        Off { share: has("share"), own: has("own"), neck: has("neck") }
+    }
+}
+
+/// Zone radius of feature vertex v for a wire of net `net` (Maley's construction): v's clearance to the
+/// innermost wire, the widths of the wires of the half-cut `stack` (in order from v) and the spacings
+/// between them, half our width, a band EPS per wire. Our additions per `off` (see `Off`); with none of
+/// them off it equals `geometry::stack_radius`.
+fn zone_radius(r: &Router, v: usize, l: usize, net: usize, stack: &[usize], off: Off) -> f64 {
+    if !off.share && !off.own && !off.neck {
+        return stack_radius(r, v, l, net, stack.iter().copied());
+    }
+    let vnet = r.vnet(v, l);
+    let w = |n: usize| if off.neck { r.width[n] } else { r.w_at(n, v) };
+    let mut list: Vec<usize> = stack.to_vec();
+    if !off.own {
+        let k = list.iter().take_while(|&&n| Some(n) == vnet).count();
+        list.drain(..k);
+        while list.last() == Some(&net) {
+            list.pop();
+        }
+    }
+    if !off.share {
+        list.dedup();
+    }
+    let core = |n: usize| crate::geometry::vertex_core(r, v, l, n);
+    let mut pos = 0.0;
+    let mut prev: Option<usize> = None;
+    for &n in &list {
+        pos = match prev {
+            None => core(n) + w(n),
+            Some(p) => pos + EPS + r.cw(l, p, n) + w(n),
+        };
+        prev = Some(n);
+    }
+    let rr = match prev {
+        None => core(net) + w(net) / 2.0,
+        Some(p) => (core(net) + w(net) / 2.0).max(pos + EPS + r.cw(l, p, net) + w(net) / 2.0),
+    };
+    rr + EPS
+}
+
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.
 pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
     let sk = Sketch::new(r);
@@ -635,6 +694,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
         let v: Vec<f64> = x.split(',').filter_map(|t| t.parse().ok()).collect();
         (v.len() == 2).then(|| [v[0], v[1]])
     });
+    let off = Off::from_env();
     let res: Vec<(Track, usize, f64, Vec<usize>)> = (0..sk.runs.len())
         .into_par_iter()
         .map(|bi| {
@@ -690,7 +750,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 if own(w) && !stack.iter().any(|&n| n != net) {
                     continue;
                 }
-                let rr = stack_radius(r, w, l, net, stack.into_iter()).min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002);
+                let rr = zone_radius(r, w, l, net, &stack, off).min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002);
                 if rr <= 1e-6 {
                     continue;
                 }
