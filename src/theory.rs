@@ -183,7 +183,30 @@ fn in_copper(r: &Router, v: usize, l: usize, p: Pt) -> bool {
     }
 }
 
+/// Where the ray from vertex v toward p leaves v's copper on layer l (`or` if v has no copper there):
+/// the end of a wire heading for p (on the axis of a pad when p is).
+fn toward_edge(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
+    let c = r.m.xy[v];
+    if !in_copper(r, v, l, c) {
+        return or;
+    }
+    if in_copper(r, v, l, p) {
+        return p;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        if in_copper(r, v, l, crate::geom::lerp(c, p, mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    crate::geom::lerp(c, p, lo)
+}
+
 /// Point of the copper at vertex v on layer l closest to p (p itself if inside); `or` if v has no copper.
+#[allow(dead_code)]
 fn nearest_copper(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
     let m = &r.m;
     if in_copper(r, v, l, p) {
@@ -685,8 +708,11 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                         worst = Some((rr - dmin, i));
                     }
                 }
-                let Some((_, i)) = worst else { break };
+                let Some((pen, i)) = worst else { break };
                 let (nd, a) = cand[i];
+                if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
+                    eprintln!("  round {rounds}: insert v{} pen {pen:.5} path {:.4?}", nd.v, path);
+                }
                 if nodes.iter().any(|x| x.id == nd.id) {
                     if pin.contains(&nd.id) {
                         break;
@@ -703,9 +729,9 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 break;
             }
             let w = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
-            let ns = inset(r, run.v0, l, nearest_copper(r, run.v0, l, path[1], s0), w / 2.0);
+            let ns = inset(r, run.v0, l, toward_edge(r, run.v0, l, path[1], s0), w / 2.0);
             let k = path.len();
-            let ne = inset(r, run.v1, l, nearest_copper(r, run.v1, l, path[k - 2], e0), w / 2.0);
+            let ne = inset(r, run.v1, l, toward_edge(r, run.v1, l, path[k - 2], e0), w / 2.0);
             let n = nodes.len();
             if dist(ns, nodes[0].c) < 1e-5 && dist(ne, nodes[n - 1].c) < 1e-5 {
                 break;
