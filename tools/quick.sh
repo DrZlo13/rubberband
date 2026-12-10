@@ -4,7 +4,8 @@
 # Quick check while working on a change: the boards that route in under a minute, in parallel, with our
 # clearance check. The whole set (tools/cy_all.sh, tools/bench.sh, slow boards) only once a feature
 # is done.
-#   BIN=path_to_rb TAG=prefix JOBS=N tools/quick.sh [board.json ...]
+#   BIN=path_to_rb TAG=prefix JOBS=N SET=dev tools/quick.sh [board.json ...]
+# SET=dev: only the development set in tools/dev_boards.txt (public boards, a few minutes in all).
 # Default boards: Cypress s1–s9, the bundled test_data boards except the slow ones, and local boards
 # listed in out/quick_local.txt (one board.json per line; private boards stay out of the repo).
 # Boards must be exported already (tools/cy_all.sh, tools/bench.sh do it). Output: out/quick/.
@@ -14,6 +15,8 @@ JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}
 SLOW="s10 ender3-loadcell ftdi-jtag-programmer dual-ipex-csi-interposer"
 if [ $# -gt 0 ]; then
   boards="$*"
+elif [ "${SET:-}" = dev ]; then
+  boards=$(grep -v '^#' tools/dev_boards.txt)
 else
   boards=""
   for n in 1 2 3 4 5 6 7 8 9; do boards="$boards out/cy/s$n.json"; done

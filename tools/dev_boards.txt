@@ -1,0 +1,33 @@
+# Development set (SET=dev tools/quick.sh): public boards that route in under ~20 s each, plus s9 (the
+# only BGA). Paths are exported boards (tools/cy_all.sh, tools/bench.sh).
+# simple, within the theory's model
+out/td/triangle_problem.json
+out/td/short_squeeze_through_under_bends.json
+out/td/prerouted_lm317_breakout.json
+out/td/ecc83.json
+out/td/vga_dac_breakout.json
+out/td/4x4_1206_led_matrix_breakout.json
+out/td/water-level-monitor.json
+out/td/tht_db25_to_tht_db25.json
+# non-convex pads
+out/td/smd_non_rectangular_buck_converter.json
+# fine pitch, own copper, pads on different layers overlapping in plan
+out/td/3x4_tactswitch_ir_remote.json
+out/td/5x5_1206_led_matrix.json
+out/td/rp2040-minimal.json
+out/td/trellis-core.json
+# dense, with vias
+out/cy/s1.json
+out/cy/s2.json
+out/cy/s3.json
+out/cy/s4.json
+out/cy/s5.json
+out/cy/s6.json
+out/cy/s7.json
+out/cy/s8.json
+# BGA
+out/cy/s9.json
+# unroutable nets, multi-terminal nets
+out/td/astable_multivibrator.json
+out/td/pic-programmer.json
+out/td/complex_hierarchy.json
