@@ -27,7 +27,7 @@ only after it succeeds.
 
 ## 0a. Causes before symptoms (audits 2026-12-09)
 
-Two audits of the math and logic. The deep places fixed on s9/hihat were real bugs, but the fixes
+Two audits of the math and logic. The deep places fixed on s9 and a local board were real bugs, but the fixes
 patch the same holes; and the measurements we judged them by are unreliable. Order:
 
 1. Measurements.
@@ -38,30 +38,39 @@ patch the same holes; and the measurements we judged them by are unreliable. Ord
      failed nets 5 (all on `astable_multivibrator`), places 213, deep 101, edge 3. Shorts with no
      failed nets: ender3-loadcell 21, trellis-core 33, ftdi-jtag-programmer 14,
      5x5_1206_led_matrix 8, 3x4_tactswitch_ir_remote 4, pic-programmer 1: the router passes
-     crossings silently. This comes first, before the s9 micro-deficits.
+     crossings silently. ~~Causes: straightening after negotiation checked neither room nor
+     crossings; a thread running into its own copper was charged full width (fine-pitch pins never
+     converged); the geometry (below).~~ Now the topology ends clean on every board but astable;
+     what is left is geometry, counted in `squeezed`. Full set (72b87ee): failed nets 4, places 203,
+     deep 71, shorts 33.
    - Unit tests: none in the repo. Start with the audit cases (clearance window, cutout,
      keepout, warm start across layers) and `funnel`, `tangent`, `chords_cross`, `walk_cut`.
-   - Found on the bench: (a) the mesh merges pads overlapping in plan into one group and ring
+   - Found on the bench: ~~(a) the mesh merges pads overlapping in plan into one group and ring
      whatever their layers and nets (an IC on B.Cu over LEDs on F.Cu): edges run through foreign
      pads, a neighbouring pin of another net counts as own. Cross-layer overlaps of different nets:
      s9 184, 5x5_1206_led_matrix 29, astable 6, ftdi 6, s10 2, s6 1. Fix: group only on a shared
      layer; split crossing rings at their intersections so both are constraints; per-layer owner of
-     such a vertex. (b) The thread leaving its own pad is replaced by the pad center at the
+     such a vertex.~~ ~~(b) The thread leaving its own pad is replaced by the pad center at the
      portals and can cut a foreign pad next to it (3x4_tactswitch: fine pitch, rounded corner).
      Going by the real own corners then fixes trellis-core (34 deep → 0) and part of ender3
-     (29 → 18), but breaks kick: the fan on two adjacent arc vertices of a rounded corner builds a
-     wrong wall (a tiny loop in the corner). Fan first, then this.
-2. Same margin in topology and geometry: the geometry adds `EPS` and `1/cos(FAN/2)` to stack
+     (29 → 18), but breaks a local board: the fan on two adjacent arc vertices of a rounded corner builds a
+     wrong wall (a tiny loop in the corner). Fan first, then this.~~ The new geometry starts the
+     trace anywhere in its own copper (a portal open on one side).
+2. ~~Same margin in topology and geometry: the geometry adds `EPS` and `1/cos(FAN/2)` to stack
    radii, the topology overflows only at `need > free` (`cap_margin` 0). A cut filled exactly
    squeezes the channel: on s9, 124 of 126 places have a deficit of at most 0.005 mm. Give the
-   topology the same margin so that the place count means something.
+   topology the same margin so that the place count means something.~~ EPS bands per trace in both.
 3. One width rule for neck-down: a cut takes `min` over its ends (`cut_content`), a mesh edge
    `max` (`overflow`), the geometry each vertex separately (`stack_radius`). Pick one and use it
    everywhere. Revisit f92ede4 (narrowing a squeezed cross line): it moves back only the wall
    that was decisive before narrowing, not the extremum over all walls, so it can open too much
    room; fix or drop it in favour of the single rule.
-4. Stacks from the topological order around the vertex instead of rays to a zero-width thread
-   (section 2): `before`, `is_end`, `edge_stack`, `h < vertex_core` are all patches of that.
+4. ~~Stacks from the topological order around the vertex instead of rays to a zero-width thread
+   (section 2): `before`, `is_end`, `edge_stack`, `h < vertex_core` are all patches of that.~~
+   New geometry (72b87ee): disks on an obstacle triangulation, stacks from the order on its edges.
+   Left: vertices just off the corridor (wrap rule) and other obstacles near the path (own clearance
+   only) are heuristics; worse than the channel on dual-ipex (6 shorts), two local boards, and deep
+   places on Cypress s5, s7–s10 where the channel had none.
 5. Functional holes: inner board cutouts and second outlines (`outline[0][0]` everywhere),
    keepout zones (exported, not read), warm start keeps a path on the old layer after a pad flip
    (no layer check of the end pad), vias near the edge (`edge_keep` hardcoded), board edge as a
