@@ -1,0 +1,9 @@
+# Benchmark history
+
+Totals of full regressions (tools/remote.sh), newest last. Places: net pairs with a clearance
+violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
+
+| date | commit | run | public boards | local boards |
+|---|---|---|---|---|
+| 2026-12-10 | ffa754e | default (tan) | 29 boards: failed nets 4, places 169, deep 47, shorts 18 | 5 boards: failed nets 0, places 21, deep 7, shorts 2 |
+| 2026-12-10 | ffa754e | RB_GEOM=core | 29 boards: failed nets 4, places 142, deep 49, shorts 30 | 5 boards: failed nets 0, places 6, deep 1, shorts 0 |

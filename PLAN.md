@@ -66,15 +66,36 @@ hard part (SURF's moving points).
 
 ### Steps
 
-1. Core cut test and construction fed by the topology of the current router (paths converted to
+1. ~~Core cut test and construction fed by the topology of the current router (paths converted to
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
-   Compare with `main`.
-2. Triage tool over the full set: each violation classed by the first layer that lies (unsafe cut /
-   construction / addition / runaway length).
-3. The core cut test as the negotiation oracle.
-4. Steiner trees with branch points.
-5. Additions one at a time, a full run before and after each.
-6. Bench history: one summary line per commit for the full set.
+   Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
+   (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
+   (`RB_GEOM=core`). Full set (ffa754e, BENCH.md): default 190 places / 54 deep / 20 shorts,
+   core 148 / 50 / 30; `main` before the branch 203 / 71 / 33. Core is worse on ftdi-jtag-programmer
+   and s10 (below), better or equal elsewhere.
+2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
+   124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
+3. ~~The core cut test as the negotiation oracle~~ `RB_ORACLE=rounds`: after negotiation, unsafe cuts
+   raise the history of the triangles along them and their nets are renegotiated, the best state kept.
+   Dev set 98/12/6 → 97/12/7 (s7 cleared); opt-in until a full run says otherwise.
+4. Steiner trees with branch points. Tree growth already branches at any tree vertex (pads, vias,
+   empty via sites), so T-junctions at mesh vertices exist. Left: a branch in the middle of an edge
+   (needs splitting a run) and moving branch points toward the Weber point.
+5. Additions one at a time, a full run before and after each. Switches: `RB_CORE_OFF=share,own,neck`.
+   Dev set, all on 98/12/6: share off 108/27/19, own off 158/46/27, neck off unchanged.
+6. ~~Bench history~~ `tools/history.sh` → BENCH.md (local boards as counts only).
+
+Known construction defects (core):
+- One disk per vertex cannot hold a zone that belongs to one passage of a wire: s9 NET_32 leaves its
+  pad, loops round a foreign via and comes back past the same pad with NET_3505 in between; its start
+  lies inside that pad corner's zone, the zone is capped to the start, and node removal (arc > π)
+  cannot tell this loop from a tangent overshoot, so the loop is dropped and the wire cuts NET_3505.
+  Needs zones per passage (the half-cut is per passage already).
+- Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
+- s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
+  misses (reported as a band crossing).
+- ftdi-jtag-programmer: GND and Net-(U2-REF) under U2, unsafe addition cuts (own copper / neck).
+- s10: one wire (NET_1125) runs away, 13 places.
 
 ## 0. Finish current work
 
