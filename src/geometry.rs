@@ -528,7 +528,7 @@ pub fn inflate(r: &Router) -> (Vec<Track>, InflateStats) {
     // their neck-down zones (within 1.5 mm of courtyard) get it enabled, and layout is redone
     // the core lays out with the widths the topology and the cut test used (neck-down at pins wherever a
     // net has a zone): turning it off here would make zones wider than the cuts that admitted them
-    if r.net_zones.iter().all(|z| z.is_empty()) || std::env::var("RB_GEOM").as_deref() == Ok("core") {
+    if r.net_zones.iter().all(|z| z.is_empty()) || geom() == "core" {
         return inflate_with(r).0;
     }
     let mode = std::env::var("RB_NECK").unwrap_or_default();
@@ -626,13 +626,22 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<T
     tracks
 }
 
-/// Layout with the given `r.neck_on`; plus remaining violations (pair nets, location). The previous
-/// channel layout stays for comparison (`RB_GEOM=channel`).
-fn inflate_with(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+/// Layout geometry: the theory's construction (`theory::inflate_core`) by default; the previous layouts stay
+/// for comparison (`RB_GEOM=tan`, `RB_GEOM=channel`).
+fn geom() -> &'static str {
     match std::env::var("RB_GEOM").as_deref() {
-        Ok("channel") => inflate_channel(r),
-        Ok("core") => crate::theory::inflate_core(r),
-        _ => inflate_tan(r),
+        Ok("tan") => "tan",
+        Ok("channel") => "channel",
+        _ => "core",
+    }
+}
+
+/// Layout with the given `r.neck_on`; plus remaining violations (pair nets, location).
+fn inflate_with(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+    match geom() {
+        "channel" => inflate_channel(r),
+        "tan" => inflate_tan(r),
+        _ => crate::theory::inflate_core(r),
     }
 }
 

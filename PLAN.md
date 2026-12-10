@@ -70,7 +70,8 @@ hard part (SURF's moving points).
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
-   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 124 / 31 / 19
+   (default since 44193ee; the previous layout is `RB_GEOM=tan`). Full set (BENCH.md): tan 190 places / 54
+   deep / 20 shorts, core 124 / 31 / 19
    (f33ee5a); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
    (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
