@@ -339,9 +339,12 @@ impl Sketch {
 
     /// Does the open segment a-b of layer l pass through copper of a pad (other than at its ends) or
     /// leave the board.
-    fn blocked(&self, r: &Router, l: usize, a: Pt, b: Pt) -> bool {
+    fn blocked(&self, r: &Router, l: usize, a: Pt, b: Pt, skip: &[usize]) -> bool {
         let m = &r.m;
         for p in self.pads[l].along(a, b) {
+            if skip.contains(&p) {
+                continue;
+            }
             let ring = &m.pads[p].ring;
             for k in 0..ring.len() {
                 if segs_cross(a, b, ring[k], ring[(k + 1) % ring.len()]) {
@@ -506,7 +509,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                 // into the pad of p itself: not a cut through free space (a via is a point feature)
                 let dir = [(q[0] - pp[0]) / len, (q[1] - pp[1]) / len];
                 let step = (1e-4f64).min(len / 2.0);
-                if m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step]) || sk.blocked(r, l, pp, q) {
+                if m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step]) || sk.blocked(r, l, pp, q, &[]) {
                     continue;
                 }
                 let xs = sk.crossings(l, pp, q, None);
@@ -561,10 +564,18 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
             let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
             let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-            for p in &band.pts {
+            // pads of the end copper: a half-cut may pass over them (the end slides there)
+            let end_pads: Vec<usize> = [run.v0, run.v1]
+                .iter()
+                .filter(|&&v| matches!(m.kind[v], Kind::Pad | Kind::Center))
+                .flat_map(|&v| m.groups[m.group_on(v, l)].iter().copied())
+                .collect();
+            // zones look at the band outside its end copper (inside it the end slides)
+            let bpts: &[Pt] = if band.clip.len() >= 2 { &band.clip } else { &band.pts };
+            for p in bpts {
                 (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
             }
-            let total: f64 = band.pts.windows(2).map(|w| dist(w[0], w[1])).sum();
+            let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
             if show {
                 if let Some(p) = dbg_pt {
                     for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
@@ -579,11 +590,11 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     continue;
                 }
                 let c = m.xy[w];
-                let (d, q, k, along) = nearest_on(c, &band.pts);
+                let (d, q, k, along) = nearest_on(c, bpts);
                 if d > REACH || d < 1e-12 {
                     continue;
                 }
-                let (a, b) = (band.pts[k], band.pts[k + 1]);
+                let (a, b) = (bpts[k], bpts[k + 1]);
                 let side = orient(a, b, c);
                 if side.abs() < 1e-12 * dist(a, b).max(1e-9) {
                     continue;
@@ -591,7 +602,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 // the half-cut must run through free space: not into w's own copper, not through other pads
                 let dir = [(q[0] - c[0]) / d, (q[1] - c[1]) / d];
                 let step = (1e-4f64).min(d / 2.0);
-                if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q) {
+                if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q, &end_pads) {
                     continue;
                 }
                 let stack: Vec<usize> = sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
@@ -625,7 +636,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     Some(&i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
                     // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
                     // (the end slides over it)
-                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
+                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, bpts).3)),
                 })
                 .collect();
             corners.sort_by(|a, b| a.1.total_cmp(&b.1));
