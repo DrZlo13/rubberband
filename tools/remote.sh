@@ -4,7 +4,7 @@
 # The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
 # working tree and the exported boards, builds there, routes every board in parallel, fetches the
 # routes and checks them here (tools/clearance.py).
-#   REMOTE=user@host TAG=prefix tools/remote.sh [board.json ...]
+#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' tools/remote.sh [board.json ...]
 # Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, and local
 # boards from out/quick_local.txt and out/full_local.txt. Boards must be exported already
 # (tools/cy_all.sh, tools/bench.sh). Results: out/remote/.
@@ -34,9 +34,12 @@ $SSH "if (Test-Path $DIR) { Remove-Item -Recurse -Force $DIR\\src, $DIR\\boards,
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:rbr/"
 echo "building on $REMOTE"
 $SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5"
-echo "routing $(echo $boards | wc -w | tr -d ' ') boards"
+# environment for the router (ENVS: space-separated NAME=value)
+penv=""
+for kv in ${ENVS:-}; do penv="$penv\$env:${kv%%=*} = '${kv#*=}'; "; done
+echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}"
 start=$(date +%s)
-$SSH "cd $DIR; \$ps = Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList 'route', \$_.FullName, ('out\\' + \$_.Name) -RedirectStandardError ('out\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru }; \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
+$SSH "cd $DIR; $penv\$ps = Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList 'route', \$_.FullName, ('out\\' + \$_.Name) -RedirectStandardError ('out\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru }; \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
 echo "routed in $(( $(date +%s) - start )) s"
 rm -rf out/remote; mkdir -p out/remote
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
