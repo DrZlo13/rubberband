@@ -18,6 +18,14 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
     let rubber: Vec<_> = rb.into_iter().map(|(n, l, pts)| json!({
         "net": m.net_names[n], "layer": m.layers[l], "width": r.width[n], "pts": pts})).collect();
     let (tr, ist) = crate::geometry::inflate(r);
+    // the cut test of the theory on the topology (skip with RB_NOCHECK)
+    let cr = if std::env::var("RB_NOCHECK").is_ok() {
+        crate::theory::CutReport::default()
+    } else {
+        crate::theory::check(r, &crate::theory::Sketch::new(r))
+    };
+    let bad_cuts: Vec<_> = cr.cuts.iter().take(500).map(|c| json!({"layer": m.layers[c.l], "p": c.p, "q": c.q,
+        "short": c.need, "short_add": c.need_add, "nets": c.nets.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>()})).collect();
     let tracks_len: f64 = tr.iter().map(|t| t.pts.windows(2).map(|w| crate::geom::dist(w[0], w[1])).sum::<f64>()).sum();
     let tracks: Vec<_> = tr.into_iter().map(|t| json!({
         "net": m.net_names[t.net], "layer": m.layers[t.layer], "width": t.width, "pts": t.pts})).collect();
@@ -30,8 +38,9 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
         "stats": {"seconds": seconds, "failed": r.failed.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>(),
                   "crossings": c.tris.len(), "overflow": c.edges.len(), "cuts": c.cuts.len(), "vias": vias, "pour_vias": pour_vias,
                   "length": r.total_length(), "rubber_length": rubber_len, "tracks_length": tracks_len,
-                  "squeezed": ist.squeezed, "deficit": ist.deficit, "pour_length": pour_len, "nets": r.nets.len()},
-        "wires": wires, "rubber": rubber, "tracks": tracks, "vias": vias_j, "bad_tris": bad_t, "bad_edges": bad_e,
+                  "squeezed": ist.squeezed, "deficit": ist.deficit,
+                  "cuts_tested": cr.tested, "unsafe_cuts": cr.bad, "unsafe_cuts_add": cr.bad_add, "unsafe_worst": cr.worst, "unsafe_worst_add": cr.worst_add, "pour_length": pour_len, "nets": r.nets.len()},
+        "wires": wires, "rubber": rubber, "tracks": tracks, "vias": vias_j, "bad_tris": bad_t, "unsafe_cuts": bad_cuts, "bad_edges": bad_e,
         "mesh_edges": m.edges.iter().map(|&[a, b]| [m.xy[a], m.xy[b]]).collect::<Vec<_>>(),
     })
 }

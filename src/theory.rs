@@ -1,0 +1,681 @@
+// SPDX-FileCopyrightText: 2026 Sergei Gavrilov
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The rubber-band core: what the theory says about a topology, without our additions.
+//!
+//! Sketch (Leiserson–Maley 1985, Maley 1987): on each layer, features (pads as polygons, placed vias
+//! as disks, the board outline) and two-terminal wires given up to homotopy. The router's topology
+//! gives the wires: every run of a net path on a layer is a wire between its end copper.
+//!
+//! Rubber band (RBE): the shortest path of a wire in its homotopy class, zero width. Bands are found by
+//! the funnel over the obstacle triangulation (`geometry::tan_runs` in hairline mode); bands sharing a
+//! corner wrap it at radii HAIR * (rank + 1), so their order there is kept and cut contents can be read
+//! off the geometry. A band is clipped where it leaves its own end copper (the wire may start anywhere
+//! in it).
+//!
+//! Cut test (LM85 Thm 2, Maley 6c, Gao et al. 1988 Thm 1): a cut runs from a feature vertex p to the
+//! closest point q of another feature. Its flow is the sum of the widths and spacings of the bands
+//! crossing it (each crossing counted; free space minus convex obstacles is locally CAT(0), so taut
+//! bands cross a segment the least number of times their classes allow). The topology is routable iff
+//! no cut needs more room than its length. Strict: working widths, every crossing a separate wire.
+//! With additions: neck-down widths, adjacent crossings of one net share copper, a net's own copper at
+//! a cut end takes its wire.
+//!
+//! Construction (Maley 5a–6c, Gao et al. 1988): around every feature f near a wire, a forbidden zone
+//! whose radius toward the wire is the clearance of f plus the content of the half-cut from f to the
+//! nearest band point plus half the width. The wire is the shortest path around the zones, on the
+//! sides its band passes them. Zones from one radius at the nearest point (Gao splits a feature into
+//! sectors by rays): an approximation, exact for point features.
+
+use std::collections::HashMap;
+
+use rayon::prelude::*;
+
+use crate::board::Pt;
+use crate::geom::{dist, in_ring};
+use crate::geometry::{disk_path_pin, HAIR, drc_segs, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
+use crate::mesh::Kind;
+use crate::router::{Router, EPS};
+
+/// Grid cell for band segments and pads, mm.
+const CELL: f64 = 0.5;
+/// Longest cut tested, mm (as the router's RB_CUT_R).
+const CUT_R: f64 = 5.0;
+/// Features farther than this from a band get no zone for it, mm.
+const REACH: f64 = 3.0;
+
+fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Where segment c-d crosses segment a-b: the parameter along a-b. An end of c-d on the line of a-b
+/// counts as being on its left (symbolic perturbation), so a polyline passing through a vertex crosses
+/// once, and one touching a-b from the left and turning back zero times (from the right, twice).
+fn cross_t(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<f64> {
+    let (oc, od) = (orient(a, b, c), orient(a, b, d));
+    if (oc >= 0.0) == (od >= 0.0) {
+        return None;
+    }
+    let (oa, ob) = (orient(c, d, a), orient(c, d, b));
+    if (oa >= 0.0) == (ob >= 0.0) {
+        return None;
+    }
+    Some(oa / (oa - ob))
+}
+
+/// Proper crossing of segments a-b and c-d away from their ends.
+fn segs_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let (oc, od, oa, ob) = (orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b));
+    let la = dist(a, b).max(1e-12);
+    let lc = dist(c, d).max(1e-12);
+    let tol = 1e-9;
+    oc * od < 0.0 && oa * ob < 0.0 && oc.abs() > tol * la && od.abs() > tol * la && oa.abs() > tol * lc && ob.abs() > tol * lc
+}
+
+fn closest_on_seg(p: Pt, a: Pt, b: Pt) -> Pt {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if l2 < 1e-18 { 0.0 } else { (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0) };
+    [a[0] + t * ab[0], a[1] + t * ab[1]]
+}
+
+/// Grid cells a segment passes through (Amanatides–Woo).
+fn cells(a: Pt, b: Pt, mut f: impl FnMut((i64, i64))) {
+    let (mut x, mut y) = ((a[0] / CELL).floor() as i64, (a[1] / CELL).floor() as i64);
+    let (x1, y1) = ((b[0] / CELL).floor() as i64, (b[1] / CELL).floor() as i64);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let (sx, sy) = (if d[0] > 0.0 { 1 } else { -1 }, if d[1] > 0.0 { 1 } else { -1 });
+    let next = |c: i64, s: i64, p: f64, dd: f64| -> (f64, f64) {
+        if dd.abs() < 1e-15 {
+            return (f64::INFINITY, f64::INFINITY);
+        }
+        let edge = (if s > 0 { c + 1 } else { c }) as f64 * CELL;
+        ((edge - p) / dd, CELL / dd.abs())
+    };
+    let (mut tx, dtx) = next(x, sx, a[0], d[0]);
+    let (mut ty, dty) = next(y, sy, a[1], d[1]);
+    f((x, y));
+    let mut guard = 0;
+    while (x, y) != (x1, y1) && guard < 100_000 {
+        guard += 1;
+        if tx < ty {
+            if tx > 1.0 {
+                break;
+            }
+            x += sx;
+            tx += dtx;
+        } else {
+            if ty > 1.0 {
+                break;
+            }
+            y += sy;
+            ty += dty;
+        }
+        f((x, y));
+    }
+}
+
+/// A wire's rubber band on its layer.
+pub struct Band {
+    pub net: usize,
+    pub l: usize,
+    /// from the start vertex to the end vertex
+    pub pts: Vec<Pt>,
+    /// clipped to outside its end copper (empty: the band never leaves it)
+    pub clip: Vec<Pt>,
+    /// circles of the taut hairline path (vertex, side by the sign of `s`)
+    nodes: Vec<Nd>,
+}
+
+/// Pads of a layer binned by bounding box.
+struct PadGrid {
+    cells: HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl PadGrid {
+    fn new(r: &Router, l: usize) -> PadGrid {
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for (i, p) in r.m.pads.iter().enumerate() {
+            if !p.on(l) {
+                continue;
+            }
+            let b = p.bbox;
+            for x in (b[0] / CELL).floor() as i64..=(b[2] / CELL).floor() as i64 {
+                for y in (b[1] / CELL).floor() as i64..=(b[3] / CELL).floor() as i64 {
+                    cells.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+        PadGrid { cells }
+    }
+
+    /// Pads whose cells the segment passes.
+    fn along(&self, a: Pt, b: Pt) -> Vec<usize> {
+        let mut v = Vec::new();
+        cells(a, b, |c| {
+            if let Some(ps) = self.cells.get(&c) {
+                v.extend_from_slice(ps);
+            }
+        });
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// The sketch of a topology: wires, their bands, and per layer the band segments binned.
+pub struct Sketch {
+    runs: Vec<Run>,
+    pub bands: Vec<Band>,
+    grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>>,
+    pads: Vec<PadGrid>,
+    /// boundary edges of the board (the outline and cutouts)
+    outline: Vec<(Pt, Pt)>,
+    outline_grid: HashMap<(i64, i64), Vec<u32>>,
+}
+
+/// Is p in the copper at vertex v on layer l: its pad group there, or the via placed at it.
+fn in_copper(r: &Router, v: usize, l: usize, p: Pt) -> bool {
+    let m = &r.m;
+    match m.kind[v] {
+        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().any(|&i| m.pads[i].on(l) && in_ring(p, &m.pads[i].ring)),
+        Kind::Site => r.vias[v].is_some_and(|n| dist(p, m.xy[v]) < r.via_d[n as usize] / 2.0),
+        Kind::Outline => false,
+    }
+}
+
+/// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
+/// copper and where it last enters the end copper (bisection to the boundary).
+fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> {
+    let bisect = |a: Pt, b: Pt, inside: &dyn Fn(Pt) -> bool| -> Pt {
+        // a inside, b outside
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if inside(crate::geom::lerp(a, b, mid)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        crate::geom::lerp(a, b, hi)
+    };
+    let in0 = |p: Pt| in_copper(r, v0, l, p);
+    let in1 = |p: Pt| in_copper(r, v1, l, p);
+    let n = pts.len();
+    let Some(i) = (0..n).find(|&i| !in0(pts[i])) else { return Vec::new() };
+    let Some(j) = (0..n).rev().find(|&j| !in1(pts[j])) else { return Vec::new() };
+    if j < i {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(j - i + 3);
+    out.push(if i > 0 { bisect(pts[i - 1], pts[i], &in0) } else { pts[0] });
+    out.extend_from_slice(&pts[i..=j]);
+    out.push(if j + 1 < n { bisect(pts[j + 1], pts[j], &in1) } else { pts[n - 1] });
+    out.dedup_by(|a, b| dist(*a, *b) < 1e-12);
+    out
+}
+
+impl Sketch {
+    pub fn new(r: &Router) -> Sketch {
+        let m = &r.m;
+        let runs = runs(r);
+        let hair = tan_runs(r, &runs, true);
+        let bands: Vec<Band> = runs
+            .par_iter()
+            .zip(hair)
+            .map(|(run, (t, _, _, _, nodes))| {
+                let clip = clip_band(r, run.l, run.v0, run.v1, &t.pts);
+                Band { net: run.net, l: run.l, pts: t.pts, clip, nodes }
+            })
+            .collect();
+        let nl = m.layers.len();
+        let mut grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>> = vec![HashMap::new(); nl];
+        for (b, band) in bands.iter().enumerate() {
+            for (k, w) in band.clip.windows(2).enumerate() {
+                cells(w[0], w[1], |c| grid[band.l].entry(c).or_default().push((b as u32, k as u32)));
+            }
+        }
+        let pads = (0..nl).map(|l| PadGrid::new(r, l)).collect();
+        let outline: Vec<(Pt, Pt)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b])).collect();
+        let mut outline_grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+        for (i, &(a, b)) in outline.iter().enumerate() {
+            cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
+        }
+        Sketch { runs, bands, grid, pads, outline, outline_grid }
+    }
+
+    /// Bands crossing the open segment a-b of layer l, in order from a: (distance from a, band). Band
+    /// `skip` is left out.
+    fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<usize>) -> Vec<(f64, usize)> {
+        let mut segs: Vec<(u32, u32)> = Vec::new();
+        cells(a, b, |c| {
+            if let Some(v) = self.grid[l].get(&c) {
+                segs.extend_from_slice(v);
+            }
+        });
+        segs.sort_unstable();
+        segs.dedup();
+        let len = dist(a, b);
+        let mut out: Vec<(f64, usize)> = Vec::new();
+        for (bi, k) in segs {
+            let bi = bi as usize;
+            if Some(bi) == skip {
+                continue;
+            }
+            let pl = &self.bands[bi].clip;
+            let (c, d) = (pl[k as usize], pl[k as usize + 1]);
+            if let Some(t) = cross_t(a, b, c, d) {
+                let s = t * len;
+                if s > 1e-7 && s < len - 1e-7 {
+                    out.push((s, bi));
+                }
+            }
+        }
+        out.sort_by(|x, y| x.0.total_cmp(&y.0));
+        out
+    }
+
+    /// Does the open segment a-b of layer l pass through copper of a pad (other than at its ends) or
+    /// leave the board.
+    fn blocked(&self, r: &Router, l: usize, a: Pt, b: Pt) -> bool {
+        let m = &r.m;
+        for p in self.pads[l].along(a, b) {
+            let ring = &m.pads[p].ring;
+            for k in 0..ring.len() {
+                if segs_cross(a, b, ring[k], ring[(k + 1) % ring.len()]) {
+                    return true;
+                }
+            }
+        }
+        let mut hit = false;
+        cells(a, b, |c| {
+            if let Some(v) = self.outline_grid.get(&c) {
+                for &i in v {
+                    let (c, d) = self.outline[i as usize];
+                    hit |= segs_cross(a, b, c, d);
+                }
+            }
+        });
+        hit
+    }
+}
+
+/// A cut whose content does not fit.
+#[derive(Clone, Debug)]
+pub struct BadCut {
+    pub l: usize,
+    pub p: Pt,
+    pub q: Pt,
+    /// room the content needs, mm (strict / with additions); the cut's length is `dist(p, q)`
+    pub need: f64,
+    pub need_add: f64,
+    pub nets: Vec<usize>,
+}
+
+/// Result of the cut test.
+#[derive(Default, Debug)]
+pub struct CutReport {
+    /// cuts tested (with content)
+    pub tested: usize,
+    /// unsafe cuts: strict, and with our additions
+    pub bad: usize,
+    pub bad_add: usize,
+    /// worst shortfalls, mm
+    pub worst: f64,
+    pub worst_add: f64,
+    pub cuts: Vec<BadCut>,
+}
+
+/// Feature of an obstacle vertex: its pad group, its via, or the outline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Feat {
+    Group(usize),
+    Via(usize),
+    Outline,
+}
+
+fn feat(r: &Router, v: usize, l: usize) -> Feat {
+    match r.m.kind[v] {
+        Kind::Pad | Kind::Center => Feat::Group(r.m.group_on(v, l)),
+        Kind::Site => Feat::Via(v),
+        Kind::Outline => Feat::Outline,
+    }
+}
+
+/// Room needed by the nets crossing a cut in order from end vertex `a` to end vertex `b`: clearance of
+/// each end to its neighbour, widths, spacings between neighbours, a band EPS per wire.
+fn need(r: &Router, l: usize, a: usize, b: usize, nets: &[usize], add: bool) -> f64 {
+    let mut list: Vec<usize> = nets.to_vec();
+    let w = |n: usize| if add { r.w_at(n, a).min(r.w_at(n, b)) } else { r.width[n] };
+    if add {
+        list.dedup();
+        let (na, nb) = (r.vnet(a, l), r.vnet(b, l));
+        let s = list.iter().take_while(|&&n| Some(n) == na).count();
+        list.drain(..s);
+        while list.last().is_some_and(|&n| Some(n) == nb) {
+            list.pop();
+        }
+    }
+    let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return 0.0 };
+    let mut s = r.vclr_for(a, l, first) + r.vclr_for(b, l, last) + list.len() as f64 * EPS;
+    for (k, &n) in list.iter().enumerate() {
+        s += w(n);
+        if k > 0 {
+            s += r.cw(l, list[k - 1], n);
+        }
+    }
+    s
+}
+
+/// Closest point of feature `f` (represented by its vertex `rep`) to p on layer l.
+fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt {
+    let m = &r.m;
+    match f {
+        Feat::Via(v) => m.xy[v],
+        Feat::Group(g) => {
+            let mut best = (f64::INFINITY, m.xy[rep]);
+            for &i in &m.groups[g] {
+                if !m.pads[i].on(l) {
+                    continue;
+                }
+                let ring = &m.pads[i].ring;
+                for k in 0..ring.len() {
+                    let q = closest_on_seg(p, ring[k], ring[(k + 1) % ring.len()]);
+                    let d = dist(p, q);
+                    if d < best.0 {
+                        best = (d, q);
+                    }
+                }
+            }
+            best.1
+        }
+        Feat::Outline => {
+            let mut best = (f64::INFINITY, m.xy[rep]);
+            let (x0, y0) = (((p[0] - CUT_R) / CELL).floor() as i64, ((p[1] - CUT_R) / CELL).floor() as i64);
+            let (x1, y1) = (((p[0] + CUT_R) / CELL).floor() as i64, ((p[1] + CUT_R) / CELL).floor() as i64);
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    for &i in sk.outline_grid.get(&(x, y)).into_iter().flatten() {
+                        let (a, b) = sk.outline[i as usize];
+                        let q = closest_on_seg(p, a, b);
+                        let d = dist(p, q);
+                        if d < best.0 {
+                            best = (d, q);
+                        }
+                    }
+                }
+            }
+            best.1
+        }
+    }
+}
+
+/// The cut test on the sketch: every cut from an obstacle vertex to the closest point of another
+/// feature within CUT_R that runs through free space; flow from the bands crossing it.
+pub fn check(r: &Router, sk: &Sketch) -> CutReport {
+    let m = &r.m;
+    let nl = m.layers.len();
+    let per: Vec<(usize, Vec<BadCut>)> = (0..nl)
+        .flat_map(|l| (0..m.xy.len()).map(move |v| (l, v)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .filter(|&(l, v)| m.kind[v] != Kind::Center && is_obstacle(r, v, l))
+        .map(|(l, p)| {
+            let pp = m.xy[p];
+            let fp = feat(r, p, l);
+            let mut seen: HashMap<Feat, usize> = HashMap::new();
+            for w in m.verts_near(pp[0] - CUT_R, pp[1] - CUT_R, pp[0] + CUT_R, pp[1] + CUT_R) {
+                if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
+                    continue;
+                }
+                let f = feat(r, w, l);
+                if f != fp {
+                    seen.entry(f).or_insert(w);
+                }
+            }
+            let mut tested = 0;
+            let mut bad = Vec::new();
+            for (f, rep) in seen {
+                let q = closest(r, sk, l, f, rep, pp);
+                let len = dist(pp, q);
+                if !(1e-9..=CUT_R).contains(&len) {
+                    continue;
+                }
+                // into the pad of p itself: not a cut through free space (a via is a point feature)
+                let dir = [(q[0] - pp[0]) / len, (q[1] - pp[1]) / len];
+                let step = (1e-4f64).min(len / 2.0);
+                if m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step]) || sk.blocked(r, l, pp, q) {
+                    continue;
+                }
+                let xs = sk.crossings(l, pp, q, None);
+                if xs.is_empty() {
+                    continue;
+                }
+                tested += 1;
+                let nets: Vec<usize> = xs.iter().map(|x| sk.bands[x.1].net).collect();
+                let (ns, na) = (need(r, l, p, rep, &nets, false), need(r, l, p, rep, &nets, true));
+                if ns > len + 1e-6 || na > len + 1e-6 {
+                    bad.push(BadCut { l, p: pp, q, need: ns - len, need_add: na - len, nets });
+                }
+            }
+            (tested, bad)
+        })
+        .collect();
+    let mut rep = CutReport::default();
+    for (t, b) in per {
+        rep.tested += t;
+        for c in b {
+            if c.need > 1e-6 {
+                rep.bad += 1;
+                rep.worst = rep.worst.max(c.need);
+            }
+            if c.need_add > 1e-6 {
+                rep.bad_add += 1;
+                rep.worst_add = rep.worst_add.max(c.need_add);
+            }
+            rep.cuts.push(c);
+        }
+    }
+    rep.cuts.sort_by(|a, b| b.need_add.total_cmp(&a.need_add).then(b.need.total_cmp(&a.need)));
+    rep
+}
+
+/// Construction: each wire pulled taut around the forbidden zones of the features near its band.
+pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+    let sk = Sketch::new(r);
+    let m = &r.m;
+    let dbg = std::env::var("RB_DEBUG_NET").ok();
+    let dbg_pt: Option<Pt> = std::env::var("RB_DEBUG_PT").ok().and_then(|x| {
+        let v: Vec<f64> = x.split(',').filter_map(|t| t.parse().ok()).collect();
+        (v.len() == 2).then(|| [v[0], v[1]])
+    });
+    let res: Vec<(Track, usize, f64, Vec<usize>)> = (0..sk.runs.len())
+        .into_par_iter()
+        .map(|bi| {
+            let run = &sk.runs[bi];
+            let band = &sk.bands[bi];
+            let (net, l) = (run.net, run.l);
+            let show = dbg.as_deref() == Some(m.net_names[net].as_str());
+            let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
+            let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for p in &band.pts {
+                (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+            }
+            let total: f64 = band.pts.windows(2).map(|w| dist(w[0], w[1])).sum();
+            // zones: (node, place along the band)
+            let mut cand: Vec<(Nd, f64)> = Vec::new();
+            for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
+                if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
+                    continue;
+                }
+                let c = m.xy[w];
+                let (d, q, k, along) = nearest_on(c, &band.pts);
+                if d > REACH || d < 1e-12 {
+                    continue;
+                }
+                let (a, b) = (band.pts[k], band.pts[k + 1]);
+                let side = orient(a, b, c);
+                if side.abs() < 1e-12 * dist(a, b).max(1e-9) {
+                    continue;
+                }
+                // the half-cut must run through free space: not into w's own copper, not through other pads
+                let dir = [(q[0] - c[0]) / d, (q[1] - c[1]) / d];
+                let step = (1e-4f64).min(d / 2.0);
+                if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q) {
+                    continue;
+                }
+                let stack: Vec<usize> = sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
+                if own(w) && !stack.iter().any(|&n| n != net) {
+                    continue;
+                }
+                let rr = stack_radius(r, w, l, net, stack.into_iter()).min(dist(c, p0) - 0.002).min(dist(c, p1) - 0.002);
+                if rr <= 1e-6 {
+                    continue;
+                }
+                let _ = total;
+                if show && dbg_pt.is_some_and(|p| dist(p, c) < 0.2) {
+                    eprintln!("  zone v{w} {:?} {c:.3?} d {d:.4} side {} r {rr:.3} stack {:?}", m.kind[w], side > 0.0, sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| (format!("{:.4}", x.0), &m.net_names[sk.bands[x.1].net])).collect::<Vec<_>>());
+                }
+                cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w, v: w }, along));
+            }
+            let by_v: HashMap<usize, usize> = cand.iter().enumerate().map(|(i, x)| (x.0.v, i)).collect();
+            // start from the corners of the band, with their zones, on the sides the band wraps them
+            let mut nodes: Vec<Nd> = vec![Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX }];
+            let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
+            let mut corners: Vec<(Nd, f64)> = band
+                .nodes
+                .iter()
+                .filter(|nd| nd.v != usize::MAX)
+                .filter_map(|nd| match by_v.get(&nd.v) {
+                    Some(&i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
+                    // a corner without a zone keeps the band's side unless it is the wire's own copper
+                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
+                })
+                .collect();
+            corners.sort_by(|a, b| a.1.total_cmp(&b.1));
+            corners.dedup_by_key(|x| x.0.id);
+            for (nd, a) in corners {
+                nodes.push(nd);
+                ranks.push(a);
+            }
+            nodes.push(Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX });
+            ranks.push(f64::INFINITY);
+            let mut pin: Vec<usize> = Vec::new();
+            let mut path: Vec<Pt>;
+            let mut kept: Vec<Nd>;
+            let mut rounds = 0;
+            loop {
+                let (p, _, k) = disk_path_pin(&nodes, &pin);
+                path = p;
+                kept = k;
+                rounds += 1;
+                if rounds > 300 {
+                    break;
+                }
+                let mut worst: Option<(f64, usize)> = None;
+                for (i, (nd, _)) in cand.iter().enumerate() {
+                    if kept.iter().any(|x| x.id == nd.id) {
+                        continue;
+                    }
+                    let rr = nd.s.abs();
+                    let dmin = path.windows(2).map(|s| crate::geometry::seg_dist(nd.c, s[0], s[1])).fold(f64::INFINITY, f64::min);
+                    if dmin < rr - 1e-4 && worst.is_none_or(|w| rr - dmin > w.0) {
+                        worst = Some((rr - dmin, i));
+                    }
+                }
+                let Some((_, i)) = worst else { break };
+                let (nd, a) = cand[i];
+                if nodes.iter().any(|x| x.id == nd.id) {
+                    if pin.contains(&nd.id) {
+                        break;
+                    }
+                    pin.push(nd.id);
+                    continue;
+                }
+                let pos = ranks.iter().position(|&x| x > a).unwrap_or(nodes.len() - 1).clamp(1, nodes.len() - 1);
+                nodes.insert(pos, nd);
+                ranks.insert(pos, a);
+            }
+            // zones on opposite sides that overlap: the content did not fit there
+            let (mut over, mut deficit) = (0usize, 0.0f64);
+            let mut sq = Vec::new();
+            for w in kept.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                if a.s * b.s < 0.0 {
+                    let x = a.s.abs() + b.s.abs() - dist(a.c, b.c);
+                    if x > 1e-4 {
+                        over += 1;
+                        deficit = deficit.max(x);
+                        sq.push(net);
+                    }
+                }
+            }
+            if show {
+                eprintln!("core {} l{l}: zones {} nodes {} rounds {rounds} over {over}", m.net_names[net], cand.len(), kept.len());
+                eprintln!("  band {:.3?}", band.pts);
+                for nd in &band.nodes {
+                    eprintln!("  hair v{} {:.3?} s {:.4} {:?} zone {:?}", nd.v, nd.c, nd.s, m.kind.get(nd.v), by_v.get(&nd.v).map(|&i| cand[i].0.s));
+                }
+                for nd in &kept {
+                    eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
+                }
+            }
+            path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
+            if path.len() < 2 {
+                path = vec![p0, p1];
+            }
+            (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit, sq)
+        })
+        .collect();
+    let mut st = InflateStats::default();
+    let mut out = Vec::with_capacity(res.len());
+    for (t, o, d, sq) in res {
+        st.squeezed += o.min(1);
+        st.squeezed_nets.extend(sq);
+        st.deficit = st.deficit.max(d);
+        out.push(Some(t));
+    }
+    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
+        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([sk.runs[i].net, sk.runs[j].net], [si, sj])).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    ((tracks_from(r, out, Vec::new()), st), left)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crossing_through_a_vertex_counts_once() {
+        let (a, b) = ([0.0, 0.0], [2.0, 0.0]);
+        // polyline through (1, 0): segments (1,-1)-(1,0) and (1,0)-(1,1)
+        let n = [([1.0, -1.0], [1.0, 0.0]), ([1.0, 0.0], [1.0, 1.0])].iter().filter(|(c, d)| cross_t(a, b, *c, *d).is_some()).count();
+        assert_eq!(n, 1);
+        // touching at (1, 0) and turning back: zero
+        let n = [([0.5, 1.0], [1.0, 0.0]), ([1.0, 0.0], [1.5, 1.0])].iter().filter(|(c, d)| cross_t(a, b, *c, *d).is_some()).count();
+        assert_eq!(n, 0);
+        // touching from the right side: the vertex counts as on the left, so twice (parity is kept)
+        let n = [([0.5, -1.0], [1.0, 0.0]), ([1.0, 0.0], [1.5, -1.0])].iter().filter(|(c, d)| cross_t(a, b, *c, *d).is_some()).count();
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn crossing_parameter() {
+        let t = cross_t([0.0, 0.0], [4.0, 0.0], [1.0, -1.0], [1.0, 1.0]).unwrap();
+        assert!((t - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn grid_walk_covers_segment() {
+        let mut v = Vec::new();
+        cells([0.1, 0.1], [1.4, 0.6], |c| v.push(c));
+        assert_eq!(v.first(), Some(&(0, 0)));
+        assert_eq!(v.last(), Some(&(2, 1)));
+        for w in v.windows(2) {
+            assert_eq!((w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs(), 1);
+        }
+    }
+}

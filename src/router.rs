@@ -867,7 +867,8 @@ impl Router {
         let mut xt: Vec<(usize, f64, f64)> = Vec::new(); // triangle and chord of each crossing
         let mut xu: Vec<f64> = Vec::new();
         let mut s_in = 0.0;
-        for _ in 0..400 {
+        // up to the end of the segment (an obstacle edge across a via-site grid crosses thousands of triangles)
+        for _ in 0..1_000_000 {
             let mine = own.get(&t);
             for &(n, a, b) in &self.chords[self.it(l, t)] {
                 let (p, q) = (self.bpt(t, a), self.bpt(t, b));

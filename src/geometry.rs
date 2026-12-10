@@ -83,11 +83,11 @@ pub(crate) fn funnel_idx(ps: &[(Pt, Pt)]) -> Vec<(usize, u8)> {
 }
 
 /// Trace section on one layer: from vertex v0 through edges (edge, key, triangle) to v1.
-struct Run {
-    net: usize,
-    l: usize,
-    v0: usize,
-    v1: usize,
+pub(crate) struct Run {
+    pub(crate) net: usize,
+    pub(crate) l: usize,
+    pub(crate) v0: usize,
+    pub(crate) v1: usize,
     edges: Vec<(usize, f64, usize)>,
     /// net path and path window k0..k1 (states k0..=k1), for topology pass chords
     pi: usize,
@@ -95,7 +95,7 @@ struct Run {
     k1: usize,
 }
 
-fn runs(r: &Router) -> Vec<Run> {
+pub(crate) fn runs(r: &Router) -> Vec<Run> {
     let mut out = Vec::new();
     for (net, paths) in r.paths.iter().enumerate() {
         for (pi, st) in paths.iter().enumerate() {
@@ -173,10 +173,12 @@ pub fn rubber(r: &Router) -> Vec<(usize, usize, Vec<Pt>)> {
 /// Path node: circle with center c and signed radius s (+: circle left of travel, path wraps it
 /// counterclockwise; -: right; 0: point); id says which vertex and side.
 #[derive(Clone, Copy)]
-struct Nd {
-    c: Pt,
-    s: f64,
-    id: usize,
+pub(crate) struct Nd {
+    pub(crate) c: Pt,
+    pub(crate) s: f64,
+    pub(crate) id: usize,
+    /// vertex of the circle (usize::MAX: a path end)
+    pub(crate) v: usize,
 }
 
 /// Common tangent from circle a to circle b: tangent points on a and on b. If there is no
@@ -194,7 +196,7 @@ fn tangent(a: Nd, b: Nd) -> (Pt, Pt) {
     ([a.c[0] + a.s * n[0], a.c[1] + a.s * n[1]], [b.c[0] + b.s * n[0], b.c[1] + b.s * n[1]])
 }
 
-fn seg_dist(c: Pt, a: Pt, b: Pt) -> f64 {
+pub(crate) fn seg_dist(c: Pt, a: Pt, b: Pt) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let l2 = ab[0] * ab[0] + ab[1] * ab[1];
     let t = if l2 < 1e-18 { 0.0 } else { (((c[0] - a[0]) * ab[0] + (c[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0) };
@@ -235,7 +237,7 @@ fn disk_path_ex(nodes: &[Nd]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
 
 /// With nodes `pin` that are never removed (the path without them enters them): a reverse arc on such
 /// a node becomes a kink at the tangent points.
-fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
+pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
     // a node whose arc exceeds half a turn is not touched by the path (tangent to the neighboring
     // node passes by it): remove it and recompute
     let mut nodes = nodes.to_vec();
@@ -492,7 +494,7 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
 /// Distance from a vertex to the copper edge of a trace of net `net`: foreign obstacle, its clearance;
 /// own pad or via, 0 (trace copper touches the corner without sticking past it); empty space,
 /// half clearance (traces on opposite sides of a free vertex diverge by the full clearance).
-fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
+pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     let c = own_clr(r, v, l, net);
     if c > 0.0 {
         return c;
@@ -562,7 +564,7 @@ pub fn inflate(r: &Router) -> (Vec<Track>, InflateStats) {
     best.unwrap()
 }
 
-fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> Vec<Track> {
+pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> Vec<Track> {
     // track is cut by neck-down zones: a segment touching a zone gets minimum width; so does a segment
     // at a vertex where layout treated the net as narrow (w_at): the vertex circle was laid out for a
     // narrow track. Outside courtyard a narrow track is legal (DRC minimum there is board min_track)
@@ -616,10 +618,11 @@ fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> V
 /// Layout with the given `r.neck_on`; plus remaining violations (pair nets, location). The previous
 /// channel layout stays for comparison (`RB_GEOM=channel`).
 fn inflate_with(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
-    if std::env::var("RB_GEOM").as_deref() == Ok("channel") {
-        return inflate_channel(r);
+    match std::env::var("RB_GEOM").as_deref() {
+        Ok("channel") => inflate_channel(r),
+        Ok("core") => crate::theory::inflate_core(r),
+        _ => inflate_tan(r),
     }
-    inflate_tan(r)
 }
 
 fn seg_seg(a: Pt, b: Pt, c: Pt, d: Pt) -> (f64, Pt) {
@@ -637,7 +640,7 @@ fn seg_seg(a: Pt, b: Pt, c: Pt, d: Pt) -> (f64, Pt) {
 }
 
 /// Violations by segments: (section i, section j, segment i, segment j), worst per pair.
-fn drc_segs(r: &Router, out: &[Option<Track>]) -> Vec<(usize, usize, (Pt, Pt), (Pt, Pt))> {
+pub(crate) fn drc_segs(r: &Router, out: &[Option<Track>]) -> Vec<(usize, usize, (Pt, Pt), (Pt, Pt))> {
     let cell = 0.5;
     let mut grid: HashMap<(usize, i64, i64), Vec<(usize, usize)>> = HashMap::new();
     for (i, t) in out.iter().enumerate() {
@@ -713,7 +716,7 @@ fn seg_x(p0: Pt, p1: Pt, q0: Pt, q1: Pt) -> Option<(f64, f64)> {
 }
 
 /// Point of a polyline nearest to c: (distance, point, segment index, path length to the point).
-fn nearest_on(c: Pt, pl: &[Pt]) -> (f64, Pt, usize, f64) {
+pub(crate) fn nearest_on(c: Pt, pl: &[Pt]) -> (f64, Pt, usize, f64) {
     let mut best = (f64::INFINITY, c, 0, 0.0);
     let mut acc = 0.0;
     for (k, w) in pl.windows(2).enumerate() {
@@ -738,7 +741,7 @@ fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
 /// Radius of the circle of vertex v for a trace of net `net`: vertex core, then traces between (nets
 /// from the vertex outward; adjacent same-net ones share copper; own-net and vertex-net traces are
 /// not counted) with clearances, plus half width. Full stack (Gao et al.: rank on ray from vertex).
-fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>) -> f64 {
+pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>) -> f64 {
     let vnet = vnet_of(r, v, l);
     let core0 = vertex_core(r, v, l, net);
     let wi = r.w_at(net, v);
@@ -1298,9 +1301,35 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
 /// Circles of opposite sides that overlap shrink in proportion (squeezed). Own end pad corners with
 /// nothing foreign between are free: the trace starts anywhere in its own copper.
 fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+    let runs = runs(r);
+    let res = tan_runs(r, &runs, false);
+    let mut st = InflateStats::default();
+    let mut out = Vec::with_capacity(res.len());
+    for (t, o, d, sq, _) in res {
+        st.squeezed += o.min(1);
+        st.squeezed_nets.extend(sq);
+        st.deficit = st.deficit.max(d);
+        out.push(Some(t));
+    }
+    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
+        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([runs[i].net, runs[j].net], [si, sj])).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    };
+    ((tracks_from(r, out, Vec::new()), st), left)
+}
+
+/// Spacing between hairline bands wrapping one vertex, mm: the band of rank k (k bands inside it) wraps
+/// the vertex at radius HAIR * (k + 1). Bands are zero-width rubber bands; the ranks only keep their order
+/// at shared corners so that cut contents can be read off the geometry.
+pub(crate) const HAIR: f64 = 1e-3;
+
+/// Pulled-taut paths of the runs over the obstacle triangulation (see `inflate_tan`): per run the
+/// track, squeezes, deficit, squeezed nets and the final path nodes (`Nd::v` is the vertex of a circle). `hair`: zero-width bands, circles of radius HAIR * (rank + 1), no off-corridor
+/// obstacles.
+pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usize, f64, Vec<usize>, Vec<Nd>)> {
     use rayon::prelude::*;
     let m = &r.m;
-    let runs = runs(r);
     let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
     let dbg = std::env::var("RB_DEBUG_NET").ok();
     let cidx = r.chord_index();
@@ -1333,10 +1362,23 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                         let Some(ri) = run_of.get(&(n as usize, pi)).and_then(|rs| rs.iter().copied().find(|&i| runs[i].l == l && runs[i].k0 <= k && k < runs[i].k1)) else { continue };
                         let key = k as f64 + along;
                         if let Some(q) = li.iter().rposition(|x| x.0 == ri && (x.4 - sx).abs() < 1e-6 && (x.1 - key).abs() < 1e-6) {
-                            li.remove(q);
+                            // the run passes through a point of the edge (a vertex on it): it touches the edge if it
+                            // comes from and goes to the same side, else it crosses there once
+                            let e = [m.xy[v][0] - m.xy[u][0], m.xy[v][1] - m.xy[u][1]];
+                            let (din, dout) = if li[q].1 <= key { (li[q].2, dir) } else { (dir, li[q].2) };
+                            let side = |d: Pt| e[0] * d[1] - e[1] * d[0];
+                            if side([-din[0], -din[1]]) * side(dout) > 0.0 {
+                                li.remove(q);
+                            }
                             continue;
                         }
                         li.push((ri, key, dir, n as usize, sx));
+                    }
+                    if std::env::var("RB_DEBUG_EDGE").ok().is_some_and(|x| x == format!("{u},{v}") || x == format!("{v},{u}")) {
+                        eprintln!("edge v{u} {:.3?} -> v{v} {:.3?} l{l}", m.xy[u], m.xy[v]);
+                        for x in &li {
+                            eprintln!("  at {:.4} run {} {} key {:.3} dir {:.3?}", x.4, x.0, m.net_names[x.3], x.1, x.2);
+                        }
                     }
                     let li: Vec<(usize, f64, Pt, usize)> = li.into_iter().map(|x| (x.0, x.1, x.2, x.3)).collect();
                     lists.push(li);
@@ -1512,7 +1554,7 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
     // side holds of runs along an obstacle edge: (vertex, side, stack)
     let holds: Vec<Vec<(usize, usize, Vec<usize>)>> = ports.iter().map(|p| p.iter().filter(|x| x.0.is_nan()).map(|x| (x.1[0].0, x.1[1].0, x.1[0].1.clone())).collect()).collect();
     let ports: Vec<Vec<Port>> = ports.into_iter().map(|p| p.into_iter().filter(|x| !x.0.is_nan()).collect()).collect();
-    let res: Vec<(Option<Track>, usize, f64, Vec<usize>)> = (0..runs.len())
+    (0..runs.len())
         .into_par_iter()
         .map(|ri| {
             let run = &runs[ri];
@@ -1540,7 +1582,7 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                         free[k][sd] = true;
                         continue;
                     }
-                    rad[k][sd] = stack_radius(r, *v, l, net, st.iter().copied());
+                    rad[k][sd] = if hair { HAIR * (1 + st.len()) as f64 } else { stack_radius(r, *v, l, net, st.iter().copied()) };
                 }
             }
             let mut bid = vec![[0usize; 2]; n];
@@ -1607,11 +1649,11 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                     }
                 }
             }
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1 };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX };
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX };
             let node = |k: usize, sd: usize| -> Nd {
                 let s = rad[k][sd];
-                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd] }
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0 }
             };
             // own copper with nothing foreign between does not constrain: that side is the end point of the run
             // whose pad it is (the trace may start anywhere in its own copper); a portal free on both sides is dropped
@@ -1721,7 +1763,7 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                 // between w and the trace (on a dense fan-out they turn away), and a stack from them pushes
                 // paths far off. A circle over an end of the run: there the end pad holds the trace
                 let rr = stack_radius(r, w, l, net, std::iter::empty());
-                (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if wsd == 0 { rr } else { -rr }, id: (1usize << 40) + w })
+                (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if wsd == 0 { rr } else { -rr }, id: (1usize << 40) + w, v: w })
             };
             let mut gcache: HashMap<usize, Option<Nd>> = HashMap::new();
             let hold_nodes: Vec<Nd> = holds[ri]
@@ -1731,8 +1773,8 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                 .filter_map(|(w, side, st)| {
                     let c = m.xy[*w];
                     // a circle over an end of the run: there the end pad holds the trace, not this vertex
-                    let rr = stack_radius(r, *w, l, net, st.iter().copied());
-                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w })
+                    let rr = if hair { HAIR * (1 + st.len()) as f64 } else { stack_radius(r, *w, l, net, st.iter().copied()) };
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w })
                 })
                 .collect();
             // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the
@@ -1748,9 +1790,11 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
             // obstacles off the corridor are looked for near the first taut path only: each circle moves the
             // path, and near the moved path there are always new vertices (a cascade around the board)
             let mut base: Vec<Pt> = Vec::new();
+            let mut last: Vec<Nd>;
             loop {
                 let (p, owner, kept) = disk_path_pin(&nodes, &pin);
                 path = p;
+                last = kept.clone();
                 if base.is_empty() {
                     base = path.clone();
                 }
@@ -1788,6 +1832,9 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
                     (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
                 }
                 for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
+                    if hair {
+                        break;
+                    }
                     if inport.contains(&w) || r.empty_pt(w, l) || mine_of(w, run.v0) || mine_of(w, run.v1) || hold_nodes.iter().any(|h| h.id == (1usize << 45) + w) || !obst_l[l].contains(&w) {
                         continue;
                     }
@@ -1856,41 +1903,34 @@ fn inflate_tan(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt
             if path.len() < 2 {
                 path = vec![p0, p1];
             }
-            (Some(Track { net, layer: l, width: r.width[net], pts: path }), over, deficit, sq)
+            (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit, sq, last)
         })
-        .collect();
-    let mut st = InflateStats::default();
-    let mut out = Vec::with_capacity(res.len());
-    for (t, o, d, sq) in res {
-        st.squeezed += o.min(1);
-        st.squeezed_nets.extend(sq);
-        st.deficit = st.deficit.max(d);
-        out.push(t);
+        .collect()
+}
+
+/// Obstacle vertex of layer l: board outline, placed via, pad center or a point on a ring of a pad
+/// with copper on l (not an empty point).
+pub(crate) fn is_obstacle(r: &Router, v: usize, l: usize) -> bool {
+    let m = &r.m;
+    let on_ring = |p: Pt, ring: &[Pt]| (0..ring.len()).any(|k| crate::geom::seg_dist(p, ring[k], ring[(k + 1) % ring.len()]) < 1e-7);
+    match m.kind[v] {
+        Kind::Outline => true,
+        Kind::Site => r.vias[v].is_some(),
+        Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
+        Kind::Pad => m.owner[v].is_some_and(|o| m.groups[m.group_of[o]].iter().any(|&p| m.pads[p].on(l) && (on_ring(m.xy[v], &m.pads[p].ring) || crate::geom::in_ring(m.xy[v], &m.pads[p].ring)))),
     }
-    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
-        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([runs[i].net, runs[j].net], [si, sj])).collect();
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        v
-    };
-    ((tracks_from(r, out, Vec::new()), st), left)
 }
 
 /// Edges of the triangulation of layer l's obstacles only: pads on the layer (corners and feet on their
 /// rings, centers), placed vias, the board outline; pad sides and the outline are constraints. Empty points
 /// (via sites without a via, pads of other layers) are not there: the topology pins threads to them, but they
 /// have no copper and no clearance, so the geometry works between real obstacles, as the cuts do.
-fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
+pub(crate) fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
     use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
     let m = &r.m;
     let on_ring = |p: Pt, ring: &[Pt]| (0..ring.len()).any(|k| crate::geom::seg_dist(p, ring[k], ring[(k + 1) % ring.len()]) < 1e-7);
     let pads_of = |v: usize| m.owner[v].map(|o| m.groups[m.group_of[o]].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>()).unwrap_or_default();
-    let obst = |v: usize| match m.kind[v] {
-        Kind::Outline => true,
-        Kind::Site => r.vias[v].is_some(),
-        Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
-        Kind::Pad => pads_of(v).iter().any(|&p| on_ring(m.xy[v], &m.pads[p].ring) || crate::geom::in_ring(m.xy[v], &m.pads[p].ring)),
-    };
-    let vs: Vec<usize> = (0..m.xy.len()).filter(|&v| obst(v)).collect();
+    let vs: Vec<usize> = (0..m.xy.len()).filter(|&v| is_obstacle(r, v, l)).collect();
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> = ConstrainedDelaunayTriangulation::new();
     let mut h = HashMap::new();
     let mut back = HashMap::new();
