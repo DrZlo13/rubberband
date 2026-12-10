@@ -716,7 +716,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             for p in bpts {
                 (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
             }
-            let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
+            let full: f64 = band.pts.windows(2).map(|w| dist(w[0], w[1])).sum();
             if show {
                 if let Some(p) = dbg_pt {
                     for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
@@ -733,6 +733,12 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 let c = m.xy[w];
                 let (d, q, k, along) = nearest_on(c, bpts);
                 if d > REACH || d < 1e-12 {
+                    continue;
+                }
+                // the half-cut ends at the wire's terminal: a wire ending at a cut end is not in its flow, and the
+                // side of the wire is not defined there (that cut is between features, the cut test's)
+                let (_, _, _, at) = nearest_on(c, &band.pts);
+                if at < 1e-9 || at > full - 1e-9 {
                     continue;
                 }
                 let (a, b) = (bpts[k], bpts[k + 1]);
@@ -754,7 +760,6 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 if rr <= 1e-6 {
                     continue;
                 }
-                let _ = total;
                 if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                     eprintln!("  zone [{:.3},{:.3}] v{w} {:?} {c:.3?} d {d:.4} side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| (format!("{:.4}", x.0), &m.net_names[sk.bands[x.1].net])).collect::<Vec<_>>());
                 }
