@@ -183,6 +183,68 @@ fn in_copper(r: &Router, v: usize, l: usize, p: Pt) -> bool {
     }
 }
 
+/// Point of the copper at vertex v on layer l closest to p (p itself if inside); `or` if v has no copper.
+fn nearest_copper(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
+    let m = &r.m;
+    if in_copper(r, v, l, p) {
+        return p;
+    }
+    match m.kind[v] {
+        Kind::Pad | Kind::Center => {
+            let mut best = (f64::INFINITY, or);
+            for &i in &m.groups[m.group_on(v, l)] {
+                if !m.pads[i].on(l) {
+                    continue;
+                }
+                let ring = &m.pads[i].ring;
+                for k in 0..ring.len() {
+                    let q = closest_on_seg(p, ring[k], ring[(k + 1) % ring.len()]);
+                    if dist(p, q) < best.0 {
+                        best = (dist(p, q), q);
+                    }
+                }
+            }
+            best.1
+        }
+        Kind::Site => match r.vias[v] {
+            Some(n) => {
+                let c = m.xy[v];
+                let d = dist(c, p).max(1e-12);
+                let rv = r.via_d[n as usize] / 2.0;
+                [c[0] + (p[0] - c[0]) * rv / d, c[1] + (p[1] - c[1]) * rv / d]
+            }
+            None => or,
+        },
+        Kind::Outline => or,
+    }
+}
+
+/// Distance from p to the edge of the copper at vertex v on layer l (0 outside it).
+fn copper_depth(r: &Router, v: usize, l: usize, p: Pt) -> f64 {
+    let m = &r.m;
+    if !in_copper(r, v, l, p) {
+        return 0.0;
+    }
+    match m.kind[v] {
+        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().filter(|&&i| m.pads[i].on(l) && in_ring(p, &m.pads[i].ring)).map(|&i| crate::geom::ring_dist(p, &m.pads[i].ring)).fold(0.0, f64::max),
+        Kind::Site => r.vias[v].map_or(0.0, |n| r.via_d[n as usize] / 2.0 - dist(p, m.xy[v])),
+        Kind::Outline => 0.0,
+    }
+}
+
+/// A point of v's copper at least `depth` inside its edge, on the way from q to the vertex (the vertex
+/// itself if the copper is thinner): a wire end there keeps its copper within the pad.
+fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
+    let c = r.m.xy[v];
+    for k in 0..=40 {
+        let x = crate::geom::lerp(q, c, k as f64 / 40.0);
+        if copper_depth(r, v, l, x) >= depth {
+            return x;
+        }
+    }
+    c
+}
+
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
 /// copper and where it last enters the end copper (bisection to the boundary).
 fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> {
@@ -548,7 +610,12 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             }
             let by_v: HashMap<usize, usize> = cand.iter().enumerate().map(|(i, x)| (x.0.v, i)).collect();
             // start from the corners of the band, with their zones, on the sides the band wraps them
-            let mut nodes: Vec<Nd> = vec![Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX }];
+            // the ends slide over the end copper: they start where the band leaves it
+            let (s0, e0) = match (band.clip.first(), band.clip.last()) {
+                (Some(&a), Some(&b)) => (a, b),
+                _ => (p0, p1),
+            };
+            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX }];
             let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
             let mut corners: Vec<(Nd, f64)> = band
                 .nodes
@@ -556,8 +623,9 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 .filter(|nd| nd.v != usize::MAX)
                 .filter_map(|nd| match by_v.get(&nd.v) {
                     Some(&i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
-                    // a corner without a zone (own copper, the wire may run over it) still keeps the band's side
-                    None => Some((Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
+                    // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
+                    // (the end slides over it)
+                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, &band.pts).3)),
                 })
                 .collect();
             corners.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -566,12 +634,13 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 nodes.push(nd);
                 ranks.push(a);
             }
-            nodes.push(Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX });
+            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX });
             ranks.push(f64::INFINITY);
             let mut pin: Vec<usize> = Vec::new();
-            let mut path: Vec<Pt>;
-            let mut kept: Vec<Nd>;
+            let mut path: Vec<Pt> = Vec::new();
+            let mut kept: Vec<Nd> = Vec::new();
             let mut rounds = 0;
+            for _slide in 0..4 {
             loop {
                 let (p, _, k) = disk_path_pin(&nodes, &pin);
                 path = p;
@@ -604,6 +673,21 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 nodes.insert(pos, nd);
                 ranks.insert(pos, a);
             }
+            // slide each end to the point of its copper closest to where the path goes next
+            if path.len() < 2 {
+                break;
+            }
+            let w = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
+            let ns = inset(r, run.v0, l, nearest_copper(r, run.v0, l, path[1], s0), w / 2.0);
+            let k = path.len();
+            let ne = inset(r, run.v1, l, nearest_copper(r, run.v1, l, path[k - 2], e0), w / 2.0);
+            let n = nodes.len();
+            if dist(ns, nodes[0].c) < 1e-5 && dist(ne, nodes[n - 1].c) < 1e-5 {
+                break;
+            }
+            nodes[0].c = ns;
+            nodes[n - 1].c = ne;
+            }
             // zones on opposite sides that overlap: the content did not fit there
             let (mut over, mut deficit) = (0usize, 0.0f64);
             let mut sq = Vec::new();
@@ -626,6 +710,17 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                 }
                 for nd in &kept {
                     eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
+                }
+            }
+            // on to the end vertices through their copper
+            if path.len() >= 2 {
+                let inside = |v: usize, a: Pt, b: Pt| (1..10).all(|k| in_copper(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)));
+                if path[0] != p0 && inside(run.v0, p0, path[0]) {
+                    path.insert(0, p0);
+                }
+                let k = path.len();
+                if path[k - 1] != p1 && inside(run.v1, path[k - 1], p1) {
+                    path.push(p1);
                 }
             }
             path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
