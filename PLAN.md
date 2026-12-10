@@ -70,9 +70,9 @@ hard part (SURF's moving points).
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
-   (`RB_GEOM=core`). Full set (ffa754e, BENCH.md): default 190 places / 54 deep / 20 shorts,
-   core 148 / 50 / 30; `main` before the branch 203 / 71 / 33. Core is worse on ftdi-jtag-programmer
-   and s10 (below), better or equal elsewhere.
+   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 129 / 34 / 20
+   (92bfeb1); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
+   (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
    124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
 3. ~~The core cut test as the negotiation oracle~~ `RB_ORACLE=rounds`: after negotiation, unsafe cuts
@@ -94,8 +94,10 @@ Known construction defects (core):
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
 - s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
   misses (reported as a band crossing).
-- ftdi-jtag-programmer: GND and Net-(U2-REF) under U2, unsafe addition cuts (own copper / neck).
-- s10: one wire (NET_1125) runs away, 13 places.
+- ftdi-jtag-programmer: 19 places / 20 deep / 14 shorts under U2 (default: 23 / 4 / 0). Addition
+  cuts are all safe there, so it is construction; one run takes 15 minutes, not yet traced.
+- ~~s10: one wire (NET_1125) runs away, 13 places.~~ Zones whose half-cut ends at the wire's terminal
+  turned it back; dropped (a wire ending at a cut end is not in its flow).
 
 ## 0. Finish current work
 
