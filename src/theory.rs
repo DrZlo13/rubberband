@@ -311,6 +311,15 @@ fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> 
 
 impl Sketch {
     pub fn new(r: &Router) -> Sketch {
+        Self::build(r)
+    }
+
+    /// Net of a band.
+    pub fn net(&self, b: usize) -> usize {
+        self.bands[b].net
+    }
+
+    fn build(r: &Router) -> Sketch {
         let m = &r.m;
         let runs = runs(r);
         let hair = tan_runs(r, &runs, true);
@@ -374,6 +383,36 @@ impl Sketch {
         out
     }
 
+    /// Proper crossings between clipped bands of different wires: (layer, point, band, band).
+    fn band_crossings(&self) -> Vec<(usize, Pt, usize, usize)> {
+        let mut out = Vec::new();
+        for (bi, band) in self.bands.iter().enumerate() {
+            for w in band.clip.windows(2) {
+                let mut segs: Vec<(u32, u32)> = Vec::new();
+                cells(w[0], w[1], |c| {
+                    if let Some(v) = self.grid[band.l].get(&c) {
+                        segs.extend_from_slice(v);
+                    }
+                });
+                segs.sort_unstable();
+                segs.dedup();
+                for (bj, k) in segs {
+                    let bj = bj as usize;
+                    if bj <= bi || self.bands[bj].net == band.net {
+                        continue;
+                    }
+                    let pl = &self.bands[bj].clip;
+                    let (c, d) = (pl[k as usize], pl[k as usize + 1]);
+                    if segs_cross(w[0], w[1], c, d) {
+                        let t = cross_t(w[0], w[1], c, d).unwrap_or(0.5);
+                        out.push((band.l, crate::geom::lerp(w[0], w[1], t), bi, bj));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Does the open segment a-b of layer l pass through copper of a pad (other than at its ends) or
     /// leave the board.
     fn blocked(&self, r: &Router, l: usize, a: Pt, b: Pt, skip: &[usize]) -> bool {
@@ -426,6 +465,8 @@ pub struct CutReport {
     pub worst: f64,
     pub worst_add: f64,
     pub cuts: Vec<BadCut>,
+    /// crossings between bands of different wires (a sketch is planar: these are extraction errors)
+    pub band_crossings: Vec<(usize, Pt, usize, usize)>,
 }
 
 /// Feature of an obstacle vertex: its pad group, its via, or the outline.
@@ -579,6 +620,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         }
     }
     rep.cuts.sort_by(|a, b| b.need_add.total_cmp(&a.need_add).then(b.need.total_cmp(&a.need)));
+    rep.band_crossings = sk.band_crossings();
     rep
 }
 

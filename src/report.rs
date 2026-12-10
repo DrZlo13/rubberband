@@ -19,11 +19,28 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
         "net": m.net_names[n], "layer": m.layers[l], "width": r.width[n], "pts": pts})).collect();
     let (tr, ist) = crate::geometry::inflate(r);
     // the cut test of the theory on the topology (skip with RB_NOCHECK)
-    let cr = if std::env::var("RB_NOCHECK").is_ok() {
-        crate::theory::CutReport::default()
-    } else {
-        crate::theory::check(r, &crate::theory::Sketch::new(r))
-    };
+    if let (Ok(ns), Ok(pt)) = (std::env::var("RB_DEBUG_PATHS"), std::env::var("RB_DEBUG_PT")) {
+        let q: Vec<f64> = pt.split(',').filter_map(|x| x.parse().ok()).collect();
+        for n in ns.split(',') {
+            let Some(net) = m.net_id(n) else { continue };
+            for st in r.paths[net].iter().flatten() {
+                let p = r.pos(st);
+                if (p[0] - q[0]).hypot(p[1] - q[1]) < 0.3 {
+                    match *st {
+                        crate::router::S::E { l, e, key, t } => eprintln!("{n} l{l} E e{e} {:?} key {:.12} t{t} at {p:.4?}", m.edges[e as usize], f64::from_bits(key)),
+                        crate::router::S::V { l, v, .. } => eprintln!("{n} l{l} V v{v} at {p:.4?}"),
+                    }
+                }
+            }
+        }
+    }
+    let sk = crate::theory::Sketch::new(r);
+    let cr = if std::env::var("RB_NOCHECK").is_ok() { crate::theory::CutReport::default() } else { crate::theory::check(r, &sk) };
+    if std::env::var("RB_DEBUG_BANDS").is_ok() {
+        for (l, p, a, b) in &cr.band_crossings {
+            eprintln!("band crossing l{l} at {p:.3?}: {} {}", m.net_names[sk.net(*a)], m.net_names[sk.net(*b)]);
+        }
+    }
     let bad_cuts: Vec<_> = cr.cuts.iter().take(500).map(|c| json!({"layer": m.layers[c.l], "p": c.p, "q": c.q,
         "short": c.need, "short_add": c.need_add, "nets": c.nets.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>()})).collect();
     let tracks_len: f64 = tr.iter().map(|t| t.pts.windows(2).map(|w| crate::geom::dist(w[0], w[1])).sum::<f64>()).sum();
@@ -39,7 +56,7 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
                   "crossings": c.tris.len(), "overflow": c.edges.len(), "cuts": c.cuts.len(), "vias": vias, "pour_vias": pour_vias,
                   "length": r.total_length(), "rubber_length": rubber_len, "tracks_length": tracks_len,
                   "squeezed": ist.squeezed, "deficit": ist.deficit,
-                  "cuts_tested": cr.tested, "unsafe_cuts": cr.bad, "unsafe_cuts_add": cr.bad_add, "unsafe_worst": cr.worst, "unsafe_worst_add": cr.worst_add, "pour_length": pour_len, "nets": r.nets.len()},
+                  "cuts_tested": cr.tested, "unsafe_cuts": cr.bad, "unsafe_cuts_add": cr.bad_add, "unsafe_worst": cr.worst, "unsafe_worst_add": cr.worst_add, "band_crossings": cr.band_crossings.len(), "pour_length": pour_len, "nets": r.nets.len()},
         "wires": wires, "rubber": rubber, "tracks": tracks, "vias": vias_j, "bad_tris": bad_t, "unsafe_cuts": bad_cuts, "bad_edges": bad_e,
         "mesh_edges": m.edges.iter().map(|&[a, b]| [m.xy[a], m.xy[b]]).collect::<Vec<_>>(),
     })
