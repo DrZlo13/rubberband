@@ -325,8 +325,11 @@ fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) 
             own.push(orig[k]);
             continue;
         }
-        let steps = (sw.abs() / 5f64.to_radians()).ceil().max(1.0) as usize;
-        let rr = r / (sw.abs() / steps as f64 / 2.0).cos();
+        // every trace keeps to a band EPS wide at its vertex (the circle radius is the top of it): the arc is a
+        // polygon inscribed in the circle with chords no closer than r - EPS; stacks count a band per trace
+        let half = ((r - EPS).max(0.0) / r).acos().max(1e-3);
+        let steps = (sw.abs() / (2.0 * half)).ceil().max(1.0) as usize;
+        let rr = r;
         for j in 1..=steps {
             let a = a0 + sw * (j as f64 - 0.5) / steps as f64;
             pts.push([c[0] + rr * a.cos(), c[1] + rr * a.sin()]);
@@ -440,8 +443,7 @@ fn dbg_flags() -> &'static DbgFlags {
     F.get_or_init(|| DbgFlags { df: std::env::var("RB_DEBUG_DF").is_ok(), rm: std::env::var("RB_DEBUG_RM").is_ok(), sw: std::env::var("RB_DEBUG_SW").is_ok() })
 }
 
-/// Margin added to offsets against rounding errors, mm.
-const EPS: f64 = 0.001;
+use crate::router::EPS;
 
 /// Track: net, layer, width, polyline.
 pub struct Track {
@@ -743,15 +745,7 @@ fn nearest_on(c: Pt, pl: &[Pt]) -> (f64, Pt, usize, f64) {
 
 /// Net of the vertex itself (pad, via): its traces at the vertex are part of the obstacle.
 fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
-    let m = &r.m;
-    match m.kind[v] {
-        Kind::Pad | Kind::Center => {
-            let g = m.group_on(v, l);
-            m.groups[g].iter().find_map(|&p| m.pads[p].net)
-        }
-        Kind::Site => r.vias[v].map(|x| x as usize),
-        Kind::Outline => None,
-    }
+    r.vnet(v, l)
 }
 
 /// Radius of the circle of vertex v for a trace of net `net`: vertex core, then traces between (nets
@@ -778,13 +772,13 @@ fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterat
         let w = r.w_at(n, v);
         pos = match prev {
             None => vertex_core(r, v, l, n) + w / 2.0,
-            Some((pn, pw)) => pos + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
+            Some((pn, pw)) => pos + EPS + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
         };
         prev = Some((n, w));
     }
     let rr = match prev {
         None => core0 + wi / 2.0,
-        Some((pn, pw)) => (core0 + wi / 2.0).max(pos + pw / 2.0 + r.cw(l, pn, net) + wi / 2.0),
+        Some((pn, pw)) => (core0 + wi / 2.0).max(pos + EPS + pw / 2.0 + r.cw(l, pn, net) + wi / 2.0),
     };
     rr + EPS
 }
