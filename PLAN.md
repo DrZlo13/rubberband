@@ -107,6 +107,12 @@ Known construction defects (core):
   on F.Cu, 0.004 apart: NET_51's corners lie on NET_49's ring, `owner` is the F.Cu pad, so no zones from
   them and NET_179 passed at 0.107): `is_obstacle` and `obstacle_edges` take the group with copper on
   the layer (`group_on`). Dev 85 / 8 / 3 -> 84 / 7 / 3 (s6, s9).
+- ~~A path segment counted for a passage it is not over~~ (s9 NET_32 leaving its pad, round NET_3505's
+  via and back past the pad: the segment start -> via ends past the return passage's start, so it
+  counted for that passage whole, and the wire's start, inside the return passage's zones of its own
+  pad by right, stuck the insertion; the zone that mattered never went in): penetration is measured on
+  the part of a segment that falls on the passage's stretch of the band (`part_dist`). Dev 84 / 7 / 3 ->
+  83 / 6 / 3 (s9 no deep places left).
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

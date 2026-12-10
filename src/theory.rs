@@ -810,6 +810,47 @@ fn point_at(pl: &[Pt], t: f64) -> Pt {
 }
 
 /// Signed angle the segment p→q subtends at c (counterclockwise positive).
+/// Distance from c to the part of the path segment [a, b] that lies over the stretch [lo, hi] of the band
+/// (by where its points fall on the band). Path segments are given to passages by the places of their
+/// nodes, and a segment ending past a passage's start (a via the wire turns round) would otherwise count
+/// for that passage over its whole length, the wire's own start included.
+fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> f64 {
+    if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
+        return crate::geometry::seg_dist(c, a, b);
+    }
+    let at = |t: f64| crate::geom::lerp(a, b, t);
+    let inr = |t: f64| {
+        let x = nearest_on(at(t), bpts).3;
+        lo <= x && x <= hi
+    };
+    // the place where the segment crosses into or out of the stretch, between t_in (inside) and t_out
+    let edge = |mut t_in: f64, mut t_out: f64| {
+        for _ in 0..30 {
+            let mid = (t_in + t_out) / 2.0;
+            if inr(mid) {
+                t_in = mid;
+            } else {
+                t_out = mid;
+            }
+        }
+        t_in
+    };
+    const K: usize = 16;
+    let ins: Vec<bool> = (0..=K).map(|k| inr(k as f64 / K as f64)).collect();
+    let mut best = f64::INFINITY;
+    for k in 0..K {
+        let (t0, t1) = (k as f64 / K as f64, (k + 1) as f64 / K as f64);
+        let (s, e) = match (ins[k], ins[k + 1]) {
+            (true, true) => (t0, t1),
+            (true, false) => (t0, edge(t0, t1)),
+            (false, true) => (edge(t1, t0), t1),
+            (false, false) => continue,
+        };
+        best = best.min(crate::geometry::seg_dist(c, at(s), at(e)));
+    }
+    best
+}
+
 /// Whether the band over the stretch [ra, rb] (places along `bpts`, whose length is `total`) and the path
 /// `pl` laid over that stretch, closed into a loop, wind round `c`: the path passes `c` on the other side.
 fn winds_round(c: Pt, bpts: &[Pt], total: f64, ra: f64, rb: f64, pl: &[Pt]) -> bool {
@@ -1061,7 +1102,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                             if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
                         })
                         .collect();
-                    let dmin = over.iter().map(|&j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1])).fold(f64::INFINITY, f64::min);
+                    let dmin = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi)).fold(f64::INFINITY, f64::min);
                     // the path may also clear the zone by passing the feature on the other side: the band and
                     // the path over that stretch then wind round the feature (a change of homotopy, as deep as
                     // the zone and the distance together)
@@ -1235,6 +1276,17 @@ mod grid_tests {
         assert!(runs_along([0.0, 0.0], [2.0, 0.0], [0.5, 0.0], [1.0, 0.0]));
         assert!(!runs_along([0.0, 0.0], [2.0, 0.0], [0.5, 0.1], [1.0, 0.1]));
         assert!(!runs_along([0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [2.0, 0.0]));
+    }
+
+    #[test]
+    fn distance_over_a_stretch_only() {
+        let band = [[0.0, 0.0], [2.0, 0.0]];
+        let c = [0.0, 0.5];
+        // the whole segment passes through c; over the stretch from 1 on it is 1 away
+        assert!((part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, 1.0, f64::INFINITY) - 1.0).abs() < 1e-6);
+        assert!(part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, f64::NEG_INFINITY, f64::INFINITY) < 1e-12);
+        // a segment entirely before the stretch is not over it
+        assert_eq!(part_dist(c, [0.0, 0.5], [0.5, 0.5], &band, 1.0, f64::INFINITY), f64::INFINITY);
     }
 
     #[test]
