@@ -70,14 +70,15 @@ hard part (SURF's moving points).
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
-   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 125 / 33 / 20
-   (c7a4add); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
+   (`RB_GEOM=core`). Full set (BENCH.md): default 190 places / 54 deep / 20 shorts, core 124 / 31 / 19
+   (f33ee5a); `main` before the branch 203 / 71 / 33. Core is worse only on ftdi-jtag-programmer
    (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
    124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
 3. ~~The core cut test as the negotiation oracle~~ `RB_ORACLE=rounds`: after negotiation, unsafe cuts
    raise the history of the triangles along them and their nets are renegotiated, the best state kept.
-   Dev set 98/12/6 → 97/12/7 (s7 cleared); opt-in until a full run says otherwise.
+   Dev set 98/12/6 → 97/12/7 (s7 cleared). Full run (c584647): 126/35/22 vs 125/33/20 without it, so it
+   stays opt-in.
 4. Steiner trees with branch points. Tree growth already branches at any tree vertex (pads, vias,
    empty via sites), so T-junctions at mesh vertices exist. Left: a branch in the middle of an edge
    (needs splitting a run) and moving branch points toward the Weber point.
@@ -86,11 +87,10 @@ hard part (SURF's moving points).
 6. ~~Bench history~~ `tools/history.sh` → BENCH.md (local boards as counts only).
 
 Known construction defects (core):
-- One disk per vertex cannot hold a zone that belongs to one passage of a wire: s9 NET_32 leaves its
-  pad, loops round a foreign via and comes back past the same pad with NET_3505 in between; its start
-  lies inside that pad corner's zone, the zone is capped to the start, and node removal (arc > π)
-  cannot tell this loop from a tangent overshoot, so the loop is dropped and the wire cuts NET_3505.
-  Needs zones per passage (the half-cut is per passage already).
+- ~~One disk per vertex cannot hold a zone that belongs to one passage of a wire~~ (s9 NET_32 looping
+  round a foreign via past its own pad with NET_3505 in between): zones per passage (each local minimum
+  of the distance along the band, checked against the path over its stretch); a zone spares a wire end
+  only in that end's own copper; removing a node is vetoed when the band and the bypass wind round it.
 - ~~Zones from widths without neck-down while the cut test used them~~ (the neck-down rounds of
   `inflate` started with it off): the core lays out with the cut test's widths.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.

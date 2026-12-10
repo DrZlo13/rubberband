@@ -11,3 +11,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-10 | c7a4add | RB_GEOM=core | 29 boards: failed nets 4, places 119, deep 32, shorts 20 | 5 boards: failed nets 0, places 6, deep 1, shorts 0 |
 | 2026-12-10 | c584647 | RB_GEOM=core RB_ORACLE=3 | 29 boards: failed nets 4, places 120, deep 34, shorts 22 | 5 boards: failed nets 0, places 6, deep 1, shorts 0 |
 | 2026-12-10 | f33ee5a | RB_GEOM=core (d636741) | 29 boards: failed nets 4, places 121, deep 35, shorts 19 | 5 boards: failed nets 0, places 7, deep 1, shorts 0 |
+| 2026-12-10 | ab3c430 | RB_GEOM=core | 29 boards: failed nets 4, places 118, deep 31, shorts 19 | 5 boards: failed nets 0, places 6, deep 0, shorts 0 |
