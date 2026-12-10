@@ -103,6 +103,10 @@ Known construction defects (core):
   through the corner 0.2 from the GND pad's: the path started inside that zone and looped round it,
   shorting GND): an end inside a foreign zone moves to the closest point of its copper at least w/2 deep
   and outside the zones (`free_end`). ftdi 19 / 20 / 14 -> 15 / 16 / 8; dev unchanged.
+- ~~Pad corners shared with another layer's pad ring are not obstacles~~ (s9 NET_51 on B.Cu under NET_49
+  on F.Cu, 0.004 apart: NET_51's corners lie on NET_49's ring, `owner` is the F.Cu pad, so no zones from
+  them and NET_179 passed at 0.107): `is_obstacle` and `obstacle_edges` take the group with copper on
+  the layer (`group_on`). Dev 85 / 8 / 3 -> 84 / 7 / 3 (s6, s9).
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

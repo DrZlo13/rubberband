@@ -1949,7 +1949,8 @@ pub(crate) fn is_obstacle(r: &Router, v: usize, l: usize) -> bool {
         Kind::Outline => true,
         Kind::Site => r.vias[v].is_some(),
         Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
-        Kind::Pad => m.owner[v].is_some_and(|o| m.groups[m.group_of[o]].iter().any(|&p| m.pads[p].on(l) && (on_ring(m.xy[v], &m.pads[p].ring) || crate::geom::in_ring(m.xy[v], &m.pads[p].ring)))),
+        // the group with copper on l: a point where rings of two groups on different layers meet belongs to both
+        Kind::Pad => m.groups[m.group_on(v, l)].iter().any(|&p| m.pads[p].on(l) && (on_ring(m.xy[v], &m.pads[p].ring) || crate::geom::in_ring(m.xy[v], &m.pads[p].ring))),
     }
 }
 
@@ -1961,7 +1962,7 @@ pub(crate) fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
     use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
     let m = &r.m;
     let on_ring = |p: Pt, ring: &[Pt]| (0..ring.len()).any(|k| crate::geom::seg_dist(p, ring[k], ring[(k + 1) % ring.len()]) < 1e-7);
-    let pads_of = |v: usize| m.owner[v].map(|o| m.groups[m.group_of[o]].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>()).unwrap_or_default();
+    let pads_of = |v: usize| if m.kind[v] == Kind::Pad { m.groups[m.group_on(v, l)].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>() } else { m.owner[v].map(|o| m.groups[m.group_of[o]].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>()).unwrap_or_default() };
     let vs: Vec<usize> = (0..m.xy.len()).filter(|&v| is_obstacle(r, v, l)).collect();
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> = ConstrainedDelaunayTriangulation::new();
     let mut h = HashMap::new();
