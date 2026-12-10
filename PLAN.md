@@ -94,6 +94,11 @@ Known construction defects (core):
   only in that end's own copper; removing a node is vetoed when the band and the bypass wind round it.
 - ~~Zones from widths without neck-down while the cut test used them~~ (the neck-down rounds of
   `inflate` started with it off): the core lays out with the cut test's widths.
+- ~~A path that clears a zone by passing its feature on the other side~~ (s9 NET_913 past the via
+  NET_40 ends at: squeezed between two zones, the path jumped over the via, 0.72 from it with a zone of
+  0.6, and crossed NET_40): penetration was the unsigned distance. Now a zone also counts as violated
+  when the band and the path over its stretch wind round the feature (`winds_round`, the same test as
+  the node-removal veto). Dev 88 / 11 / 5 -> 87 / 10 / 4 (s9 only).
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

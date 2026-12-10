@@ -768,6 +768,29 @@ fn point_at(pl: &[Pt], t: f64) -> Pt {
 }
 
 /// Signed angle the segment p→q subtends at c (counterclockwise positive).
+/// Whether the band over the stretch [ra, rb] (places along `bpts`, whose length is `total`) and the path
+/// `pl` laid over that stretch, closed into a loop, wind round `c`: the path passes `c` on the other side.
+fn winds_round(c: Pt, bpts: &[Pt], total: f64, ra: f64, rb: f64, pl: &[Pt]) -> bool {
+    let (ra, rb) = (ra.max(0.0), rb.min(total));
+    if rb <= ra || pl.len() < 2 {
+        return false;
+    }
+    let mut band = vec![point_at(bpts, ra)];
+    let mut acc = 0.0;
+    for w in bpts.windows(2) {
+        acc += dist(w[0], w[1]);
+        if acc > ra && acc < rb {
+            band.push(w[1]);
+        }
+    }
+    band.push(point_at(bpts, rb));
+    let mut wind: f64 = band.windows(2).map(|w| subtend(c, w[0], w[1])).sum();
+    wind += subtend(c, band[band.len() - 1], pl[pl.len() - 1]);
+    wind += pl.windows(2).rev().map(|w| subtend(c, w[1], w[0])).sum::<f64>();
+    wind += subtend(c, pl[0], band[0]);
+    wind.abs() > std::f64::consts::PI
+}
+
 fn subtend(c: Pt, p: Pt, q: Pt) -> f64 {
     let (u, v) = ([p[0] - c[0], p[1] - c[1]], [q[0] - c[0], q[1] - c[1]]);
     (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1])
@@ -962,25 +985,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             loop {
                 // removing a node may not change the homotopy: the band over the stretch between the
                 // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
-                let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| {
-                    let c = nodes[ik].c;
-                    let (ra, rb) = (ranks[ia].max(0.0), ranks[ib].min(total));
-                    if rb <= ra {
-                        return false;
-                    }
-                    let mut pl = vec![point_at(bpts, ra)];
-                    let mut acc = 0.0;
-                    for w in bpts.windows(2) {
-                        acc += dist(w[0], w[1]);
-                        if acc > ra && acc < rb {
-                            pl.push(w[1]);
-                        }
-                    }
-                    pl.push(point_at(bpts, rb));
-                    let (a1, b1) = (pl[0], pl[pl.len() - 1]);
-                    let wind: f64 = pl.windows(2).map(|w| subtend(c, w[0], w[1])).sum::<f64>() + subtend(c, b1, b) + subtend(c, b, a) + subtend(c, a, a1);
-                    wind.abs() > std::f64::consts::PI
-                };
+                let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| winds_round(nodes[ik].c, bpts, total, ranks[ia], ranks[ib], &[a, b]);
                 let (p, owner, k) = disk_path_keep(&nodes, &pin, &keep);
                 path = p;
                 kept = k;
@@ -996,15 +1001,25 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     let rr = nd.s.abs();
                     // only the part of the path over the stretch of the band this passage owns (by the places of
                     // the nodes along the band)
-                    let dmin = (0..path.len().saturating_sub(1))
+                    let over: Vec<usize> = (0..path.len().saturating_sub(1))
                         .filter(|&j| {
                             let (a, b) = (ranks[owner[j]], ranks[owner[j + 1]]);
                             if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
                         })
-                        .map(|j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1]))
-                        .fold(f64::INFINITY, f64::min);
-                    if dmin < rr - 1e-4 && worst.is_none_or(|w| rr - dmin > w.0) {
-                        worst = Some((rr - dmin, i));
+                        .collect();
+                    let dmin = over.iter().map(|&j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1])).fold(f64::INFINITY, f64::min);
+                    // the path may also clear the zone by passing the feature on the other side: the band and
+                    // the path over that stretch then wind round the feature (a change of homotopy, as deep as
+                    // the zone and the distance together)
+                    let pen = if dmin < rr - 1e-4 {
+                        rr - dmin
+                    } else if !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
+                        rr + dmin
+                    } else {
+                        0.0
+                    };
+                    if pen > 0.0 && worst.is_none_or(|w| pen > w.0) {
+                        worst = Some((pen, i));
                     }
                 }
                 let Some((pen, i)) = worst else { break };
@@ -1166,6 +1181,19 @@ mod grid_tests {
         assert!(runs_along([0.0, 0.0], [2.0, 0.0], [0.5, 0.0], [1.0, 0.0]));
         assert!(!runs_along([0.0, 0.0], [2.0, 0.0], [0.5, 0.1], [1.0, 0.1]));
         assert!(!runs_along([0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [2.0, 0.0]));
+    }
+
+    #[test]
+    fn path_past_a_feature_on_the_other_side() {
+        // the band runs straight along y = 0; a feature at (1, 0.5) above it
+        let band = [[0.0, 0.0], [2.0, 0.0]];
+        let c = [1.0, 0.5];
+        // a path bending down keeps the feature on the band's side: no change of homotopy
+        assert!(!winds_round(c, &band, 2.0, 0.0, 2.0, &[[0.0, 0.0], [1.0, -0.5], [2.0, 0.0]]));
+        // a path bending up over the feature passes it on the other side, however far from it
+        assert!(winds_round(c, &band, 2.0, 0.0, 2.0, &[[0.0, 0.0], [1.0, 2.0], [2.0, 0.0]]));
+        // a stretch that does not reach the feature's place sees nothing
+        assert!(!winds_round(c, &band, 2.0, 0.0, 0.2, &[[0.0, 0.0], [0.2, 0.0]]));
     }
 
     use super::*;
