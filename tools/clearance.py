@@ -27,14 +27,9 @@ from shapely.strtree import STRtree
 ARC_ERR = 0.005
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('board')
-    ap.add_argument('route')
-    ap.add_argument('--list', type=int, default=0)
-    a = ap.parse_args()
-    b = json.load(open(a.board))
-    r = json.load(open(a.route))
+def check(b, r):
+    """Violations of a routing: (worst per item pair {key: (distance, need, point, layer)}, edge
+    {net: (distance, point)}, edge clearance)."""
     if 'clr' not in b:
         sys.exit('the board has no clearance tables: re-export (export_board.py) or run kicad/dru.py board.json')
     c = b['clr']
@@ -103,11 +98,7 @@ def main():
                 key = tuple(sorted([(n, k), (n2, k2)]))
                 if key not in worst or d < worst[key][0]:
                     p = nearest_points(g, g2)[0]
-                    worst[key] = (d, need, (round(p.x, 3), round(p.y, 3)))
-    places = {tuple(sorted([k[0][0], k[1][0]])) for k in worst}
-    deep = sum(1 for v in worst.values() if v[0] < v[1] - 0.05 or v[0] == 0)  # a short is deep at any rule
-    shorts = sum(1 for v in worst.values() if v[0] == 0)
-    mn = min((v[0] for v in worst.values()), default=None)
+                    worst[key] = (d, need, (round(p.x, 3), round(p.y, 3)), l)
     # board edge: routed copper (pads are the board's) closer to the edge than edge_clearance or outside
     ec = b.get('rules', {}).get('edge_clearance', 0.0) or 0.0
     area = unary_union([Polygon(poly[0], poly[1:]) for poly in b['outline']])
@@ -122,6 +113,20 @@ def main():
         if d < ec - 1e-6 and (n not in edge or d < edge[n][0]):
             p = nearest_points(g, edge_line)[0]
             edge[n] = (d, (round(p.x, 3), round(p.y, 3)))
+    return worst, edge, ec
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('board')
+    ap.add_argument('route')
+    ap.add_argument('--list', type=int, default=0)
+    a = ap.parse_args()
+    worst, edge, ec = check(json.load(open(a.board)), json.load(open(a.route)))
+    places = {tuple(sorted([k[0][0], k[1][0]])) for k in worst}
+    deep = sum(1 for v in worst.values() if v[0] < v[1] - 0.05 or v[0] == 0)  # a short is deep at any rule
+    shorts = sum(1 for v in worst.values() if v[0] == 0)
+    mn = min((v[0] for v in worst.values()), default=None)
     edge_deep = sum(1 for v in edge.values() if v[0] < ec - 0.05)
     print(f"places {len(places)}, item pairs {len(worst)}, deep(>0.05) {deep}, shorts {shorts}, worst {mn}, "
           f"edge {len(edge)}, edge deep {edge_deep}")
