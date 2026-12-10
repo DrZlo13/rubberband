@@ -97,7 +97,11 @@ Known construction defects (core):
 - s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
   misses (reported as a band crossing).
 - ftdi-jtag-programmer: 19 places / 20 deep / 14 shorts under U2 (default: 23 / 4 / 0). Addition
-  cuts are all safe there, so it is construction; one run takes 15 minutes, not yet traced.
+  cuts are all safe there, so it is construction. Traced: a GND wire leaves the exposed pad through a
+  GND pin of the 0.5 mm row; the zones of the foreign pins either side (one with VPHY wrapped round
+  it, radius 0.95) overlap by 0.06 where the wire leaves its pin, yet no cut reports it. To check: the
+  cuts across that gap are blocked by the GND pin's own ring (a wire inside its own copper is not
+  seen by cuts through it), and `vclr_for` adds the pad's own trace bulge to the zone.
 - ~~s10: one wire (NET_1125) runs away, 13 places.~~ Zones whose half-cut ends at the wire's terminal
   turned it back; dropped (a wire ending at a cut end is not in its flow).
 
