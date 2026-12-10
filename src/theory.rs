@@ -415,18 +415,6 @@ impl Sketch {
 
     /// Does the open segment a-b of layer l pass through copper of a pad (other than at its ends) or
     /// leave the board.
-    /// Segment a→b comes within `eps` of the copper of a pad not in `skip`.
-    fn grazes(&self, r: &Router, l: usize, a: Pt, b: Pt, skip: &[usize], eps: f64) -> bool {
-        let sd = crate::geometry::seg_dist;
-        self.pads[l].along(a, b).into_iter().filter(|p| !skip.contains(p)).any(|p| {
-            let ring = &r.m.pads[p].ring;
-            (0..ring.len()).any(|k| {
-                let (c, d) = (ring[k], ring[(k + 1) % ring.len()]);
-                segs_cross(a, b, c, d) || sd(c, a, b).min(sd(d, a, b)).min(sd(a, c, d)).min(sd(b, c, d)) < eps
-            })
-        })
-    }
-
     fn blocked(&self, r: &Router, l: usize, a: Pt, b: Pt, skip: &[usize]) -> bool {
         let m = &r.m;
         for p in self.pads[l].along(a, b) {
@@ -736,10 +724,6 @@ fn subtend(c: Pt, p: Pt, q: Pt) -> f64 {
 }
 
 
-/// A half-cut passing another pad this close grazes it: bands wrap features at HAIR·(rank + 1), so a half-cut
-/// that close to a pad is an artefact of the zero-width sketch (room for some twenty stacked bands).
-const SHADOW: f64 = 20.0 * HAIR;
-
 /// Two minima of the distance from a feature to a band are separate passages when the band goes farther
 /// than this between them.
 const PASS_SEP: f64 = 0.1;
@@ -872,21 +856,14 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     if own(w) && !stack.iter().any(|&n| n != net) {
                         continue;
                     }
-                    // a half-cut grazing another pad is shadowed by it (Maley 1F): it is the cut to that pad (the cut
-                    // test's) and that pad's zone
-                    let mut skip = end_pads.clone();
-                    if m.kind[w] == Kind::Pad {
-                        skip.extend(m.groups[m.group_on(w, l)].iter().copied());
-                    }
-                    if sk.grazes(r, l, c, q, &skip, SHADOW) {
-                        continue;
-                    }
-                    // a zone may not swallow an end of the wire, if its passage reaches that end
+                    // a zone may not swallow an end of the wire, unless it is a zone of that end's own copper: the end
+                    // lies in it and is cut off from the passage by it
                     let mut rr = zone_radius(r, w, l, net, &stack, off);
-                    if lo == f64::NEG_INFINITY {
+                    let of_end = |v: usize| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[w] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
+                    if !of_end(run.v0) {
                         rr = rr.min(dist(c, p0) - 0.002);
                     }
-                    if hi == f64::INFINITY {
+                    if !of_end(run.v1) {
                         rr = rr.min(dist(c, p1) - 0.002);
                     }
                     if rr <= 1e-6 {
