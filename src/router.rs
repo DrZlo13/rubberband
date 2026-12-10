@@ -40,6 +40,21 @@ impl S {
     }
 }
 
+/// Places for a new crossing on an edge with crossings at `ks` (0..1 along it): the middle of each gap.
+fn gap_keys(mut ks: Vec<f64>, out: &mut Vec<f64>) {
+    out.clear();
+    ks.sort_by(f64::total_cmp);
+    // one place taken twice (two pieces of one net through the same point) is one place: the midpoint
+    // of a key with itself is that key, a foreign thread put there touches it and crosses unseen
+    ks.dedup();
+    let mut prev = 0.0;
+    for k in ks {
+        out.push((prev + k) / 2.0);
+        prev = k;
+    }
+    out.push((prev + 1.0) / 2.0);
+}
+
 fn key_f(k: u64) -> f64 {
     f64::from_bits(k)
 }
@@ -1599,15 +1614,7 @@ impl Router {
     }
 
     fn gaps(&self, l: usize, e: usize, out: &mut Vec<f64>) {
-        out.clear();
-        let mut ks: Vec<f64> = self.crossings[self.ie(l, e)].iter().map(|c| c.0).collect();
-        ks.sort_by(f64::total_cmp);
-        let mut prev = 0.0;
-        for k in ks {
-            out.push((prev + k) / 2.0);
-            prev = k;
-        }
-        out.push((prev + 1.0) / 2.0);
+        gap_keys(self.crossings[self.ie(l, e)].iter().map(|c| c.0).collect(), out);
     }
 
     fn crossing_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize) -> f64 {
@@ -2824,4 +2831,19 @@ fn seg_touches_ring(a: Pt, b: Pt, ring: &[Pt]) -> bool {
         let (c, d) = (ring[i], ring[(i + 1) % ring.len()]);
         cr(a, b, c) * cr(a, b, d) <= 0.0 && cr(c, d, a) * cr(c, d, b) <= 0.0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gap_keys_skip_a_doubly_taken_place() {
+        let mut out = Vec::new();
+        gap_keys(vec![0.5], &mut out);
+        assert_eq!(out, vec![0.25, 0.75]);
+        // two pieces of one net at 0.25: no gap at 0.25 itself
+        gap_keys(vec![0.25, 0.25], &mut out);
+        assert_eq!(out, vec![0.125, 0.625]);
+    }
 }

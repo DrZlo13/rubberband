@@ -115,8 +115,11 @@ Known construction defects (core):
   segment to its first turn, as one element in construction and in the cut test (needs the exit
   direction, known from the band); the bulge is then where the track really is, not round the pad.
   Days of work on the core (`disk_path` over non-disk elements); only worth it if fine pitch needs it.
-- s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
-  misses (reported as a band crossing).
+- ~~s9 NET_1074 / NET_924: both router paths pass the same point; a topology defect that `conflicts()`
+  misses (reported as a band crossing).~~ Two pieces of NET_924 crossed one edge at the same key; the
+  midpoint of that key with itself is the key, so the next free place offered there was NET_924's own
+  point, and a chord touching another one at an end does not count as crossing it. `gap_keys` takes a
+  doubly taken place once. Dev 87 / 10 / 4 -> 85 / 8 / 3 (s9 8 / 4 / 1 -> 6 / 2 / 0, no band crossings).
 - ftdi-jtag-programmer: 19 places / 20 deep / 14 shorts under U2 (default: 23 / 4 / 0). Addition
   cuts are all safe there, so it is construction. Traced: a GND wire leaves the exposed pad through a
   GND pin of the 0.5 mm row; the zones of the foreign pins either side (one with VPHY wrapped round
