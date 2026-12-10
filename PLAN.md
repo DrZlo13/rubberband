@@ -4,6 +4,78 @@ Work top to bottom; when an item is done, strike it through (`~~…~~`) in the s
 board first, the whole set (local test boards + `tools/cy_all.sh`)
 only after it succeeds.
 
+## Branch `theory`: a core that implements the theory, our additions on top
+
+Why. The router on `main` implements the theory only in part, and our additions (own copper, two
+widths, off-corridor circles) are woven into the cut count and the geometry, so a fix in one place
+reshuffles results elsewhere. The theory proves two things we do not get today:
+
+- **Routability** (Leiserson–Maley STOC85 Thm 2; Maley's thesis Thm 6c.1/6c.3, 8b.7; Gao et al.
+  SoCG88 Thm 1a): a sketch can be laid out iff every critical cut is safe, flow ≤ capacity.
+- **Construction** (Maley 5a–6c, 8b.8, Algorithm R; Gao88 Lemmas 1–4): given a safe sketch, the
+  layout follows from the topology, widths and spacings alone: a forbidden zone around every feature
+  (its radius from the content of the half-cut from the feature to the wire), each wire the shortest
+  path around the zones; the zones are disjoint, so wires never collide.
+
+So with a complete cut test and the proven construction there are no squeezes: every violation is
+either an unsafe cut (topology admitted too much) or a bug in the construction. `main` stays as it
+is (bug fixes only) and is the baseline: every step is compared with it on the full set.
+
+Decisions: Euclidean metric (arcs, as Gao88). Multi-terminal nets as Steiner trees with explicit
+branch points. No octilinear for now.
+
+### Layers
+
+0. **Kept from `main`:** board import, rules, KiCad export, `tools/clearance.py`, `quick.sh`,
+   `remote.sh`, placement.
+1. **Core (new), only what the theory proves, with its preconditions stated in the code:**
+   - Features per layer: points and convex polygons (a non-convex pad is split into convex pieces),
+     placed vias as points, the board outline. Each with a width/clearance.
+   - Sketch: a wire is a two-terminal path, stored as its reduced crossing sequence over a
+     triangulation of the features (immediate back-crossings cancel; Maley Prop 7a.8, Dayan TCS).
+   - Canonical form: the rubber band, shortest path through the corridor (funnel, Algorithm W).
+   - Cut test: critical cuts from each feature vertex to the closest point of every other feature
+     (sides and outline included), shadowed ones dropped (Maley 1F), dominated ones dropped (Yu–Dai
+     Cor 4); zero-flow cuts count (feature spacing). Flow = Σ width × entanglement, entanglement =
+     minimum crossings over the homotopy class; a wire ending at a cut end is not counted; repeated
+     necessary crossings count in full (Maley 4b, pp. 31–32, 114–120, 302–303). Output: unsafe cuts.
+   - Construction: forbidden zones from every feature near a wire by its half-cut content, the wire
+     the shortest path around them (Gao88; Maley 5a); arcs inscribed with the EPS band.
+   - Each piece with unit tests whose answer is known: hand-made sketches, figures from the papers.
+2. **Additions, each its own module with its model written down and a switch to turn it off:**
+   - Spacing per pair of rules (capacity = length, congestion = Σ s(e_i, e_{i+1}); Maley p. 307,
+     a conjecture there).
+   - Wire ends inside the own pad (extended terminals: the theory is not finished, Maley pp. 320–326;
+     our model: the end may lie anywhere in its copper, to be stated and justified).
+   - Neck-down: two widths along one wire (no paper covers it; one rule everywhere, PLAN 0a.3).
+   - Same-net pieces side by side sharing copper (stricter without it, so it is an optimisation).
+   - Pours, planes.
+3. **Search and negotiation** (not in the theory): PathFinder over the sketch, with the core's cut
+   test as the oracle instead of the truncated cut set; layer choice and vias as now.
+
+### Multi-terminal nets
+
+A net is a Steiner tree: each tree edge is a two-terminal wire of the core, each branch point a
+point terminal shared by three wires (a T-junction). The theory applies as is: point terminals are
+allowed, wires ending at a cut end are not counted, degenerate cuts of merged terminals are dropped
+(Maley pp. 310, 319). Two pieces of one net side by side count as two wires (stricter than needed,
+never wrong). Initial tree: a Steiner tree over the terminals (MST as a fallback). A branch point
+moves toward the Weber point of its three pieces without changing topology (UCSC-CRL-91-40);
+negotiation may reconnect a piece to another branch. Moving points change the triangulation: the
+hard part (SURF's moving points).
+
+### Steps
+
+1. Core cut test and construction fed by the topology of the current router (paths converted to
+   sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
+   Compare with `main`.
+2. Triage tool over the full set: each violation classed by the first layer that lies (unsafe cut /
+   construction / addition / runaway length).
+3. The core cut test as the negotiation oracle.
+4. Steiner trees with branch points.
+5. Additions one at a time, a full run before and after each.
+6. Bench history: one summary line per commit for the full set.
+
 ## 0. Finish current work
 
 - ~~Strict check (`tools/clearance.py`) and commit: thread ends, pad side capsules, fan > π,
