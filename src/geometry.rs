@@ -468,7 +468,7 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     match m.kind[v] {
         Kind::Center => 0.0,
         Kind::Pad => {
-            let g = m.group_of[m.owner[v].unwrap()];
+            let g = m.group_on(v, l);
             let on: Vec<_> = m.groups[g].iter().map(|&p| &m.pads[p]).filter(|p| p.on(l)).collect();
             if on.is_empty() {
                 // no pad on this layer: empty space (half clearance, see vertex_core)
@@ -502,7 +502,7 @@ fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     }
     let m = &r.m;
     let empty_pad = |v: usize| {
-        let g = m.group_of[m.owner[v].unwrap()];
+        let g = m.group_on(v, l);
         !m.groups[g].iter().any(|&p| m.pads[p].on(l))
     };
     match m.kind[v] {
@@ -742,11 +742,11 @@ fn nearest_on(c: Pt, pl: &[Pt]) -> (f64, Pt, usize, f64) {
 }
 
 /// Net of the vertex itself (pad, via): its traces at the vertex are part of the obstacle.
-fn vnet_of(r: &Router, v: usize) -> Option<usize> {
+fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
     let m = &r.m;
     match m.kind[v] {
         Kind::Pad | Kind::Center => {
-            let g = m.group_of[m.owner[v].unwrap()];
+            let g = m.group_on(v, l);
             m.groups[g].iter().find_map(|&p| m.pads[p].net)
         }
         Kind::Site => r.vias[v].map(|x| x as usize),
@@ -758,7 +758,7 @@ fn vnet_of(r: &Router, v: usize) -> Option<usize> {
 /// from the vertex outward; adjacent same-net ones share copper; own-net and vertex-net traces are
 /// not counted) with clearances, plus half width. Full stack (Gao et al.: rank on ray from vertex).
 fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>) -> f64 {
-    let vnet = vnet_of(r, v);
+    let vnet = vnet_of(r, v, l);
     let core0 = vertex_core(r, v, l, net);
     let wi = r.w_at(net, v);
     // own net in the stack takes space only if there is a foreign one beyond it (farther from vertex):
@@ -880,7 +880,7 @@ fn inflate_stack(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(
     type Spec = (usize, usize, usize, bool);
     let mut specs: Vec<Vec<Spec>> = Vec::with_capacity(runs.len());
     let mut inner: Vec<Vec<[(usize, Vec<usize>); 2]>> = Vec::with_capacity(runs.len());
-    let mine_of = |x: usize, end: usize| x == end || (m.owner[end].is_some() && m.owner[x].is_some_and(|o| m.group_of[o] == m.group_of[m.owner[end].unwrap()]));
+    let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
     for run in &runs {
         let (net, l) = (run.net, run.l);
         let mut spec: Vec<Spec> = Vec::new();
@@ -1040,7 +1040,7 @@ fn inflate_stack(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(
             let mut ghosts: Vec<(Nd, f64, f64, f64)> = Vec::new();
             let mut seen: std::collections::HashSet<usize> = Default::default();
             let between_of = |v: usize, c: Pt, q: Pt| -> Vec<(f64, usize)> {
-                let vnet = vnet_of(r, v);
+                let vnet = vnet_of(r, v, l);
                 let mut between: Vec<(f64, usize)> = Vec::new();
                 let (ka, kb) = (key([c[0].min(q[0]), c[1].min(q[1])]), key([c[0].max(q[0]), c[1].max(q[1])]));
                 let mut tested: std::collections::HashSet<(usize, usize)> = Default::default();
@@ -1306,7 +1306,7 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
     let m = &r.m;
     let runs = runs(r);
     let overdiag = std::env::var("RB_OVERDIAG").is_ok();
-    let mine0 = |x: usize, end: usize| x == end || (m.owner[end].is_some() && m.owner[x].is_some_and(|o| m.group_of[o] == m.group_of[m.owner[end].unwrap()]));
+    let mine0 = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
     let rub: Vec<Vec<Pt>> = runs
         .iter()
         .map(|run| {
@@ -1386,7 +1386,7 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
         vg.entry(key(m.xy[v])).or_default().push(v);
     }
     let cidx = r.chord_index();
-    let mine_of = |x: usize, end: usize| x == end || (m.owner[end].is_some() && m.owner[x].is_some_and(|o| m.group_of[o] == m.group_of[m.owner[end].unwrap()]));
+    let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
     let step: f64 = std::env::var("RB_CH_STEP").ok().and_then(|x| x.parse().ok()).unwrap_or(0.05);
     // a wall without obstacles; a stack is never wider. Empty points are no support: stacks from
     // obstacles reach far, 3 mm is too little (s9: neighbors came together flush)
@@ -1612,7 +1612,7 @@ fn inflate_channel(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], 
                     }
                     // ray from own pad through its own copper (to the trace end at the center): between
                     // own copper and own thread there is nothing
-                    if mine && m.owner[v].is_some_and(|o| m.groups[m.group_of[o]].iter().any(|&p| m.pads[p].on(l) && crate::geom::in_ring(lerp(c, q, 0.5), &m.pads[p].ring))) {
+                    if mine && m.owner[v].is_some() && m.groups[m.group_on(v, l)].iter().any(|&p| m.pads[p].on(l) && crate::geom::in_ring(lerp(c, q, 0.5), &m.pads[p].ring)) {
                         continue;
                     }
                     // empty point (via site without a via, no pad on the layer): neither an obstacle nor a

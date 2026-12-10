@@ -633,7 +633,7 @@ impl Router {
                 // an end that never becomes an obstacle on this layer (a pad vertex of
                 // another layer) is not needed by the cut; two via sites — only when close
                 let never = |w: usize| m.kind[w] == Kind::Pad && {
-                    let g = m.group_of[m.owner[w].unwrap()];
+                    let g = m.group_on(w, l);
                     !m.groups[g].iter().any(|&p| m.pads[p].on(l))
                 };
                 if never(u) {
@@ -1063,7 +1063,7 @@ impl Router {
         match self.m.kind[v] {
             Kind::Site => self.vias[v].is_none(),
             Kind::Pad => {
-                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                let g = self.m.group_on(v, l);
                 !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l))
             }
             Kind::Center => !self.m.pads[self.m.owner[v].unwrap()].on(l),
@@ -1300,7 +1300,7 @@ impl Router {
             Kind::Pad => {
                 // pad narrower than its own net's trace: the trace copper sticks out past its edges — neighbours
                 // need clearance from the protrusion too
-                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                let g = self.m.group_on(v, l);
                 // no pad on this layer — empty site
                 if !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l)) {
                     return 0.0;
@@ -1341,7 +1341,7 @@ impl Router {
         match self.m.kind[v] {
             Kind::Site | Kind::Center => 0.0,
             Kind::Pad => {
-                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                let g = self.m.group_on(v, l);
                 if self.m.groups[g].iter().any(|&p| self.m.pads[p].net.is_some() && self.m.pads[p].on(l)) {
                     0.0
                 } else {
@@ -1367,7 +1367,7 @@ impl Router {
                 None => 0.0,
             },
             Kind::Pad => {
-                let g = self.m.group_of[self.m.owner[v].unwrap()];
+                let g = self.m.group_on(v, l);
                 let on: Vec<_> = self.m.groups[g].iter().map(|&p| &self.m.pads[p]).filter(|p| p.on(l)).collect();
                 if on.is_empty() {
                     return 0.0;

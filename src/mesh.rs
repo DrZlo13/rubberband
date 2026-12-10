@@ -54,11 +54,16 @@ pub struct Mesh {
     pub kind: Vec<Kind>,
     /// pad of the vertex (Pad/Center)
     pub owner: Vec<Option<usize>>,
+    /// second pad of a ring vertex shared by two groups on different layers (rings crossing in plan:
+    /// an IC on one side over parts on the other); see [`Mesh::group_on`]
+    pub owner2: Vec<Option<usize>>,
     /// counterclockwise triangles in board coordinates
     pub tris: Vec<[usize; 3]>,
     /// pad of a triangle on a layer: tri_pad[t * nl + l] (see [`Mesh::pad_at`])
     pub tri_pad: Vec<Option<usize>>,
-    /// groups of overlapping pads (opposite board sides): one ring per group in the mesh
+    /// groups of pads overlapping on a shared layer (a through pad and SMD pads on it): one ring per
+    /// group in the mesh. Groups on different layers may overlap in plan: their rings are split at the
+    /// crossings and both are constraints
     pub groups: Vec<Vec<usize>>,
     pub group_of: Vec<usize>,
     pub edges: Vec<[usize; 2]>,
@@ -80,6 +85,20 @@ impl Mesh {
     pub fn verts_near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> impl Iterator<Item = usize> + '_ {
         let (cx0, cy0, cx1, cy1) = ((x0 / VGRID).floor() as i64, (y0 / VGRID).floor() as i64, (x1 / VGRID).floor() as i64, (y1 / VGRID).floor() as i64);
         (cx0..=cx1).flat_map(move |x| (cy0..=cy1).flat_map(move |y| self.vgrid.get(&(x, y)).into_iter().flatten().copied()))
+    }
+    /// Group of a pad vertex on layer l: of the owner whose group has copper on l (a vertex where rings
+    /// of two groups on different layers meet belongs to both), else the owner's group.
+    pub fn group_on(&self, v: usize, l: usize) -> usize {
+        let g = self.group_of[self.owner[v].unwrap()];
+        let on = |g: usize| self.groups[g].iter().any(|&p| self.pads[p].on(l));
+        match self.owner2[v] {
+            Some(o) if !on(g) && on(self.group_of[o]) => self.group_of[o],
+            _ => g,
+        }
+    }
+    /// Is pad vertex v on the ring of group g.
+    pub fn in_group(&self, v: usize, g: usize) -> bool {
+        self.owner[v].is_some_and(|o| self.group_of[o] == g) || self.owner2[v].is_some_and(|o| self.group_of[o] == g)
     }
     pub fn pad_at(&self, t: usize, l: usize) -> Option<usize> {
         self.tri_pad[t * self.layers.len() + l]
@@ -184,7 +203,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         });
         src.push(i);
     }
-    // overlapping or touching pads (top and bottom at the same spot) form one ring in the mesh
+    // pads overlapping or touching on a shared layer form one ring in the mesh
     let mut parent: Vec<usize> = (0..pads.len()).collect();
     fn root(p: &mut [usize], mut i: usize) -> usize {
         while p[i] != i {
@@ -204,7 +223,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             if ba[1] > bc[3] + 1e-3 || bc[1] > ba[3] + 1e-3 {
                 continue;
             }
-            if rings_overlap(&pads[a].ring, &pads[c].ring) || rings_dist(&pads[a].ring, &pads[c].ring) < 1e-3 {
+            if pads[a].layers & pads[c].layers != 0 && (rings_overlap(&pads[a].ring, &pads[c].ring) || rings_dist(&pads[a].ring, &pads[c].ring) < 1e-3) {
                 let (ra, rc) = (root(&mut parent, a), root(&mut parent, c));
                 parent[ra.max(rc)] = ra.min(rc);
             }
@@ -308,17 +327,44 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             *ring = with_feet(ring, &pts, PAD_FEET);
         }
     }
+    // rings of groups on different layers cross in plan: split both at the crossings, a shared point is
+    // one vertex (owned by both groups), so both rings stay constraints
+    split_crossing(&mut group_ring);
+    let mut owner2: Vec<Option<usize>> = vec![None; xy.len()];
+    let mut at: HashMap<(u64, u64), (usize, usize)> = HashMap::new();
+    let bits = |q: Pt| (q[0].to_bits(), q[1].to_bits());
     for (gi, g) in groups.iter().enumerate() {
-        rings.push(group_ring[gi].iter().map(|&q| add(&mut xy, q, Kind::Pad, Some(g[0]))).collect());
+        let mut r = Vec::with_capacity(group_ring[gi].len());
+        for &q in &group_ring[gi] {
+            let v = match at.get(&bits(q)) {
+                Some(&(v, g0)) => {
+                    if g0 != gi && owner2[v].is_none() {
+                        owner2[v] = Some(g[0]);
+                    }
+                    v
+                }
+                None => {
+                    let v = add(&mut xy, q, Kind::Pad, Some(g[0]));
+                    owner2.push(None);
+                    at.insert(bits(q), (v, gi));
+                    v
+                }
+            };
+            if r.last() != Some(&v) && r.first() != Some(&v) {
+                r.push(v);
+            }
+        }
+        rings.push(r);
     }
+    let taken = |xy: &[Pt], c: Pt| xy.iter().any(|&q| dist(q, c) < 0.02);
     for g in &groups {
         for &i in g {
             let p = &b.pads[src[i]];
             let ring = &pads[i].ring;
             let mut c = if in_ring(p.pos, ring) { p.pos } else { centroid(ring) };
-            // pad centers of a group must not coincide (top and bottom at the same spot)
+            // pad centers must not coincide with each other or with ring points (top and bottom at the same spot)
             let mut k = 0;
-            while g.iter().take_while(|&&j| j != i).any(|&j| dist(xy[pads[j].center], c) < 0.02) && k < 16 {
+            while taken(&xy, c) && k < 16 {
                 let a = k as f64 * std::f64::consts::FRAC_PI_4;
                 let d = 0.05 * (1 + k / 8) as f64;
                 let q = [c[0] + d * a.cos(), c[1] + d * a.sin()];
@@ -328,12 +374,14 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
                 k += 1;
             }
             pads[i].center = add(&mut xy, c, Kind::Center, Some(i));
+            owner2.push(None);
         }
     }
 
     // via sites go into the mesh after the centers (read earlier: they cast feet onto pad sides)
     for &q in &site_pts {
         add(&mut xy, q, Kind::Site, None);
+        owner2.push(None);
     }
 
     // constrained triangulation
@@ -378,15 +426,26 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for (ti, t) in tris.iter().enumerate() {
         let (p, q, r) = (xy[t[0]], xy[t[1]], xy[t[2]]);
         let c = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
-        // triangle inside a group ring; on a layer it belongs to the group's pad on that layer
-        // that covers it, else to any group pad on the layer (with margin), else it is free
-        let Some(g) = groups.iter().zip(&group_ring).position(|(_, gr)| {
-            let bb = bbox(gr);
-            c[0] >= bb[0] && c[0] <= bb[2] && c[1] >= bb[1] && c[1] <= bb[3] && in_ring(c, gr)
-        }) else { continue };
+        // triangle inside group rings (several: groups on different layers overlap in plan); on a layer
+        // it belongs to the pad of the group with copper there that covers it, else to any pad of that
+        // group on the layer (with margin), else it is free
+        let gs: Vec<usize> = group_ring
+            .iter()
+            .enumerate()
+            .filter(|(_, gr)| {
+                let bb = bbox(gr);
+                c[0] >= bb[0] && c[0] <= bb[2] && c[1] >= bb[1] && c[1] <= bb[3] && in_ring(c, gr)
+            })
+            .map(|x| x.0)
+            .collect();
         for l in 0..nl {
-            let on: Vec<usize> = groups[g].iter().copied().filter(|&i| pads[i].on(l)).collect();
-            tri_pad[ti * nl + l] = on.iter().copied().find(|&i| in_ring(c, &pads[i].ring)).or(on.first().copied());
+            for &g in &gs {
+                let on: Vec<usize> = groups[g].iter().copied().filter(|&i| pads[i].on(l)).collect();
+                if let Some(p) = on.iter().copied().find(|&i| in_ring(c, &pads[i].ring)).or(on.first().copied()) {
+                    tri_pad[ti * nl + l] = Some(p);
+                    break;
+                }
+            }
         }
     }
 
@@ -420,6 +479,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         xy,
         kind,
         owner,
+        owner2,
         tris,
         tri_pad,
         groups,
@@ -481,6 +541,89 @@ fn with_feet(ring: &[Pt], pts: &[Pt], maxd: f64) -> Vec<Pt> {
         }
     }
     out
+}
+
+/// Splits rings that cross each other (groups on different layers): crossing points and points of
+/// one ring lying on a side of another go into both, with identical coordinates.
+fn split_crossing(rings: &mut [Vec<Pt>]) {
+    const EPS: f64 = 1e-6;
+    let n = rings.len();
+    let bbs: Vec<[f64; 4]> = rings.iter().map(|r| bbox(r)).collect();
+    // insertions: (ring, side) -> (param along the side, point)
+    let mut ins: HashMap<(usize, usize), Vec<(f64, Pt)>> = HashMap::new();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &c| bbs[a][0].total_cmp(&bbs[c][0]));
+    let on_side = |p: Pt, a: Pt, c: Pt| -> Option<f64> {
+        let d = [c[0] - a[0], c[1] - a[1]];
+        let l2 = d[0] * d[0] + d[1] * d[1];
+        if l2 < 1e-18 {
+            return None;
+        }
+        let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2;
+        let f = [a[0] + t * d[0], a[1] + t * d[1]];
+        (t * l2.sqrt() > EPS && (1.0 - t) * l2.sqrt() > EPS && dist(p, f) < EPS).then_some(t)
+    };
+    for (k, &i) in order.iter().enumerate() {
+        for &j in &order[k + 1..] {
+            if bbs[j][0] > bbs[i][2] + EPS {
+                break;
+            }
+            if bbs[i][1] > bbs[j][3] + EPS || bbs[j][1] > bbs[i][3] + EPS {
+                continue;
+            }
+            let (ri, rj) = (&rings[i], &rings[j]);
+            for si in 0..ri.len() {
+                let (a, c) = (ri[si], ri[(si + 1) % ri.len()]);
+                for sj in 0..rj.len() {
+                    let (p, q) = (rj[sj], rj[(sj + 1) % rj.len()]);
+                    // a point of one ring on a side of the other
+                    if let Some(t) = on_side(p, a, c) {
+                        ins.entry((i, si)).or_default().push((t, p));
+                    }
+                    if let Some(t) = on_side(a, p, q) {
+                        ins.entry((j, sj)).or_default().push((t, a));
+                    }
+                    // a proper crossing
+                    let r = [c[0] - a[0], c[1] - a[1]];
+                    let s = [q[0] - p[0], q[1] - p[1]];
+                    let den = r[0] * s[1] - r[1] * s[0];
+                    if den.abs() < 1e-15 {
+                        continue;
+                    }
+                    let w = [p[0] - a[0], p[1] - a[1]];
+                    let t = (w[0] * s[1] - w[1] * s[0]) / den;
+                    let u = (w[0] * r[1] - w[1] * r[0]) / den;
+                    let (li, lj) = (dist(a, c), dist(p, q));
+                    if t * li > EPS && (1.0 - t) * li > EPS && u * lj > EPS && (1.0 - u) * lj > EPS {
+                        let x = [a[0] + t * r[0], a[1] + t * r[1]];
+                        ins.entry((i, si)).or_default().push((t, x));
+                        ins.entry((j, sj)).or_default().push((u, x));
+                    }
+                }
+            }
+        }
+    }
+    if ins.is_empty() {
+        return;
+    }
+    for (ri, r) in rings.iter_mut().enumerate() {
+        if !(0..r.len()).any(|s| ins.contains_key(&(ri, s))) {
+            continue;
+        }
+        let mut out = Vec::with_capacity(r.len() + 4);
+        for s in 0..r.len() {
+            out.push(r[s]);
+            if let Some(v) = ins.get_mut(&(ri, s)) {
+                v.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for &(_, x) in v.iter() {
+                    if out.last().is_none_or(|&l: &Pt| dist(l, x) > EPS) && dist(x, r[(s + 1) % r.len()]) > EPS {
+                        out.push(x);
+                    }
+                }
+            }
+        }
+        *r = out;
+    }
 }
 
 fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
