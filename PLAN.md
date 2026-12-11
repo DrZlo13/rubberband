@@ -147,6 +147,10 @@ Known construction defects (core):
   of the exposed pad have back rings inside the front square, the group ring; on the back they were bare
   centres, a track passed 0.025 from a ring): such a pad gets its own ring where no other pad of the group
   covers it. Old grid unchanged; new grid dev 89 / 6 / 4 -> 88 / 5 / 4.
+- Via sites by the board's rules (f334b7e): a site keeps the largest via clear of pads by their clearance
+  or the hole clearance, and of the edge; a quarter-step grid fills free spots near pads. Full run: failed
+  nets 4 -> 0, places 104 -> 117, deep 19 -> 18, shorts 10 -> 12 (astable +2 shorts: the router's
+  crossings; ftdi 16 -> 13 deep). The new places are shallow construction on fine pitch (s8, s5, s9).
 - astable (Topola test, 5.8 x 7.3 mm, overlapping parts on both sides): the router's negotiation ends
   with crossings (old grid: 4 nets unrouted for lack of sites; new grid: all routed, 4 crossings; a
   0.5 mm step does not help). Triage now names such places `crossing`. A negotiation topic, left for later.
