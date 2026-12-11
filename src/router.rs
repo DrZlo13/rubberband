@@ -2317,7 +2317,7 @@ impl Router {
             }
             total += done;
             if std::env::var("RB_DEBUG_STRAIGHT").is_ok() {
-                eprintln!("straighten pass {_pass}: {done} flips, rubber {:.1}", crate::geometry::rubber(self).iter().map(|x| x.2.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum::<f64>());
+                eprintln!("straighten pass {_pass}: {done} flips, rubber {:.1}", crate::theory::Sketch::new(self).bands.iter().map(|b| b.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum::<f64>());
             }
             if done == 0 {
                 break;

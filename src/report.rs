@@ -13,10 +13,11 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
     let pour_len: f64 = (0..r.pour.len()).filter(|&n| r.pour[n]).map(|n| r.net_length(n)).sum();
     let wires: Vec<_> = r.sketch().into_iter().map(|(n, l, pts)| json!({
         "net": m.net_names[n], "layer": m.layers[l], "width": r.width[n], "pts": pts})).collect();
-    let rb = crate::geometry::rubber(r);
-    let rubber_len = crate::geometry::length(&rb);
-    let rubber: Vec<_> = rb.into_iter().map(|(n, l, pts)| json!({
-        "net": m.net_names[n], "layer": m.layers[l], "width": r.width[n], "pts": pts})).collect();
+    // the sketch's hairline rubber bands: what the cut test and construction work on
+    let sk = crate::theory::Sketch::new(r);
+    let rubber_len: f64 = sk.bands.iter().map(|b| b.pts.windows(2).map(|w| crate::geom::dist(w[0], w[1])).sum::<f64>()).sum();
+    let rubber: Vec<_> = sk.bands.iter().map(|b| json!({
+        "net": m.net_names[b.net], "layer": m.layers[b.l], "width": r.width[b.net], "pts": b.pts})).collect();
     let (tr, ist) = crate::theory::inflate_core(r);
     // the cut test of the theory on the topology (skip with RB_NOCHECK)
     if let (Ok(ns), Ok(pt)) = (std::env::var("RB_DEBUG_PATHS"), std::env::var("RB_DEBUG_PT")) {
@@ -34,7 +35,6 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
             }
         }
     }
-    let sk = crate::theory::Sketch::new(r);
     let cr = if std::env::var("RB_NOCHECK").is_ok() { crate::theory::CutReport::default() } else { crate::theory::check(r, &sk) };
     if std::env::var("RB_DEBUG_BANDS").is_ok() {
         for (l, p, a, b) in &cr.band_crossings {

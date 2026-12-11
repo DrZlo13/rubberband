@@ -24,15 +24,6 @@ fn cross(o: Pt, a: Pt, b: Pt) -> f64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
 
-/// Shortest path from `start` to `end` through portals `portals` (left, right end along travel).
-pub fn funnel(start: Pt, portals: &[(Pt, Pt)], end: Pt) -> Vec<Pt> {
-    let mut ps: Vec<(Pt, Pt)> = Vec::with_capacity(portals.len() + 2);
-    ps.push((start, start));
-    ps.extend_from_slice(portals);
-    ps.push((end, end));
-    funnel_idx(&ps).into_iter().map(|(i, side)| if side == 0 { ps[i].0 } else { ps[i].1 }).collect()
-}
-
 /// Funnel over portals `ps` (first and last are points): path corners as (portal index, 0 = left end,
 /// 1 = right), including start and end.
 pub(crate) fn funnel_idx(ps: &[(Pt, Pt)]) -> Vec<(usize, u8)> {
@@ -82,13 +73,12 @@ pub(crate) fn funnel_idx(ps: &[(Pt, Pt)]) -> Vec<(usize, u8)> {
     out
 }
 
-/// Trace section on one layer: from vertex v0 through edges (edge, key, triangle) to v1.
+/// Trace section on one layer: from vertex v0 through mesh edges to v1.
 pub(crate) struct Run {
     pub(crate) net: usize,
     pub(crate) l: usize,
     pub(crate) v0: usize,
     pub(crate) v1: usize,
-    edges: Vec<(usize, f64, usize)>,
     /// net path and path window k0..k1 (states k0..=k1), for topology pass chords
     pi: usize,
     k0: usize,
@@ -105,23 +95,16 @@ pub(crate) fn runs(r: &Router) -> Vec<Run> {
                     k += 1;
                     continue;
                 };
-                let mut edges = Vec::new();
                 let mut j = k + 1;
-                while j < st.len() {
-                    match st[j] {
-                        S::E { e, key, t, .. } => {
-                            edges.push((e as usize, f64::from_bits(key), t as usize));
-                            j += 1;
-                        }
-                        S::V { .. } => break,
-                    }
+                while j < st.len() && matches!(st[j], S::E { .. }) {
+                    j += 1;
                 }
                 if j >= st.len() {
                     break;
                 }
                 let S::V { l: l2, v: v2, .. } = st[j] else { unreachable!() };
-                if l2 == l && (v2 != v || !edges.is_empty()) {
-                    out.push(Run { net, l: l as usize, v0: v as usize, v1: v2 as usize, edges, pi, k0: k, k1: j });
+                if l2 == l && (v2 != v || j > k + 1) {
+                    out.push(Run { net, l: l as usize, v0: v as usize, v1: v2 as usize, pi, k0: k, k1: j });
                 }
                 k = j;
             }
@@ -141,33 +124,6 @@ pub(crate) fn portal_sides(r: &Router, e: usize, t: usize) -> (usize, usize) {
     } else {
         (b, a)
     }
-}
-
-/// Rubber threads of all traces (zero width): (net, layer, polyline).
-pub fn rubber(r: &Router) -> Vec<(usize, usize, Vec<Pt>)> {
-    let m = &r.m;
-    let check = cfg!(debug_assertions) || std::env::var("RB_CHECK").is_ok();
-    runs(r)
-        .into_iter()
-        .map(|run| {
-            let portals: Vec<(Pt, Pt)> = run
-                .edges
-                .iter()
-                .map(|&(e, _, t)| {
-                    let (a, b) = portal_sides(r, e, t);
-                    (m.xy[a], m.xy[b])
-                })
-                .collect();
-            let pts = funnel(m.xy[run.v0], &portals, m.xy[run.v1]);
-            if check {
-                let bad = portals.iter().filter(|&&(a, b)| !pts.windows(2).any(|w| touches(w[0], w[1], a, b))).count();
-                if bad > 0 {
-                    eprintln!("rubber: net {} layer {}: {bad} of {} portals missed", m.net_names[run.net], run.l, portals.len());
-                }
-            }
-            (run.net, run.l, pts)
-        })
-        .collect()
 }
 
 /// Path node: circle with center c and signed radius s (+: circle left of travel, path wraps it
@@ -579,10 +535,6 @@ fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
     let sc = (q[0] - p[0]).hypot(q[1] - p[1]).max(1e-12);
     let sa = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-12);
     d1 * d2 <= eps * sc * sc && d3 * d4 <= eps * sa * sa
-}
-
-pub fn length(w: &[(usize, usize, Vec<Pt>)]) -> f64 {
-    w.iter().map(|(_, _, p)| p.windows(2).map(|s| dist(s[0], s[1])).sum::<f64>()).sum()
 }
 
 /// Point of a polyline nearest to c: (distance, point, segment index, path length to the point).

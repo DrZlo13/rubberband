@@ -108,9 +108,9 @@ hard part (SURF's moving points).
    - ~~Decided~~: `RB_ORACLE=0` (negotiation without the cut-test oracle) removed; `RB_HIST_UNIT`,
      `RB_SITE_PAIR`, `RB_CUT_R` are constants (`HIST_UNIT`, `CUT_R` shared with the core,
      `ORACLE_ROUNDS`); `RB_NOSTRAIGHT` removed (straightening always runs).
-   - The route JSON's `rubber` is the plain funnel (`geometry::rubber`), not the sketch's bands: on
+   - ~~Done~~: the route JSON's `rubber` was the plain funnel (`geometry::rubber`), not the sketch's bands: on
      5x5 they differed at a via. Write the sketch's bands there, so triage (runaway) and pictures look
-     at what construction used.
+     at what construction used. Now the sketch's bands; the plain funnel (`rubber`, `funnel`) is gone.
    Then dev, a full run (must stay 0 / 106 / 18 / 12 public), fast-forward `main`, push with the tag.
 
 Known construction defects (core):
