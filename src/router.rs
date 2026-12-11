@@ -2103,8 +2103,39 @@ impl Router {
         }
         self.straighten(log);
         self.oracle(&mut failed, log);
+        self.drop_crossing(&mut failed, log);
         self.failed = failed.clone();
         failed
+    }
+
+    /// Crossings the negotiation could not resolve: no geometry separates two crossing wires, so such a
+    /// topology is not a routing. Of the nets still crossing, the one in most crossings (then the shorter)
+    /// is ripped up and reported failed, until none cross (as Freerouting leaves a connection unrouted
+    /// rather than shorting it).
+    fn drop_crossing(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        loop {
+            let mut cnt: HashMap<usize, usize> = HashMap::default();
+            for cs in &self.chords {
+                for a in 0..cs.len() {
+                    for b in a + 1..cs.len() {
+                        if cs[a].0 != cs[b].0 && chords_cross(cs[a].1, cs[a].2, cs[b].1, cs[b].2) {
+                            *cnt.entry(cs[a].0 as usize).or_default() += 1;
+                            *cnt.entry(cs[b].0 as usize).or_default() += 1;
+                        }
+                    }
+                }
+            }
+            let Some(net) = cnt
+                .iter()
+                .max_by(|x, y| x.1.cmp(y.1).then(self.net_length(*y.0).total_cmp(&self.net_length(*x.0))).then(y.0.cmp(x.0)))
+                .map(|x| *x.0)
+            else {
+                break;
+            };
+            log(&format!("unresolved crossings: {} ripped up ({} crossings)", self.m.net_names[net], cnt[&net]));
+            self.ripup(net);
+            failed.insert(net);
+        }
     }
 
     /// The theory's cut test as the oracle of negotiation: cuts whose content does not fit (with our
