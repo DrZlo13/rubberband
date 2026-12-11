@@ -40,8 +40,9 @@ use crate::router::{Router, EPS};
 const CELL: f64 = 0.5;
 /// Longest cut tested, mm (as the router's RB_CUT_R).
 const CUT_R: f64 = 5.0;
-/// Features farther than this from a band get no zone for it, mm.
-const REACH: f64 = 3.0;
+/// Features farther than this from a band get no zone for it, mm: as far as the cut test looks (a deep stack
+/// between a feature and a band — seven nets on a 0.4 mm pitch — needs a zone wider than 3 mm).
+const REACH: f64 = CUT_R;
 
 fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
