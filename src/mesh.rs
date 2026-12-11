@@ -297,15 +297,36 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for g in &groups {
         group_ring.push(if g.len() == 1 { pads[g[0]].ring.clone() } else { union_rings(g.iter().map(|&i| &pads[i].ring)) });
     }
+    // a pad inside its group's outline, on a layer where no other pad of the group covers it (thermal vias in
+    // an exposed pad: their rings on the back lie inside the front square), gets its own ring too: else on that
+    // layer it is a bare center, a point with no size for cuts and zones
+    let ng = groups.len();
+    let mut ring_pad: Vec<Option<usize>> = vec![None; ng];
+    for (gi, g) in groups.iter().enumerate() {
+        if g.len() < 2 {
+            continue;
+        }
+        for &i in g {
+            let gr = &group_ring[gi];
+            let hidden = pads[i].ring.iter().all(|&q| in_ring(q, gr) && ring_dist(q, gr) > 1e-3);
+            let bare = (0..layers.len()).any(|l| pads[i].on(l) && !g.iter().any(|&j| j != i && pads[j].on(l) && pads[i].ring.iter().all(|&q| in_ring(q, &pads[j].ring))));
+            if hidden && bare {
+                group_ring.push(pads[i].ring.clone());
+                ring_pad.push(Some(i));
+            }
+        }
+    }
+    // group of each ring (group rings first, then the hidden pads' rings)
+    let ring_group: Vec<usize> = (0..group_ring.len()).map(|k| if k < ng { k } else { group_of[ring_pad[k].unwrap()] }).collect();
     // pad sides get more than corners: perpendicular feet from vertices of neighboring pads (as
     // on the board edge). The point of a square pad nearest a neighbor's corner is the middle of
     // a side; without a vertex there, vertex-to-vertex cuts are longer than the true clearance,
     // and the topology lets a trace into a gap it does not fit (Leiserson–Maley: point obstacles)
     let feet_grid: HashMap<(i64, i64), Vec<(usize, Pt)>> = {
         let mut g: HashMap<(i64, i64), Vec<(usize, Pt)>> = HashMap::new();
-        for (gi, r) in group_ring.iter().enumerate() {
+        for (k, r) in group_ring.iter().enumerate() {
             for &q in r {
-                g.entry(((q[0] / PAD_FEET).floor() as i64, (q[1] / PAD_FEET).floor() as i64)).or_default().push((gi, q));
+                g.entry(((q[0] / PAD_FEET).floor() as i64, (q[1] / PAD_FEET).floor() as i64)).or_default().push((ring_group[k], q));
             }
         }
         // and from via sites: a via next to a pad side is the same case
@@ -314,7 +335,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         }
         g
     };
-    for (gi, ring) in group_ring.iter_mut().enumerate() {
+    for (k, ring) in group_ring.iter_mut().enumerate() {
+        let gi = ring_group[k];
         let bb = bbox(ring);
         let (x0, y0, x1, y1) = (((bb[0] - PAD_FEET) / PAD_FEET).floor() as i64, ((bb[1] - PAD_FEET) / PAD_FEET).floor() as i64, ((bb[2] + PAD_FEET) / PAD_FEET).floor() as i64, ((bb[3] + PAD_FEET) / PAD_FEET).floor() as i64);
         let pts: Vec<Pt> = (x0..=x1)
@@ -333,18 +355,21 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let mut owner2: Vec<Option<usize>> = vec![None; xy.len()];
     let mut at: HashMap<(u64, u64), (usize, usize)> = HashMap::new();
     let bits = |q: Pt| (q[0].to_bits(), q[1].to_bits());
-    for (gi, g) in groups.iter().enumerate() {
-        let mut r = Vec::with_capacity(group_ring[gi].len());
-        for &q in &group_ring[gi] {
+    for (k, ring) in group_ring.iter().enumerate() {
+        let gi = ring_group[k];
+        // a vertex belongs to the group's first pad, or to the hidden pad whose ring it is
+        let own = ring_pad[k].unwrap_or(groups[gi][0]);
+        let mut r = Vec::with_capacity(ring.len());
+        for &q in ring {
             let v = match at.get(&bits(q)) {
                 Some(&(v, g0)) => {
                     if g0 != gi && owner2[v].is_none() {
-                        owner2[v] = Some(g[0]);
+                        owner2[v] = Some(own);
                     }
                     v
                 }
                 None => {
-                    let v = add(&mut xy, q, Kind::Pad, Some(g[0]));
+                    let v = add(&mut xy, q, Kind::Pad, Some(own));
                     owner2.push(None);
                     at.insert(bits(q), (v, gi));
                     v
@@ -356,6 +381,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         }
         rings.push(r);
     }
+    group_ring.truncate(ng);
     let taken = |xy: &[Pt], c: Pt| xy.iter().any(|&q| dist(q, c) < 0.02);
     for g in &groups {
         for &i in g {
