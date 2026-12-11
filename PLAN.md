@@ -49,8 +49,8 @@ end not counted, Maley pp. 310, 319).
 1. **Dead `pub` code the compiler does not flag**: `Router::ray_stack` has no caller (only a doc
    comment), so `ray_xs` and `edge_stack` under it are dead too; sweep the other `pub` items with one
    or no caller.
-2. **ftdi-jtag-programmer under U2**: 13 places, 13 deep, 8 shorts, all construction (addition cuts are
-   safe). Traced: a GND wire leaves the exposed pad through a GND pin of the 0.5 mm row; the zones of the
+2. **ftdi-jtag-programmer under U2**: 9 places, 4 deep, 2 shorts and 2 nets dropped over unsafe cuts
+   (36ec339; before 13 / 13 / 8). The remaining places are construction. Traced: a GND wire leaves the exposed pad through a GND pin of the 0.5 mm row; the zones of the
    foreign pins either side (one with VPHY wrapped round it, radius 0.95) overlap by 0.06 where the wire
    leaves its pin, yet no cut reports it. To check: the cuts across that gap are blocked by the GND pin's
    own ring (a wire inside its own copper is not seen by cuts through it), and `vclr_for` adds the pad's
