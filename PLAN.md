@@ -78,11 +78,11 @@ hard part (SURF's moving points).
    (below).
 2. ~~Triage tool over the full set~~ `tools/triage.py`. Core on the public boards: construction
    124 places (26 deep), addition 16 (10), topology 10 (1), runaway 13 (12, one wire on s10).
-3. ~~The core cut test as the negotiation oracle~~ `RB_ORACLE=rounds`: after negotiation, unsafe cuts
+3. ~~The core cut test as the negotiation oracle~~ (`ORACLE_ROUNDS`): after negotiation, unsafe cuts
    raise the history of the triangles along them and their nets are renegotiated, the best state kept.
    Dev set 98/12/6 → 97/12/7 (s7 cleared). Full run (c584647): 126/35/22 vs 125/33/20 without it, so it
    stayed opt-in. After the construction fixes it is better on every board: 113/21/11 → 106/19/10 (s7
-   cleared, s10, astable, 5x5_1206_led_matrix), so it is on by default (`RB_ORACLE=0` turns it off).
+   cleared, s10, astable, 5x5_1206_led_matrix), so it is on by default (the switch to turn it off is gone).
    Stopping when a round does not better the state saved no time (ftdi's rounds are cheap) and lost
    5x5_1206_led_matrix, where the history of two rounds clears the cut in the third.
 4. Steiner trees with branch points. Tree growth already branches at any tree vertex (pads, vias,
@@ -96,7 +96,7 @@ hard part (SURF's moving points).
 6. ~~Bench history~~ `tools/history.sh` → BENCH.md (local boards as counts only).
 7. Theory into `main` (the old `main` is tag `pre-theory`, a17f95b). Before the fast-forward, no dead
    code: what the default run never executes goes, measurement switches stay. Found (2026-12-11):
-   - Remove: `inflate_tan` and `inflate_channel` with `RB_GEOM` (the two previous geometries);
+   - ~~Remove~~ (9c4be52): `inflate_tan` and `inflate_channel` with `RB_GEOM` (the two previous geometries);
      `tan_runs`'s full-width mode (`hair = false`: circles of stack radii; only `inflate_tan` used it)
      with its `RB_REACH`, `RB_CH_STEP`, ghosts and squeeze bookkeeping if nothing else needs them; the
      neck-down retry loop in `inflate()` and `RB_NECK` (skipped under the core); `RB_OVERDIAG`
@@ -105,8 +105,9 @@ hard part (SURF's moving points).
      `RB_PIN_NECK` (neck-down to the pad at fine-pitch pins, `any` below the board minimum as
      Freerouting does on s8: a real mode, off by default because it changes the board's rules);
      `RB_DEBUG_*`, `RB_CHECK`.
-   - To decide: `RB_ORACLE=0` (negotiation without the cut-test oracle); `RB_HIST_UNIT`,
-     `RB_SITE_PAIR`, `RB_CUT_R`, `RB_NOSTRAIGHT` (router tuning: constants, or keep as switches).
+   - ~~Decided~~: `RB_ORACLE=0` (negotiation without the cut-test oracle) removed; `RB_HIST_UNIT`,
+     `RB_SITE_PAIR`, `RB_CUT_R` are constants (`HIST_UNIT`, `CUT_R` shared with the core,
+     `ORACLE_ROUNDS`); `RB_NOSTRAIGHT` removed (straightening always runs).
    - The route JSON's `rubber` is the plain funnel (`geometry::rubber`), not the sketch's bands: on
      5x5 they differed at a via. Write the sketch's bands there, so triage (runaway) and pictures look
      at what construction used.
@@ -299,7 +300,7 @@ Feedback into topology would have hidden them: look at each remaining squeeze fi
 
 ## 2. Router: remaining patches
 
-- Cuts on demand instead of the 5 mm cutoff (`RB_CUT_R`).
+- Cuts on demand instead of the 5 mm cutoff (`CUT_R`).
 - Straightening: batched flips instead of requiring "the innermost one", prove termination;
   remove pass limits.
 - `wrapped_by_other`: check whether it is needed with cuts.

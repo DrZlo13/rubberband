@@ -34,12 +34,10 @@ use crate::board::Pt;
 use crate::geom::{dist, in_ring};
 use crate::geometry::{disk_path_keep, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
-use crate::router::{Router, EPS};
+use crate::router::{Router, CUT_R, EPS};
 
 /// Grid cell for band segments and pads, mm.
 const CELL: f64 = 0.5;
-/// Longest cut tested, mm (as the router's RB_CUT_R).
-const CUT_R: f64 = 5.0;
 /// Features farther than this from a band get no zone for it, mm: as far as the cut test looks (a deep stack
 /// between a feature and a band — seven nets on a 0.4 mm pitch — needs a zone wider than 3 mm).
 const REACH: f64 = CUT_R;

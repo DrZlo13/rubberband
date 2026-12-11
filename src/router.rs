@@ -177,11 +177,13 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
     }
 }
 
-/// Cost of one unit of cut history, mm of path (RB_HIST_UNIT, default 1).
-fn hist_unit() -> f64 {
-    static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *F.get_or_init(|| std::env::var("RB_HIST_UNIT").ok().and_then(|x| x.parse().ok()).unwrap_or(1.0))
-}
+/// Cost of one unit of cut history, mm of path.
+const HIST_UNIT: f64 = 1.0;
+/// Longest cut tested, mm: between potential obstacles, and between two via sites (both must be
+/// occupied for it to matter).
+pub(crate) const CUT_R: f64 = 5.0;
+/// Rounds of the cut-test oracle after negotiation.
+const ORACLE_ROUNDS: usize = 3;
 
 fn dot2(o: Pt, p: Pt, q: Pt) -> f64 {
     (p[0] - o[0]) * (q[0] - o[0]) + (p[1] - o[1]) * (q[1] - o[1])
@@ -467,7 +469,7 @@ impl Router {
         r
     }
 
-    /// Critical cuts between potential obstacles of each layer, no longer than RB_CUT_R (5 mm);
+    /// Critical cuts between potential obstacles of each layer, no longer than CUT_R (5 mm);
     /// cuts pass straight through empty points on the line. Cut uv is not needed if cuts uw and wv cover it, via a vertex w
     /// of its corridor: everything crossing uv crosses uw or wv, and the stack of uv equals their sum plus
     /// one clearance — so with |uw| + |wv| − 2·core(w) + CLR ≤ |uv|, safety of uw and wv implies
@@ -622,15 +624,14 @@ impl Router {
 
     fn build_cuts(&mut self) {
         use rayon::prelude::*;
-        // a cut between two via sites — no longer than this (both must be occupied)
-        let site_pair: f64 = std::env::var("RB_SITE_PAIR").ok().and_then(|x| x.parse().ok()).unwrap_or(5.0);
+        let site_pair = CUT_R;
         let m = self.m.clone();
         let (nl, nt, nv) = (self.nl, m.tris.len(), m.xy.len());
         let this = &*self;
         let maxw = self.width.iter().copied().fold(0.0, f64::max);
-        // cuts by distance (mm, RB_CUT_R) between potential obstacles — not by the number of
-        // triangles: through a grid of empty sites a cut is longer than any number of steps
-        let rcut: f64 = std::env::var("RB_CUT_R").ok().and_then(|x| x.parse().ok()).unwrap_or(5.0);
+        // cuts by distance (CUT_R) between potential obstacles — not by the number of triangles: through
+        // a grid of empty sites a cut is longer than any number of steps
+        let rcut = CUT_R;
         let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
         for v in 0..nv {
             if m.kind[v] != Kind::Center {
@@ -1222,7 +1223,7 @@ impl Router {
             if self.hist_c[ci] > 0.0 {
                 if let Some(&(_, cin, cout)) = c.steps.iter().find(|s| s.0 as usize == t) {
                     if chords_cross(c1, c2, cin, cout) {
-                        hist += self.hist_c[ci] * hist_unit();
+                        hist += self.hist_c[ci] * HIST_UNIT;
                     }
                 }
             }
@@ -1713,7 +1714,7 @@ impl Router {
             let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
             let he = self.hist_e[self.ie(l, e)];
             // edge history as an additive term (PathFinder), as for cuts
-            let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * hist_unit() };
+            let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * HIST_UNIT };
             let c1 = self.coord_edge(t, e, key);
             out.push((
                 S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
@@ -2108,13 +2109,10 @@ impl Router {
 
     /// The theory's cut test as the oracle of negotiation: cuts whose content does not fit (with our
     /// additions) raise the history of the mesh edges they cross, their nets are rerouted, and the
-    /// negotiation goes on (RB_ORACLE = rounds, default 3; 0 turns it off). The best state is kept. A round
+    /// negotiation goes on (ORACLE_ROUNDS rounds). The best state is kept. A round
     /// that does not better the state still counts: the history it raised can clear the cut in the next.
     fn oracle(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
-        let rounds: usize = std::env::var("RB_ORACLE").ok().and_then(|x| x.parse().ok()).unwrap_or(3);
-        if rounds == 0 {
-            return;
-        }
+        let rounds = ORACLE_ROUNDS;
         let mut best: Option<((usize, usize, usize, usize), Snapshot, HashSet<usize>)> = None;
         for round in 0..=rounds {
             let sk = crate::theory::Sketch::new(self);
@@ -2215,22 +2213,20 @@ impl Router {
 
     /// Straightening after negotiation: flips through empty points and backtracks removed.
     fn straighten(&mut self, log: &mut dyn FnMut(&str)) {
-        if std::env::var("RB_NOSTRAIGHT").is_err() {
-            let mut n = self.straighten_empty();
-            // a backtrack (out through an edge and straight back) wraps nothing; removing it may expose
-            // more empty bends
-            while self.reduce_backtracks() > 0 {
-                n += self.straighten_empty();
-            }
-            if std::env::var("RB_CHECK").is_ok() {
-                self.check_paths();
-            }
-            if let Ok(n) = std::env::var("RB_DUMP_NET") {
-                self.dump_net(&n);
-            }
-            let c = self.conflicts();
-            log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
+        let mut n = self.straighten_empty();
+        // a backtrack (out through an edge and straight back) wraps nothing; removing it may expose
+        // more empty bends
+        while self.reduce_backtracks() > 0 {
+            n += self.straighten_empty();
         }
+        if std::env::var("RB_CHECK").is_ok() {
+            self.check_paths();
+        }
+        if let Ok(n) = std::env::var("RB_DUMP_NET") {
+            self.dump_net(&n);
+        }
+        let c = self.conflicts();
+        log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
     }
 
     /// PathFinder negotiation of `nets` starting with `todo`; the best state of the phase is kept.
