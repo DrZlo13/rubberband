@@ -111,7 +111,8 @@ hard part (SURF's moving points).
    - ~~Done~~: the route JSON's `rubber` was the plain funnel (`geometry::rubber`), not the sketch's bands: on
      5x5 they differed at a via. Write the sketch's bands there, so triage (runaway) and pictures look
      at what construction used. Now the sketch's bands; the plain funnel (`rubber`, `funnel`) is gone.
-   Then dev, a full run (must stay 0 / 106 / 18 / 12 public), fast-forward `main`, push with the tag.
+   Dev and the full run unchanged after the cleanup (bc15acf: 0 / 106 / 18 / 12 public). Then
+   fast-forward `main`, push with the tag.
 
 Known construction defects (core):
 - ~~One disk per vertex cannot hold a zone that belongs to one passage of a wire~~ (s9 NET_32 looping
