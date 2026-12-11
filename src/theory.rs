@@ -326,6 +326,49 @@ fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64,
     best.map_or(q, |b| b.1)
 }
 
+/// Where a wire ending at e (width w) in the copper at vertex v leaves it, given the band's exit x0 on the
+/// copper's edge: in copper as wide as the wire (e w/2 deep), straight out of e onto the edge x0 lies on, so
+/// the wire's copper stays in the pad up to there; in narrower copper the wire sticks out anyway, along the
+/// band's exit.
+fn exit_point(r: &Router, v: usize, l: usize, e: Pt, x0: Pt, w: f64) -> Pt {
+    let m = &r.m;
+    if copper_depth(r, v, l, e) < w / 2.0 - 1e-9 {
+        return x0;
+    }
+    match m.kind[v] {
+        Kind::Pad | Kind::Center => {
+            let mut best: Option<(f64, Pt)> = None;
+            for &i in &m.groups[m.group_on(v, l)] {
+                if !m.pads[i].on(l) {
+                    continue;
+                }
+                let ring = &m.pads[i].ring;
+                for k in 0..ring.len() {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    let d = dist(x0, closest_on_seg(x0, a, b));
+                    if best.is_none_or(|x| d < x.0) {
+                        best = Some((d, closest_on_seg(e, a, b)));
+                    }
+                }
+            }
+            best.map_or(x0, |b| b.1)
+        }
+        Kind::Site => match r.vias[v] {
+            Some(n) => {
+                let (c, rv) = (m.xy[v], r.via_d[n as usize] / 2.0);
+                let dd = dist(e, c);
+                if dd < 1e-9 {
+                    x0
+                } else {
+                    [c[0] + (e[0] - c[0]) * rv / dd, c[1] + (e[1] - c[1]) * rv / dd]
+                }
+            }
+            None => x0,
+        },
+        Kind::Outline => x0,
+    }
+}
+
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
 /// copper and where it last enters the end copper (bisection to the boundary).
 fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> {
@@ -406,6 +449,7 @@ impl Sketch {
             let w = r.w_at(run.net, run.v0).min(r.w_at(run.net, run.v1));
             for (i, (v, x, next)) in [(run.v0, band.clip[0], band.clip[1]), (run.v1, band.clip[k - 1], band.clip[k - 2])].into_iter().enumerate() {
                 let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, next, x), w / 2.0));
+                let x = exit_point(r, v, band.l, e, x, w);
                 ends[b][i] = Some(terms.len());
                 terms.push(Term { band: b, net: run.net, l: band.l, v, e, x, w });
             }
@@ -577,22 +621,81 @@ fn feat(r: &Router, v: usize, l: usize) -> Feat {
     }
 }
 
-/// Room needed by the nets crossing a cut in order from end vertex `a` to end vertex `b`: clearance of
-/// each end to its neighbour, widths, spacings between neighbours, a band EPS per wire.
-fn need(r: &Router, l: usize, a: usize, b: usize, nets: &[usize], add: bool) -> f64 {
+/// End of a cut: an obstacle vertex (the cut starts at its copper), or a terminal (the cut starts at its
+/// wire's end point: the wire's copper takes half its width of the cut).
+#[derive(Clone, Copy)]
+enum End {
+    V(usize),
+    T(usize),
+}
+
+impl End {
+    /// The mesh vertex of the end (a terminal's end vertex).
+    fn vertex(self, sk: &Sketch) -> usize {
+        match self {
+            End::V(v) => v,
+            End::T(t) => sk.terms[t].v,
+        }
+    }
+
+    /// Net of the end's copper.
+    fn net(self, r: &Router, sk: &Sketch, l: usize) -> Option<usize> {
+        match self {
+            End::V(v) => r.vnet(v, l),
+            End::T(t) => Some(sk.terms[t].net),
+        }
+    }
+
+    /// Room from the end to the copper edge of a wire of net n next to it.
+    fn clr(self, r: &Router, sk: &Sketch, l: usize, n: usize) -> f64 {
+        match self {
+            End::V(v) => r.clr_for(v, l, n),
+            End::T(t) => {
+                let t = &sk.terms[t];
+                t.w / 2.0 + if t.net == n { 0.0 } else { r.cw(l, t.net, n) }
+            }
+        }
+    }
+}
+
+/// Room needed between the copper of the two ends of a cut with nothing across it: none between two
+/// features (the board's own spacing), else the terminal's half width and the clearance to the other end.
+fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> f64 {
+    match (a, b) {
+        (End::V(_), End::V(_)) => 0.0,
+        (End::V(v), End::T(t)) | (End::T(t), End::V(v)) => {
+            let t = &sk.terms[t];
+            // the feature's clearance without its arc sag: the wire's side faces a flat side of the pad
+            let sag = match r.m.kind[v] {
+                Kind::Pad => r.m.groups[r.m.group_on(v, l)].iter().map(|&i| r.m.pads[i].sag).fold(0.0, f64::max),
+                _ => 0.0,
+            };
+            if r.vnet(v, l) == Some(t.net) { 0.0 } else { t.w / 2.0 + r.clr_for(v, l, t.net) - sag }
+        }
+        (End::T(x), End::T(y)) => {
+            let (x, y) = (&sk.terms[x], &sk.terms[y]);
+            if x.net == y.net { 0.0 } else { x.w / 2.0 + r.cw(l, x.net, y.net) + y.w / 2.0 }
+        }
+    }
+}
+
+/// Room needed by the nets crossing a cut in order from end `a` to end `b`: clearance of each end to its
+/// neighbour, widths, spacings between neighbours, a band EPS per wire.
+fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: bool) -> f64 {
     let mut list: Vec<usize> = nets.to_vec();
-    let w = |n: usize| if add { r.w_at(n, a).min(r.w_at(n, b)) } else { r.width[n] };
+    let (va, vb) = (a.vertex(sk), b.vertex(sk));
+    let w = |n: usize| if add { r.w_at(n, va).min(r.w_at(n, vb)) } else { r.width[n] };
     if add {
         list.dedup();
-        let (na, nb) = (r.vnet(a, l), r.vnet(b, l));
+        let (na, nb) = (a.net(r, sk, l), b.net(r, sk, l));
         let s = list.iter().take_while(|&&n| Some(n) == na).count();
         list.drain(..s);
         while list.last().is_some_and(|&n| Some(n) == nb) {
             list.pop();
         }
     }
-    let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return 0.0 };
-    let mut s = r.clr_for(a, l, first) + r.clr_for(b, l, last) + list.len() as f64 * EPS;
+    let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return need_empty(r, sk, l, a, b) };
+    let mut s = a.clr(r, sk, l, first) + b.clr(r, sk, l, last) + list.len() as f64 * EPS;
     for (k, &n) in list.iter().enumerate() {
         s += w(n);
         if k > 0 {
@@ -650,28 +753,71 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
 pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
     let nl = m.layers.len();
-    // wires ending in each pad group, per layer: (group, layer) -> nets
-    let mut ends: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-    for run in &sk.runs {
-        for v in [run.v0, run.v1] {
-            if matches!(m.kind[v], Kind::Pad | Kind::Center) {
-                let e = ends.entry((m.group_on(v, run.l), run.l)).or_default();
-                if !e.contains(&run.net) {
-                    e.push(run.net);
-                }
+    // terminals by layer and CUT_R cell of their end points. A terminal here is the disk of its wire's end at
+    // e: the copper a wire cannot avoid (where it leaves is the construction's choice)
+    let cell = |p: Pt| ((p[0] / CUT_R).floor() as i64, (p[1] / CUT_R).floor() as i64);
+    let mut tgrid: HashMap<(usize, i64, i64), Vec<usize>> = HashMap::new();
+    for (i, t) in sk.terms.iter().enumerate() {
+        let c = cell(t.e);
+        tgrid.entry((t.l, c.0, c.1)).or_default().push(i);
+    }
+    let terms_near = |l: usize, p: Pt| -> Vec<usize> {
+        let (cx, cy) = cell(p);
+        let mut v: Vec<usize> = Vec::new();
+        for x in cx - 1..=cx + 1 {
+            for y in cy - 1..=cy + 1 {
+                v.extend(tgrid.get(&(l, x, y)).into_iter().flatten());
             }
         }
-    }
-    // how far the end of a wire of net n (width w) sticks out of its pad in group g sideways: a terminal is its
-    // pad with the wire's end on it (the narrow side of the pad, so an upper bound)
-    let bulge = |g: usize, l: usize, n: usize, w: f64| {
-        m.groups[g]
-            .iter()
-            .map(|&i| &m.pads[i])
-            .filter(|p| p.on(l) && p.net == Some(n))
-            .map(|p| (w / 2.0 - (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0).max(0.0))
-            .fold(f64::INFINITY, f64::min)
+        v.sort_unstable();
+        v.dedup();
+        v
     };
+    // pads of the copper a terminal ends in (a cut may run through them to the terminal's axis)
+    let tpads = |t: &Term| -> Vec<usize> {
+        match m.kind[t.v] {
+            Kind::Pad | Kind::Center => m.groups[m.group_on(t.v, t.l)].clone(),
+            _ => Vec::new(),
+        }
+    };
+    let tfeat = |t: &Term| feat(r, t.v, t.l);
+    // features with copper near p on layer l, but `own`: one vertex of each
+    let feats_near = |l: usize, p: Pt, own: Option<Feat>| -> HashMap<Feat, usize> {
+        let mut seen: HashMap<Feat, usize> = HashMap::new();
+        for w in m.verts_near(p[0] - CUT_R, p[1] - CUT_R, p[0] + CUT_R, p[1] + CUT_R) {
+            if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
+                continue;
+            }
+            let f = feat(r, w, l);
+            if Some(f) != own {
+                seen.entry(f).or_insert(w);
+            }
+        }
+        seen
+    };
+    // one cut from a to b: its content, the room it needs, a bad cut if that is more than its length
+    let cut = |l: usize, pa: Pt, a: End, q: Pt, b: End, skip_pads: &[usize], skip_bands: &[usize], tested: &mut usize, bad: &mut Vec<BadCut>| {
+        let len = dist(pa, q);
+        if !(1e-9..=CUT_R).contains(&len) || sk.blocked(r, l, pa, q, skip_pads) {
+            return;
+        }
+        let nets: Vec<usize> = sk.crossings(l, pa, q, None).into_iter().filter(|x| !skip_bands.contains(&x.1)).map(|x| sk.bands[x.1].net).collect();
+        if nets.is_empty() && matches!((a, b), (End::V(_), End::V(_))) {
+            return;
+        }
+        *tested += 1;
+        let (ns, na) = (need(r, sk, l, a, b, &nets, false), need(r, sk, l, a, b, &nets, true));
+        if ns > len + 1e-6 || na > len + 1e-6 {
+            let nets = if nets.is_empty() {
+                [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].net) } else { None }).collect()
+            } else {
+                nets
+            };
+            bad.push(BadCut { l, pv: a.vertex(sk), p: pa, q, need: ns - len, need_add: na - len, nets });
+        }
+    };
+    // from every obstacle vertex: to the closest point of every other feature, and to the end of every
+    // terminal not in its own copper
     let per: Vec<(usize, Vec<BadCut>)> = (0..nl)
         .flat_map(|l| (0..m.xy.len()).map(move |v| (l, v)))
         .collect::<Vec<_>>()
@@ -680,72 +826,63 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         .map(|(l, p)| {
             let pp = m.xy[p];
             let fp = feat(r, p, l);
-            let mut seen: HashMap<Feat, usize> = HashMap::new();
-            for w in m.verts_near(pp[0] - CUT_R, pp[1] - CUT_R, pp[0] + CUT_R, pp[1] + CUT_R) {
-                if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
-                    continue;
-                }
-                let f = feat(r, w, l);
-                if f != fp {
-                    seen.entry(f).or_insert(w);
-                }
-            }
             let mut tested = 0;
             let mut bad = Vec::new();
-            for (f, rep) in seen {
-                let q = closest(r, sk, l, f, rep, pp);
-                let len = dist(pp, q);
-                if !(1e-9..=CUT_R).contains(&len) {
-                    continue;
-                }
-                // into the pad of p itself: not a cut through free space (a via is a point feature)
+            // a cut into the pad of p itself does not run through free space (a via is a point feature)
+            let inward = |q: Pt| {
+                let len = dist(pp, q).max(1e-12);
                 let dir = [(q[0] - pp[0]) / len, (q[1] - pp[1]) / len];
                 let step = (1e-4f64).min(len / 2.0);
-                if m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step]) || sk.blocked(r, l, pp, q, &[]) {
+                m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step])
+            };
+            for (f, rep) in feats_near(l, pp, Some(fp)) {
+                let q = closest(r, sk, l, f, rep, pp);
+                if !inward(q) {
+                    cut(l, pp, End::V(p), q, End::V(rep), &[], &[], &mut tested, &mut bad);
+                }
+            }
+            for ti in terms_near(l, pp) {
+                let t = &sk.terms[ti];
+                if tfeat(t) == fp {
                     continue;
                 }
-                let xs = sk.crossings(l, pp, q, None);
-                if xs.is_empty() {
-                    // no wire across, but the end of a wire wider than its pad takes room at a cut end (feature
-                    // spacing with the terminal: zero-flow cuts count)
-                    if let (Feat::Group(gp), true) = (fp, m.kind[p] == Kind::Pad) {
-                        let mut worst: Option<(f64, f64, usize)> = None;
-                        for &n in ends.get(&(gp, l)).into_iter().flatten() {
-                            let (bs, ba) = (bulge(gp, l, n, r.width[n]), bulge(gp, l, n, r.w_at(n, p)));
-                            if !(bs.is_finite() && bs > 0.0) || r.vnet(rep, l) == Some(n) {
-                                continue;
-                            }
-                            // the far feature's clearance to the wire, without its arc sag (the wire's side faces a
-                            // flat side of the pad here)
-                            let sag = match m.kind[rep] {
-                                Kind::Pad => m.groups[m.group_on(rep, l)].iter().map(|&i| m.pads[i].sag).fold(0.0, f64::max),
-                                _ => 0.0,
-                            };
-                            let c = r.vclr_for(rep, l, n) - sag;
-                            let (ns, na) = (bs + c, ba + c);
-                            if worst.is_none_or(|w| ns > w.0) {
-                                worst = Some((ns, na, n));
-                            }
-                        }
-                        if let Some((ns, na, n)) = worst {
-                            tested += 1;
-                            if ns > len + 1e-6 || na > len + 1e-6 {
-                                bad.push(BadCut { l, pv: p, p: pp, q, need: ns - len, need_add: na - len, nets: vec![n] });
-                            }
-                        }
-                    }
-                    continue;
-                }
-                tested += 1;
-                let nets: Vec<usize> = xs.iter().map(|x| sk.bands[x.1].net).collect();
-                let (ns, na) = (need(r, l, p, rep, &nets, false), need(r, l, p, rep, &nets, true));
-                if ns > len + 1e-6 || na > len + 1e-6 {
-                    bad.push(BadCut { l, pv: p, p: pp, q, need: ns - len, need_add: na - len, nets });
+                let q = t.e;
+                if !inward(q) {
+                    cut(l, pp, End::V(p), q, End::T(ti), &tpads(t), &[t.band], &mut tested, &mut bad);
                 }
             }
             (tested, bad)
         })
         .collect();
+    // from the end of every terminal: to the closest point of every feature but its own copper, and to the
+    // end of every other terminal
+    let per_t: Vec<(usize, Vec<BadCut>)> = (0..sk.terms.len())
+        .into_par_iter()
+        .map(|ti| {
+            let t = &sk.terms[ti];
+            let l = t.l;
+            let (own, mine) = (tfeat(t), tpads(t));
+            let mut tested = 0;
+            let mut bad = Vec::new();
+            {
+                let pa = t.e;
+                for (f, rep) in feats_near(l, pa, Some(own)) {
+                    let q = closest(r, sk, l, f, rep, pa);
+                    cut(l, pa, End::T(ti), q, End::V(rep), &mine, &[t.band], &mut tested, &mut bad);
+                }
+                for tj in terms_near(l, pa) {
+                    let u = &sk.terms[tj];
+                    if tj == ti || tfeat(u) == own {
+                        continue;
+                    }
+                    let skip: Vec<usize> = mine.iter().chain(&tpads(u)).copied().collect();
+                    cut(l, pa, End::T(ti), u.e, End::T(tj), &skip, &[t.band, u.band], &mut tested, &mut bad);
+                }
+            }
+            (tested, bad)
+        })
+        .collect();
+    let per: Vec<(usize, Vec<BadCut>)> = per.into_iter().chain(per_t).collect();
     let mut rep = CutReport::default();
     for (t, b) in per {
         rep.tested += t;
