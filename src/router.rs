@@ -780,70 +780,21 @@ impl Router {
         (nets, need, free)
     }
 
-    /// Stack on the ray from vertex c to point o in the topology — the same picture as for cuts: nets of
-    /// the chords the ray crosses, in order from c — up to the chord of our pass at o (`own`:
-    /// triangle → its chords). If our own chord is not met within lim — the chords up to o.
-    /// `before`: the ray runs through a vertex of our thread at this distance (wrapped by it, or its end:
-    /// `.1`); own chords beyond it are on the far side of that vertex, so the last one before it is ours.
-    /// With none before it: at our end the stack ends there (the thread leaves the end's copper on this
-    /// side); at a wrapped vertex the ray's vertex is inside the bend, the nearest own chord as usual.
-    pub fn ray_stack(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx, before: Option<(f64, bool)>) -> Vec<usize> {
-        let m = &self.m;
-        let pc = m.xy[c];
-        let len = dist(pc, o);
-        if len < 1e-12 {
-            return Vec::new();
-        }
-        let d = [(o[0] - pc[0]) / len, (o[1] - pc[1]) / len];
-        let xs = self.ray_xs(l, c, o, own, lim, idx);
-        if std::env::var("RB_DEBUG_RAY").is_ok() {
-            eprintln!("    ray v{c} len {len:.3}: {:?}", xs.iter().map(|x| format!("{:.3} {}{}", x.0, m.net_names[x.1 as usize], if x.2 { "*" } else { "" })).collect::<Vec<_>>());
-        }
-        // own chord of this site — the one nearest to o along the ray (the pass may cross the ray more than
-        // once: a hairpin); earlier own chords — own net in the stack
-        let near_o = || xs.iter().enumerate().filter(|x| x.1 .2).min_by(|a, b| (a.1 .0 - len).abs().total_cmp(&(b.1 .0 - len).abs())).map(|x| x.0);
-        // no own chord on the ray: our pass crosses an edge out of c along the ray — the ray points at a
-        // thread point near c, but chords sit at rank positions on the edges, so the straight ray may pass our
-        // chord by. The stack is then the order on that edge: chords ending on it between c and ours
-        if near_o().is_none() {
-            if let Some(st) = self.edge_stack(l, c, d, own) {
-                return st;
-            }
-        }
-        let up_to_o = || near_o().unwrap_or_else(|| xs.iter().position(|x| x.0 > len).unwrap_or(xs.len()));
-        let end = match before {
-            Some((w, is_end)) => match xs.iter().enumerate().filter(|x| x.1 .2 && x.1 .0 < w).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)) {
-                Some((k, _)) => k,
-                None if is_end => xs.iter().position(|x| x.0 >= w).unwrap_or(xs.len()),
-                None => up_to_o(),
-            },
-            None => up_to_o(),
-        };
-        xs[..end].iter().map(|x| x.1 as usize).collect()
-    }
-
-    /// Chords the segment from vertex c toward o crosses in the topology, in order from c: (distance, net,
-    /// whether it is a chord of our pass `own`), bigons dropped. Walks up to lim, past o only to the first own chord.
-    pub fn ray_xs(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx) -> Vec<(f64, u32, bool)> {
-        self.ray_walk(l, c, o, own, lim, idx).into_iter().map(|x| (x.0, x.1, x.2)).collect()
-    }
-
     /// Chords of the topology crossed by the segment from vertex c to vertex o, in order from c: (distance,
     /// net, path, window k, place on the chord in travel direction 0..1), bigons dropped — the content
     /// of the cut c–o with each crossing tied to its pass.
     pub fn seg_chords(&self, l: usize, c: usize, o: usize, idx: &ChordIdx, bigons: bool) -> Vec<(f64, u32, usize, usize, f64, Pt)> {
         let (pc, po) = (self.m.xy[c], self.m.xy[o]);
         let len = dist(pc, po);
-        let none: HashMap<usize, Vec<(f64, f64)>> = HashMap::default();
-        self.ray_walk_ex(l, c, po, &none, len, idx, bigons)
+        self.seg_walk(l, c, po, idx, bigons)
             .into_iter()
             .filter(|x| x.0 > 1e-7 && x.0 < len - 1e-7)
             // a chord out of an end of the segment only touches it there (nearly collinear, the hit drifts off it)
-            .filter(|&(_, _, _, t, a, b, _)| {
+            .filter(|&(_, _, t, a, b, _)| {
                 let end = |x: f64| { let p = self.bpt(t, x); dist(p, pc) < 1e-9 || dist(p, po) < 1e-9 };
                 !(end(a) || end(b))
             })
-            .filter_map(|(sx, n, _, t, a, b, u)| {
+            .filter_map(|(sx, n, t, a, b, u)| {
                 if std::env::var("RB_DEBUG_SEG").ok().is_some_and(|x| x == format!("{c}") || x == format!("{o}")) {
                     eprintln!("    seg v{c}->v{o} sx {sx:.6} len {len:.6} net {} t {t} {:?} chord {a:.4}->{b:.4} {:.6?} {:.6?} u {u:.4}", self.m.net_names[n as usize], self.m.tris[t], self.bpt(t, a), self.bpt(t, b));
                 }
@@ -857,15 +808,10 @@ impl Router {
             .collect()
     }
 
-    /// Walk of the segment from vertex c toward o through the triangles: crossed chords (distance, net, own,
-    /// triangle, chord ends, place on the chord a -> b), sorted, bigons dropped.
+    /// Walk of the segment from vertex c to o through the triangles: crossed chords (distance, net,
+    /// triangle, chord ends, place on the chord a -> b), sorted; bigons dropped when asked.
     #[allow(clippy::type_complexity)]
-    fn ray_walk(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx) -> Vec<(f64, u32, bool, usize, f64, f64, f64)> {
-        self.ray_walk_ex(l, c, o, own, lim, idx, true)
-    }
-
-    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
-    fn ray_walk_ex(&self, l: usize, c: usize, o: Pt, own: &HashMap<usize, Vec<(f64, f64)>>, lim: f64, idx: &ChordIdx, bigons: bool) -> Vec<(f64, u32, bool, usize, f64, f64, f64)> {
+    fn seg_walk(&self, l: usize, c: usize, o: Pt, idx: &ChordIdx, bigons: bool) -> Vec<(f64, u32, usize, f64, f64, f64)> {
         let m = &self.m;
         let pc = m.xy[c];
         let len = dist(pc, o);
@@ -895,21 +841,19 @@ impl Router {
             }
         }
         let Some(mut t) = t else { return Vec::new() };
-        let mut xs: Vec<(f64, u32, bool)> = Vec::new();
+        let mut xs: Vec<(f64, u32)> = Vec::new();
         let mut xt: Vec<(usize, f64, f64)> = Vec::new(); // triangle and chord of each crossing
         let mut xu: Vec<f64> = Vec::new();
         let mut s_in = 0.0;
         // up to the end of the segment (an obstacle edge across a via-site grid crosses thousands of triangles)
         for _ in 0..1_000_000 {
-            let mine = own.get(&t);
             for &(n, a, b) in &self.chords[self.it(l, t)] {
                 let (p, q) = (self.bpt(t, a), self.bpt(t, b));
                 let Some((sx, u)) = hit(p, q) else { continue };
                 if sx <= 1e-9 || !(-1e-9..=1.0 + 1e-9).contains(&u) {
                     continue;
                 }
-                let is_own = mine.is_some_and(|v| v.iter().any(|&(x, y)| (same(x, a) && same(y, b)) || (same(x, b) && same(y, a))));
-                xs.push((sx, n, is_own));
+                xs.push((sx, n));
                 xt.push((t, a, b));
                 xu.push(u);
             }
@@ -924,8 +868,7 @@ impl Router {
                 }
             }
             let Some((sx, i, u)) = best else { break };
-            // beyond o — only up to the first own chord
-            if sx > lim || sx > len && xs.iter().any(|x| x.2 && x.0 > len) {
+            if sx > len {
                 break;
             }
             // ray through a vertex (via sites form a grid, the ray runs along a grid row): next is the
@@ -951,52 +894,13 @@ impl Router {
         ord.sort_by(|&a, &b| xs[a].0.total_cmp(&xs[b].0));
         let xt: Vec<(usize, f64, f64)> = ord.iter().map(|&i| xt[i]).collect();
         let xu: Vec<f64> = ord.iter().map(|&i| xu[i]).collect();
-        let xs: Vec<(f64, u32, bool)> = ord.iter().map(|&i| xs[i]).collect();
+        let xs: Vec<(f64, u32)> = ord.iter().map(|&i| xs[i]).collect();
         let alive = if bigons { self.drop_bigons(l, pc, d, &xs, &xt, idx) } else { vec![true; xs.len()] };
-        (0..xs.len()).filter(|&i| alive[i]).map(|i| (xs[i].0, xs[i].1, xs[i].2, xt[i].0, xt[i].1, xt[i].2, xu[i])).collect()
+        (0..xs.len()).filter(|&i| alive[i]).map(|i| (xs[i].0, xs[i].1, xt[i].0, xt[i].1, xt[i].2, xu[i])).collect()
     }
 
-    /// Stack along an edge out of c whose direction is within FAN_EDGE of d and which our pass (`own`
-    /// chords) crosses: nets of the chords ending on it between c and our nearest crossing.
-    fn edge_stack(&self, l: usize, c: usize, d: Pt, own: &HashMap<usize, Vec<(f64, f64)>>) -> Option<Vec<usize>> {
-        const FAN_EDGE: f64 = 0.35;
-        let m = &self.m;
-        let pc = m.xy[c];
-        let mut best: Option<(f64, Vec<usize>)> = None;
-        for &t in &m.vert_tris[c] {
-            let Some(mine) = own.get(&t) else { continue };
-            let tr = m.tris[t];
-            for i in 0..3 {
-                // edge i runs tr[i] (0) -> tr[i+1] (1); position from c
-                let (a, b) = (tr[i], tr[(i + 1) % 3]);
-                let from_c = |x: f64| if a == c { x } else { 1.0 - x };
-                if a != c && b != c {
-                    continue;
-                }
-                let w = m.xy[if a == c { b } else { a }];
-                let le = dist(pc, w);
-                let ang = (((w[0] - pc[0]) * d[0] + (w[1] - pc[1]) * d[1]) / le.max(1e-12)).clamp(-1.0, 1.0).acos();
-                if ang > FAN_EDGE || best.as_ref().is_some_and(|b| b.0 <= ang) {
-                    continue;
-                }
-                let on = |x: f64| x >= i as f64 - 1e-9 && x <= i as f64 + 1.0 + 1e-9 && (x.floor() as usize).min(2) == i;
-                let Some(k) = mine.iter().flat_map(|&(x, y)| [x, y]).filter(|&x| on(x)).map(|x| from_c(x - i as f64)).min_by(f64::total_cmp) else { continue };
-                let mut xs: Vec<(f64, usize)> = self.chords[self.it(l, t)]
-                    .iter()
-                    .flat_map(|&(n, x, y)| [(x, n), (y, n)])
-                    .filter(|&(x, _)| on(x))
-                    .map(|(x, n)| (from_c(x - i as f64), n as usize))
-                    .filter(|&(x, _)| x < k - 1e-9)
-                    .collect();
-                xs.sort_by(|p, q| p.0.total_cmp(&q.0));
-                best = Some((ang, xs.into_iter().map(|x| x.1).collect()));
-            }
-        }
-        best.map(|b| b.1)
-    }
-
-    /// Chord index: (layer, triangle, net) → (path, window k, chord start, chord end) — for
-    /// [`Router::ray_stack`]; built before geometry (paths do not change then).
+    /// Chord index: (layer, triangle, net) → (path, window k, chord start, chord end);
+    /// built before geometry (paths do not change then).
     pub fn chord_index(&self) -> ChordIdx {
         let mut idx: ChordIdx = HashMap::default();
         for (n, ps) in self.paths.iter().enumerate() {
@@ -1017,7 +921,7 @@ impl Router {
     /// between which the path and the ray segment enclose no obstacle (empty sites are not
     /// obstacles), is contracted (a bigon). So loops are not counted twice; the order of the rest comes
     /// from the topology. `xs` in order along the ray, `xt` — their triangles and chords.
-    fn drop_bigons(&self, l: usize, pc: Pt, d: Pt, xs: &[(f64, u32, bool)], xt: &[(usize, f64, f64)], idx: &ChordIdx) -> Vec<bool> {
+    fn drop_bigons(&self, l: usize, pc: Pt, d: Pt, xs: &[(f64, u32)], xt: &[(usize, f64, f64)], idx: &ChordIdx) -> Vec<bool> {
         let m = &self.m;
         let mut cnt: HashMap<u32, usize> = HashMap::default();
         for x in xs.iter() {
@@ -1042,11 +946,11 @@ impl Router {
         loop {
             let mut changed = false;
             for i in 0..xs.len() {
-                let Some((pi, ki)) = loc[i].filter(|_| alive[i] && !xs[i].2) else { continue };
+                let Some((pi, ki)) = loc[i].filter(|_| alive[i]) else { continue };
                 let n = xs[i].1;
                 // the next crossing of the same net with the ray along the path
                 let next = (0..xs.len())
-                    .filter(|&j| j != i && alive[j] && !xs[j].2 && xs[j].1 == n && loc[j].is_some_and(|(pj, kj)| pj == pi && kj > ki))
+                    .filter(|&j| j != i && alive[j] && xs[j].1 == n && loc[j].is_some_and(|(pj, kj)| pj == pi && kj > ki))
                     .min_by_key(|&j| loc[j].unwrap().1);
                 let Some(j) = next else { continue };
                 let kj = loc[j].unwrap().1;
@@ -1283,21 +1187,6 @@ impl Router {
         for z in &self.vzone[v] {
             if self.net_zones[n].contains(z) {
                 w = w.min(self.neck_zones[*z as usize].1);
-            }
-        }
-        w
-    }
-
-    /// Net width at a point (same, via the zone rings).
-    pub fn w_pt(&self, n: usize, p: Pt) -> f64 {
-        let mut w = self.width[n];
-        if !self.necked(n) {
-            return w;
-        }
-        for &z in &self.net_zones[n] {
-            let (ring, wm) = &self.neck_zones[z as usize];
-            if *wm < w && crate::geom::in_ring(p, ring) {
-                w = *wm;
             }
         }
         w
