@@ -137,6 +137,19 @@ Known construction defects (core):
   NET_772 outside it, then passing the same corner again at 0.67: the stack was [NET_772] instead of
   [NET_96, NET_772], one track short): the stack counts every band across the half-cut. With the zone
   reach: dev 78 / 3 / 2 -> 76 / 3 / 2, full run 106 / 19 / 10 -> 104 / 19 / 10 (s9, trellis-core).
+- ~~A circle entered by another pass of the same run~~ (5x5 LED matrix with the rules-based via grid: ROW3
+  snakes down and back up along a pad, the second pass outside the first at rank 2; the first pass lay
+  inside the second's circles, they were inserted, pulling taut dropped them with the foreign via behind
+  and the band went round the via on the wrong side): a circle with a place along the run is tested
+  against the path between its neighbours by rank only. Old grid unchanged; new grid dev 90 / 7 / 5 ->
+  89 / 6 / 4.
+- ~~Pads hidden inside their group's outline~~ (rp2040-minimal with the rules-based via grid: thermal vias
+  of the exposed pad have back rings inside the front square, the group ring; on the back they were bare
+  centres, a track passed 0.025 from a ring): such a pad gets its own ring where no other pad of the group
+  covers it. Old grid unchanged; new grid dev 89 / 6 / 4 -> 88 / 5 / 4.
+- astable (Topola test, 5.8 x 7.3 mm, overlapping parts on both sides): the router's negotiation ends
+  with crossings (old grid: 4 nets unrouted for lack of sites; new grid: all routed, 4 crossings; a
+  0.5 mm step does not help). Triage now names such places `crossing`. A negotiation topic, left for later.
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

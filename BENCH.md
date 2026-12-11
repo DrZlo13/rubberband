@@ -21,3 +21,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-11 | a82a5bc | core, oracle | 29 boards: failed nets 4, places 101, deep 19, shorts 10 | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
 | 2026-12-11 | 6fb06e1 | core, oracle | 29 boards: failed nets 4, places 99, deep 19, shorts 10 | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
 | 2026-12-11 | 99903cb | core, oracle | 29 boards: failed nets 4, places 99, deep 19, shorts 10 (no change; the fix shows on the rules-based via grid) | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
+| 2026-12-11 | 898fe5b | core, oracle | 29 boards: failed nets 4, places 99, deep 19, shorts 10 (hidden pad rings: no change on the old grid) | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
