@@ -10,7 +10,7 @@ states are in git; the router before the core is tag `pre-theory`).
 Full run 556de51 (BENCH.md): 29 public boards 15 failed nets / 75 places / 1 deep / 0 shorts; 5 local
 boards 0 / 11 / 0 / 0. Failed nets are honest now: nets left crossing or across unsafe cuts are dropped
 rather than shorted (astable 4, s8 5, ftdi 2, s10 2, s5 1, s9 1; most over cuts 14-38 um short at fine
-pitch, item 2). `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18
+pitch, item 1). `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18
 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,48 +46,47 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **A wire leaving its own pad is not tested**: the cut test skips the half-cuts at a wire's terminal,
-   while the construction's zones see them. On ftdi (before the dropped-net fix) the D+ exit between
-   its pad's neighbours was 5 um short, no cut said so, and the construction, with two zones at the same
-   place along the band (both project onto its start), wound a loop over two pads: 2 shorts. To do:
-   test the exit (the terminal's own copper edge to the features beside it), and order zones at the same
-   place so a misfit stays a shallow place, not a loop. ftdi now: 4 places of 1 um, 2 nets dropped.
-2. **Zero slack at fine pitch** (s8 0.4 mm BGA, s5, s9; most of the remaining places, all shallow):
-   microns short where a track leaves its own pad. Traced on s8 NET_4368 (pads 0.1 mm at 0.4 pitch, track
-   0.2, clearance 0.2): the band leaves its pad 0.003 off the pad's centre line, so the wire's end lies
-   inside the neighbour pad's corner zone (0.347 against 0.352). Dropping the corner zone's bulge near the
-   ends is wrong (when the neighbour's track leaves parallel the bulge is real; tried: s8 54/1/0 ->
-   58/11/6). The exact model: a terminal is its pad plus the disk at the wire's end plus the exit segment
-   to its first turn, one element in construction and in the cut test; days of work on the core
-   (`disk_path` over non-disk elements). `RB_PIN_NECK=any` clears s8 (54/1/0 -> 2/0/0) by breaking the
+1. **Exact terminal model** (ftdi, s8 0.4 mm BGA, s5, s9, s10: most of the remaining places and the nets
+   dropped over cuts 14-38 um short). A pad's clearance (`vclr_for`) carries the protrusion of its net's
+   wide wire all round the pad, though the wire sticks out only where it leaves. The construction's zones
+   see that protrusion where another wire leaves its own pad beside it; the cut test does not (no cut
+   with a wire across there), so the misfit is not reported. Traced: ftdi D+ beside VPLL (5 um short;
+   with two zones at the same place along the band the construction wound a loop over two pads: 2
+   shorts, gone once VPLL was dropped); s8 NET_4368 (pads 0.1 mm at 0.4 pitch, track 0.2, clearance 0.2:
+   the band leaves its pad 0.003 off the centre line, 0.347 against 0.352). Dropping the protrusion is
+   wrong: it is real where the neighbour's wire leaves (tried: s8 54/1/0 -> 58/11/6; dev 70 -> 508
+   places, 8 shorts). The model: a terminal is its pad plus the disk at the wire's end plus the exit
+   segment to its first turn, one element in the construction and in the cut test (`disk_path` over
+   non-disk elements); days of work on the core. Also: order zones at the same place along a band so a
+   misfit stays a shallow place, not a loop. `RB_PIN_NECK=any` clears s8 (54/1/0 -> 2/0/0) by breaking the
    board's minimum width.
-3. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
+2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
    (`overflow`), construction each vertex (`w_at`). Pick one and use it everywhere.
-4. **Nondeterminism** (s9 gave 16 and 21 places with the same settings): find the source (hash order,
+3. **Nondeterminism** (s9 gave 16 and 21 places with the same settings): find the source (hash order,
    parallel reductions) and make runs repeatable.
-5. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
+4. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-6. **Functional holes**: inner board cutouts and second outlines (`outline[0][0]` everywhere), keepout
+5. **Functional holes**: inner board cutouts and second outlines (`outline[0][0]` everywhere), keepout
    zones (exported, not read), warm start keeps a path on the old layer after a pad flip, the board edge
    as a wall only at vertices. Smaller (take when touching that code): placement gradient of nested parts,
    `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via
    clearance from layer 0 only.
-7. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+6. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-8. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+7. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
     with batched flips and a termination proof instead of "the innermost one" and pass limits;
     `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-9. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+8. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
     metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
     clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
     45/90° on top of the topology: the user's decision, not now.
-10. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+9. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
     other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
     Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
     built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-11. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+10. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
     (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
     zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
