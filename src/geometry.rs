@@ -135,6 +135,8 @@ pub(crate) struct Nd {
     pub(crate) id: usize,
     /// vertex of the circle (usize::MAX: a path end)
     pub(crate) v: usize,
+    /// the radius is the exact need, without a band EPS under it: the arc is drawn round the circle, not in it
+    pub(crate) tight: bool,
 }
 
 /// Common tangent from circle a to circle b: tangent points on a and on b. If there is no
@@ -193,6 +195,18 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
     // node passes by it): remove it and recompute
     let mut nodes = nodes.to_vec();
     let mut orig: Vec<usize> = (0..nodes.len()).collect();
+    // a node whose circle lies inside another's on the same side is never touched by a path round that one
+    // (and the tangent between nested circles is degenerate): drop it
+    loop {
+        let n = nodes.len();
+        let inside = |k: usize, j: usize| {
+            let (a, b) = (nodes[k], nodes[j]);
+            j != k && a.s * b.s > 0.0 && dist(a.c, b.c) + a.s.abs() <= b.s.abs() + 1e-9
+        };
+        let Some(k) = (1..n.saturating_sub(1)).find(|&k| !pin.contains(&nodes[k].id) && (1..n - 1).any(|j| inside(k, j))) else { break };
+        nodes.remove(k);
+        orig.remove(k);
+    }
     // neighboring nodes on opposite sides of the path whose circles touch or overlap have no inner
     // tangent (or it degenerates and the arc becomes a full turn): shrink them, leaving a gap
     for _ in 0..3 {
@@ -281,7 +295,8 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         // polygon inscribed in the circle with chords no closer than r - EPS; stacks count a band per trace
         let half = ((r - EPS).max(0.0) / r).acos().max(1e-3);
         let steps = (sw.abs() / (2.0 * half)).ceil().max(1.0) as usize;
-        let rr = r;
+        // a tight circle: vertices on the circumscribed circle of the step, so every chord touches it
+        let rr = if nd.tight { r / (sw.abs() / (2.0 * steps as f64)).cos() } else { r };
         for j in 1..=steps {
             let a = a0 + sw * (j as f64 - 0.5) / steps as f64;
             pts.push([c[0] + rr * a.cos(), c[1] + rr * a.sin()]);
@@ -428,14 +443,14 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
             if on.iter().all(|p| p.net == Some(net)) {
                 0.0
             } else {
-                r.vclr_for(v, l, net)
+                r.clr_for(v, l, net)
             }
         }
         Kind::Site => {
             if r.vias[v] == Some(net as u32) {
                 0.0
             } else {
-                r.vclr_for(v, l, net)
+                r.clr_for(v, l, net)
             }
         }
         Kind::Outline => r.vclr(v, l),
@@ -481,7 +496,7 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<T
                 continue;
             }
             let wv = r.w_at(net, v);
-            if wv < w && seg_dist(c, a, b) < wo / 2.0 + r.vclr_for(v, l, net) + 0.05 {
+            if wv < w && seg_dist(c, a, b) < wo / 2.0 + r.clr_for(v, l, net) + 0.05 {
                 w = wv;
             }
         }
@@ -980,11 +995,11 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     }
                 }
             }
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX };
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false };
             let node = |k: usize, sd: usize| -> Nd {
                 let s = rad[k][sd];
-                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0 }
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false }
             };
             // a portal empty on both sides is dropped
             let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
@@ -1040,7 +1055,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     let c = m.xy[*w];
                     // a circle over an end of the run: there the end pad holds the trace, not this vertex
                     let rr = HAIR * (1 + st.len()) as f64;
-                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w })
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false })
                 })
                 .collect();
             // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the

@@ -1370,17 +1370,33 @@ impl Router {
         &xs[a..xs.len() - b]
     }
 
-    /// Vertex clearance for a trace of net `net` (by rules, pairwise): own via and own pad — 0;
-    /// foreign pad — its clearance to this net's trace (plus the protrusion of its net's wide trace, unless the net is dropped); foreign
-    /// via — half the diameter plus the via-to-trace clearance.
+    /// Vertex clearance for a trace of net `net` (by rules, pairwise), for the search: own via and own pad —
+    /// 0; foreign pad — its clearance to this net's trace plus the protrusion of its net's wide trace (all
+    /// round: the search does not know where that trace leaves; none for a dropped net); foreign via — half
+    /// the diameter plus the via-to-trace clearance, or the end of its trace if that is wider.
     pub(crate) fn vclr_for(&self, v: usize, l: usize, net: usize) -> f64 {
+        self.clr_ex(v, l, net, true)
+    }
+
+    /// Vertex clearance for a trace of net `net` from the copper of the feature alone, for the core: the
+    /// wires ending at the feature are bands with their own terminals there.
+    pub(crate) fn clr_for(&self, v: usize, l: usize, net: usize) -> f64 {
+        self.clr_ex(v, l, net, false)
+    }
+
+    /// Clearance of pad `p` on layer l to a trace of net `net` (with the arc sag of its outline).
+    pub(crate) fn pad_clr(&self, l: usize, p: &crate::mesh::Pad, net: usize) -> f64 {
+        p.sag + self.clr.pad(l, p.src, It::Track, self.cn[net])
+    }
+
+    fn clr_ex(&self, v: usize, l: usize, net: usize, bulge: bool) -> f64 {
         match self.m.kind[v] {
             Kind::Site => match self.vias[v] {
                 Some(n) if n as usize == net => 0.0,
-                // the via circle or the end of its trace, if that is wider
                 Some(n) => {
                     let n = n as usize;
-                    (self.via_d[n] / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]))).max(self.w_at(n, v) / 2.0 + self.cw(l, n, net))
+                    let c = self.via_d[n] / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]));
+                    if bulge { c.max(self.w_at(n, v) / 2.0 + self.cw(l, n, net)) } else { c }
                 }
                 None => 0.0,
             },
@@ -1393,13 +1409,11 @@ impl Router {
                 on.iter()
                     .filter(|p| p.net != Some(net))
                     .map(|p| {
-                        let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
-                        let (w, bulge_clr) = match p.net.filter(|n| !self.dropped.contains(n)) {
-                            Some(n) => (self.w_at(n, p.center), self.cw(l, n, net)),
-                            None => (0.0, 0.0),
-                        };
                         let c = self.clr.pad(l, p.src, It::Track, self.cn[net]);
-                        p.sag + c.max(bulge_clr + (w / 2.0 - half).max(0.0))
+                        let n = p.net.filter(|n| bulge && !self.dropped.contains(n));
+                        let Some(n) = n else { return self.pad_clr(l, p, net) };
+                        let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
+                        p.sag + c.max(self.cw(l, n, net) + (self.w_at(n, p.center) / 2.0 - half).max(0.0))
                     })
                     .fold(0.0, f64::max)
             }

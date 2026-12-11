@@ -41,6 +41,8 @@ const CELL: f64 = 0.5;
 /// Features farther than this from a band get no zone for it, mm: as far as the cut test looks (a deep stack
 /// between a feature and a band — seven nets on a 0.4 mm pitch — needs a zone wider than 3 mm).
 const REACH: f64 = CUT_R;
+/// Vertex of the zone of a terminal (not a vertex of the mesh).
+const TERM: usize = usize::MAX - 2;
 
 fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
@@ -125,6 +127,25 @@ pub struct Band {
     nodes: Vec<Nd>,
 }
 
+/// Terminal of a wire: where its end stands in its end copper and where it leaves that copper. The wire's
+/// copper there is the capsule e-x of its width: what other wires see of it beside its pad (a wire wider
+/// than the pad sticks out only there). Fixed from the band before construction, so every wire sees the
+/// same ends the wires themselves are built to.
+#[derive(Clone, Copy, Debug)]
+pub struct Term {
+    pub band: usize,
+    pub net: usize,
+    pub l: usize,
+    /// the end vertex
+    pub v: usize,
+    /// the wire's end point
+    pub e: Pt,
+    /// where the wire leaves the end copper
+    pub x: Pt,
+    /// the wire's width there
+    pub w: f64,
+}
+
 /// Pads of a layer binned by bounding box.
 struct PadGrid {
     cells: HashMap<(i64, i64), Vec<usize>>,
@@ -147,6 +168,21 @@ impl PadGrid {
         PadGrid { cells }
     }
 
+    /// Pads whose cells meet the box.
+    fn in_box(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<usize> {
+        let mut v = Vec::new();
+        for x in (x0 / CELL).floor() as i64..=(x1 / CELL).floor() as i64 {
+            for y in (y0 / CELL).floor() as i64..=(y1 / CELL).floor() as i64 {
+                if let Some(ps) = self.cells.get(&(x, y)) {
+                    v.extend_from_slice(ps);
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     /// Pads whose cells the segment passes.
     fn along(&self, a: Pt, b: Pt) -> Vec<usize> {
         let mut v = Vec::new();
@@ -165,6 +201,9 @@ impl PadGrid {
 pub struct Sketch {
     runs: Vec<Run>,
     pub bands: Vec<Band>,
+    /// terminals of the bands that leave their end copper; `ends[b]`: band b's start and end terminal
+    pub terms: Vec<Term>,
+    ends: Vec<[Option<usize>; 2]>,
     grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>>,
     pads: Vec<PadGrid>,
     /// boundary edges of the board (the outline and cutouts)
@@ -230,10 +269,11 @@ fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
     c
 }
 
-/// A point of v's copper at least `depth` inside its edge and outside every zone (centre, radius), closest
-/// to q; None if there is none. Where the band leaves the copper may be next to a foreign feature (two
-/// pads at the clearance apart), while the end may stand anywhere in its copper.
-fn free_end(r: &Router, v: usize, l: usize, q: Pt, depth: f64, zones: &[(Pt, f64)]) -> Option<Pt> {
+/// Where the end of a wire of net `net`, width w, stands in the copper at vertex v: q (the exit's axis, w/2
+/// deep) if the wire's copper there keeps its clearance from the foreign pads and vias, else the closest
+/// such point of the copper at least w/2 deep (q if there is none: the cut test reports the misfit). Only
+/// fixed features count: other wires' ends are placed the same way, independently.
+fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64, q: Pt) -> Pt {
     let m = &r.m;
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     match m.kind[v] {
@@ -245,15 +285,29 @@ fn free_end(r: &Router, v: usize, l: usize, q: Pt, depth: f64, zones: &[(Pt, f64
                 }
             }
         }
-        Kind::Site => {
-            let n = r.vias[v]?;
-            let (c, rv) = (m.xy[v], r.via_d[n as usize] / 2.0);
-            (x0, y0, x1, y1) = (c[0] - rv, c[1] - rv, c[0] + rv, c[1] + rv);
-        }
-        Kind::Outline => return None,
+        Kind::Site => match r.vias[v] {
+            Some(n) => {
+                let (c, rv) = (m.xy[v], r.via_d[n as usize] / 2.0);
+                (x0, y0, x1, y1) = (c[0] - rv, c[1] - rv, c[0] + rv, c[1] + rv);
+            }
+            None => return q,
+        },
+        Kind::Outline => return q,
     }
     if x0 > x1 {
-        return None;
+        return q;
+    }
+    let reach = w / 2.0 + r.clr.max_ww + 0.5;
+    let fpads: Vec<usize> = pads.in_box(x0 - reach, y0 - reach, x1 + reach, y1 + reach).into_iter().filter(|&i| m.pads[i].net != Some(net)).collect();
+    let vias: Vec<usize> = m.verts_near(x0 - reach, y0 - reach, x1 + reach, y1 + reach).into_iter().filter(|&s| m.kind[s] == Kind::Site && r.vias[s].is_some_and(|n| n as usize != net)).collect();
+    let clear = |p: Pt| {
+        fpads.iter().all(|&i| {
+            let pd = &m.pads[i];
+            !in_ring(p, &pd.ring) && crate::geom::ring_dist(p, &pd.ring) >= r.pad_clr(l, pd, net) + w / 2.0 - 1e-9
+        }) && vias.iter().all(|&s| dist(p, m.xy[s]) >= r.clr_for(s, l, net) + w / 2.0 - 1e-9)
+    };
+    if clear(q) {
+        return q;
     }
     let step = ((x1 - x0).max(y1 - y0) / 80.0).max(1e-3);
     let mut best: Option<(f64, Pt)> = None;
@@ -262,14 +316,14 @@ fn free_end(r: &Router, v: usize, l: usize, q: Pt, depth: f64, zones: &[(Pt, f64
         let mut x = x0;
         while x <= x1 {
             let p = [x, y];
-            if best.is_none_or(|b| dist(p, q) < b.0) && zones.iter().all(|&(c, rr)| dist(p, c) >= rr) && copper_depth(r, v, l, p) >= depth {
+            if best.is_none_or(|b| dist(p, q) < b.0) && copper_depth(r, v, l, p) >= w / 2.0 && clear(p) {
                 best = Some((dist(p, q), p));
             }
             x += step;
         }
         y += step;
     }
-    best.map(|b| b.1)
+    best.map_or(q, |b| b.1)
 }
 
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
@@ -341,19 +395,33 @@ impl Sketch {
             }
         }
         let nl = m.layers.len();
+        let pads: Vec<PadGrid> = (0..nl).map(|l| PadGrid::new(r, l)).collect();
+        let mut terms: Vec<Term> = Vec::new();
+        let mut ends: Vec<[Option<usize>; 2]> = vec![[None, None]; bands.len()];
+        for (b, (band, run)) in bands.iter().zip(&runs).enumerate() {
+            let k = band.clip.len();
+            if k < 2 {
+                continue;
+            }
+            let w = r.w_at(run.net, run.v0).min(r.w_at(run.net, run.v1));
+            for (i, (v, x, next)) in [(run.v0, band.clip[0], band.clip[1]), (run.v1, band.clip[k - 1], band.clip[k - 2])].into_iter().enumerate() {
+                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, next, x), w / 2.0));
+                ends[b][i] = Some(terms.len());
+                terms.push(Term { band: b, net: run.net, l: band.l, v, e, x, w });
+            }
+        }
         let mut grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>> = vec![HashMap::new(); nl];
         for (b, band) in bands.iter().enumerate() {
             for (k, w) in band.clip.windows(2).enumerate() {
                 cells(w[0], w[1], |c| grid[band.l].entry(c).or_default().push((b as u32, k as u32)));
             }
         }
-        let pads = (0..nl).map(|l| PadGrid::new(r, l)).collect();
         let outline: Vec<(Pt, Pt)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b])).collect();
         let mut outline_grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
         for (i, &(a, b)) in outline.iter().enumerate() {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
-        Sketch { runs, bands, grid, pads, outline, outline_grid }
+        Sketch { runs, bands, terms, ends, grid, pads, outline, outline_grid }
     }
 
     /// Bands crossing the open segment a-b of layer l, in order from a: (distance from a, band). Band
@@ -524,7 +592,7 @@ fn need(r: &Router, l: usize, a: usize, b: usize, nets: &[usize], add: bool) -> 
         }
     }
     let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return 0.0 };
-    let mut s = r.vclr_for(a, l, first) + r.vclr_for(b, l, last) + list.len() as f64 * EPS;
+    let mut s = r.clr_for(a, l, first) + r.clr_for(b, l, last) + list.len() as f64 * EPS;
     for (k, &n) in list.iter().enumerate() {
         s += w(n);
         if k > 0 {
@@ -755,6 +823,29 @@ fn zone_radius(r: &Router, v: usize, l: usize, net: usize, stack: &[usize], off:
         Some(p) => (core(net) + w(net) / 2.0).max(pos + EPS + r.cw(l, p, net) + w(net) / 2.0),
     };
     rr + EPS
+}
+
+/// Zone radius of a terminal's end point (`e` or `x`) for a wire of net `net`: half the terminal wire's
+/// width, then the wires of the half-cut `stack` (in order from the terminal; its own net next to it is its
+/// copper) with their spacings, then the clearance to this wire and half its width; `eps` each (the band
+/// EPS, or 0 for the exact need).
+fn term_radius(r: &Router, t: &Term, l: usize, net: usize, stack: &[usize], off: Off, eps: f64) -> f64 {
+    let w = |n: usize| if off.neck { r.width[n] } else { r.w_at(n, t.v) };
+    let mut list: Vec<usize> = stack.to_vec();
+    let k = list.iter().take_while(|&&n| n == t.net).count();
+    list.drain(..k);
+    while list.last() == Some(&net) {
+        list.pop();
+    }
+    if !off.share {
+        list.dedup();
+    }
+    let (mut pos, mut prev) = (t.w / 2.0, t.net);
+    for n in list {
+        pos += eps + r.cw(l, prev, n) + w(n);
+        prev = n;
+    }
+    pos + eps + r.cw(l, prev, net) + w(net) / 2.0 + eps
 }
 
 /// Point of the polyline at arc length `t`.
@@ -991,30 +1082,84 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
-                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w }, along, lo, hi));
+                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight: false }, along, lo, hi));
+                }
+            }
+            let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
+            let (s0, e0) = (end(0, p0), end(1, p1));
+            // terminals of other wires (of this net too, with other wires between): the capsule e-x of a wire's end as the zones of its two ends (a path
+            // round two equal disks on one side runs along the capsule)
+            for (ti, t) in sk.terms.iter().enumerate() {
+                if t.l != l || t.band == bi {
+                    continue;
+                }
+                let tpads: Vec<usize> = match m.kind[t.v] {
+                    Kind::Pad | Kind::Center => m.groups[m.group_on(t.v, l)].clone(),
+                    _ => Vec::new(),
+                };
+                let skip: Vec<usize> = end_pads.iter().chain(&tpads).copied().collect();
+                for (j, c) in [t.e, t.x].into_iter().enumerate() {
+                    if c[0] < x0 - REACH || c[0] > x1 + REACH || c[1] < y0 - REACH || c[1] > y1 + REACH {
+                        continue;
+                    }
+                    for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
+                        let Passage { d, q, k, along, lo, hi } = ps;
+                        if d > REACH || d < 1e-12 {
+                            continue;
+                        }
+                        let (_, _, _, at) = nearest_on(c, &band.pts);
+                        if (lo == f64::NEG_INFINITY && at < 1e-9) || (hi == f64::INFINITY && at > full - 1e-9) {
+                            continue;
+                        }
+                        let (a, b) = (bpts[k], bpts[k + 1]);
+                        let side = orient(a, b, c);
+                        if side.abs() < 1e-12 * dist(a, b).max(1e-9) || sk.blocked(r, l, c, q, &skip) {
+                            continue;
+                        }
+                        let stack: Vec<usize> = sk.crossings(l, c, q, Some(t.band)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
+                        // a terminal of this net is this wire's copper, unless other wires run between
+                        if t.net == net && !stack.iter().any(|&n| n != net) {
+                            continue;
+                        }
+                        // a zone may not swallow an end of this wire: down to the end where the exact need (no band
+                        // EPS) still fits there, else the misfit stays (the cut test reports it)
+                        let exact = term_radius(r, t, l, net, &stack, off, 0.0);
+                        let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+                        let full = term_radius(r, t, l, net, &stack, off, EPS);
+                        // a terminal at this wire's own end copper is cut off by that copper from a passage that does not
+                        // reach the end (the wire comes back round its own pad)
+                        let at_end = |v: usize| t.net == net && (t.v == v || matches!((m.kind[v], m.kind[t.v]), (Kind::Pad | Kind::Center, Kind::Pad | Kind::Center)) && m.group_on(v, l) == m.group_on(t.v, l));
+                        let mut rr = full;
+                        if !(at_end(run.v0) && lo > f64::NEG_INFINITY) {
+                            rr = rr.min(cap(s0));
+                        }
+                        if !(at_end(run.v1) && hi < f64::INFINITY) {
+                            rr = rr.min(cap(e0));
+                        }
+                        let tight = rr < full - EPS;
+                        if rr <= 1e-6 {
+                            continue;
+                        }
+                        if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
+                            eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], ["e", "x"][j], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
+                        }
+                        // terminals at one point (wires ending at one pad centre): one zone, the widest
+                        let s = if side > 0.0 { rr } else { -rr };
+                        if let Some(z) = cand.iter_mut().find(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
+                            if rr > z.0.s.abs() {
+                                (z.0.s, z.0.tight) = (s, tight);
+                            }
+                            continue;
+                        }
+                        cand.push((Nd { c, s, id: nv * 1000 + (ti * 2 + j) * 64 + pi, v: TERM, tight }, along, lo, hi));
+                    }
                 }
             }
             // a corner of the band takes the zone of the passage it lies in
             let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
             // start from the corners of the band, with their zones, on the sides the band wraps them
             // the ends slide over the end copper: they start where the band leaves it
-            let (s0, e0) = match (band.clip.first(), band.clip.last()) {
-                (Some(&a), Some(&b)) => (a, b),
-                _ => (p0, p1),
-            };
-            // an end inside a foreign zone moves to the closest free point of its copper (zones of the end's own
-            // copper do not count: the end slides over them)
-            let w_end = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
-            let free = |v: usize, p: Pt| -> Pt {
-                let mine = |x: &(Nd, f64, f64, f64)| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[x.0.v] == Kind::Pad && m.group_on(v, l) == m.group_on(x.0.v, l);
-                let zs: Vec<(Pt, f64)> = cand.iter().filter(|x| !mine(x)).map(|x| (x.0.c, x.0.s.abs())).collect();
-                if zs.iter().all(|&(c, rr)| dist(p, c) >= rr - 1e-4) {
-                    return p;
-                }
-                free_end(r, v, l, p, w_end / 2.0, &zs).unwrap_or(p)
-            };
-            let (s0, e0) = (free(run.v0, s0), free(run.v1, e0));
-            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX }];
+            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false }];
             let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
             let mut corners: Vec<(Nd, f64)> = band
                 .nodes
@@ -1033,13 +1178,12 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 nodes.push(nd);
                 ranks.push(a);
             }
-            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX });
+            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false });
             ranks.push(f64::INFINITY);
             let mut pin: Vec<usize> = Vec::new();
-            let mut path: Vec<Pt> = Vec::new();
-            let mut kept: Vec<Nd> = Vec::new();
+            let mut path: Vec<Pt>;
+            let mut kept: Vec<Nd>;
             let mut rounds = 0;
-            for _slide in 0..4 {
             loop {
                 // removing a node may not change the homotopy: the band over the stretch between the
                 // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
@@ -1095,21 +1239,6 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 let pos = ranks.iter().position(|&x| x > a).unwrap_or(nodes.len() - 1).clamp(1, nodes.len() - 1);
                 nodes.insert(pos, nd);
                 ranks.insert(pos, a);
-            }
-            // slide each end to the point of its copper closest to where the path goes next
-            if path.len() < 2 {
-                break;
-            }
-            let w = r.w_at(net, run.v0).min(r.w_at(net, run.v1));
-            let ns = free(run.v0, inset(r, run.v0, l, toward_edge(r, run.v0, l, path[1], s0), w / 2.0));
-            let k = path.len();
-            let ne = free(run.v1, inset(r, run.v1, l, toward_edge(r, run.v1, l, path[k - 2], e0), w / 2.0));
-            let n = nodes.len();
-            if dist(ns, nodes[0].c) < 1e-5 && dist(ne, nodes[n - 1].c) < 1e-5 {
-                break;
-            }
-            nodes[0].c = ns;
-            nodes[n - 1].c = ne;
             }
             // zones on opposite sides that overlap: the content did not fit there
             let (mut over, mut deficit) = (0usize, 0.0f64);
