@@ -2104,6 +2104,7 @@ impl Router {
         self.straighten(log);
         self.oracle(&mut failed, log);
         self.drop_crossing(&mut failed, log);
+        self.drop_unsafe(&mut failed, log);
         self.failed = failed.clone();
         failed
     }
@@ -2133,6 +2134,35 @@ impl Router {
                 break;
             };
             log(&format!("unresolved crossings: {} ripped up ({} crossings)", self.m.net_names[net], cnt[&net]));
+            self.ripup(net);
+            failed.insert(net);
+        }
+    }
+
+    /// Cuts still unsafe after the oracle (with our additions): their content does not fit, so the
+    /// topology is not a routing there. Of the nets across such cuts, the one in most of them (then the
+    /// shorter) is ripped up and reported failed, until every cut is safe.
+    fn drop_unsafe(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        loop {
+            let sk = crate::theory::Sketch::new(self);
+            let rep = crate::theory::check(self, &sk);
+            let mut cnt: HashMap<usize, usize> = HashMap::default();
+            for cut in rep.cuts.iter().filter(|c| c.need_add > 1e-6) {
+                let mut ns = cut.nets.clone();
+                ns.sort_unstable();
+                ns.dedup();
+                for n in ns {
+                    *cnt.entry(n).or_default() += 1;
+                }
+            }
+            let Some(net) = cnt
+                .iter()
+                .max_by(|x, y| x.1.cmp(y.1).then(self.net_length(*y.0).total_cmp(&self.net_length(*x.0))).then(y.0.cmp(x.0)))
+                .map(|x| *x.0)
+            else {
+                break;
+            };
+            log(&format!("unsafe cuts: {} ripped up ({} cuts)", self.m.net_names[net], cnt[&net]));
             self.ripup(net);
             failed.insert(net);
         }
