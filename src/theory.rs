@@ -1009,7 +1009,8 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q, &end_pads) {
                         continue;
                     }
-                    let stack: Vec<usize> = sk.crossings(l, c, q, Some(bi)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
+                    // every wire across the half-cut, this one's other passes of the feature too (its copper lies there)
+                    let stack: Vec<usize> = sk.crossings(l, c, q, None).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
                     if own(w) && !stack.iter().any(|&n| n != net) {
                         continue;
                     }
