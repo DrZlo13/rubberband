@@ -1411,19 +1411,97 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usiz
                     }
                 }
                 let mut alive: Vec<Vec<bool>> = lists.iter().map(|li| vec![true; li.len()]).collect();
-                let mut red: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+                // innermost first: two crossings in a row of the same edge cancel (the run goes out and back,
+                // enclosing no obstacle) once no live crossing lies between them on the edge — one between belongs to
+                // a finger nested inside, which goes first; cancelling in another order keeps survivors in an order
+                // along the edge no plane picture has (two snakes along one long edge)
+                const NO: usize = usize::MAX;
+                let off: Vec<usize> = lists.iter().scan(0, |a, li| { let o = *a; *a += li.len(); Some(o) }).collect();
+                let tot: usize = lists.iter().map(|li| li.len()).sum();
+                let mut eof = vec![0usize; tot];
+                let (mut ep, mut en) = (vec![NO; tot], vec![NO; tot]);
+                for (e, li) in lists.iter().enumerate() {
+                    for j in 0..li.len() {
+                        let id = off[e] + j;
+                        eof[id] = e;
+                        if j > 0 { ep[id] = id - 1; }
+                        if j + 1 < li.len() { en[id] = id + 1; }
+                    }
+                }
+                let (mut rp, mut rn) = (vec![NO; tot], vec![NO; tot]);
+                let mut sqs: Vec<(usize, Vec<usize>)> = Vec::new();
                 for (ri, mut sq) in seq {
                     sq.sort_by(|a, b| a.0.total_cmp(&b.0));
-                    let mut st: Vec<(usize, usize)> = Vec::new();
-                    for (_, e, j) in sq {
-                        if st.last().is_some_and(|x| x.0 == e) {
-                            let (e0, j0) = st.pop().unwrap();
-                            alive[e0][j0] = false;
-                            alive[e][j] = false;
-                        } else {
-                            st.push((e, j));
+                    let ids: Vec<usize> = sq.iter().map(|&(_, e, j)| off[e] + j).collect();
+                    for w in ids.windows(2) {
+                        rn[w[0]] = w[1];
+                        rp[w[1]] = w[0];
+                    }
+                    sqs.push((ri, ids));
+                }
+                let mut netof = vec![0usize; tot];
+                for (e, li) in lists.iter().enumerate() {
+                    for (j, x) in li.iter().enumerate() {
+                        netof[off[e] + j] = x.3;
+                    }
+                }
+                let mut live = vec![true; tot];
+                // a and the next crossing of its run cancel: same edge, nothing live of another net between (the own
+                // net's threads, a sibling run out of the same junction, do not hold a finger)
+                let free = |a: usize, rn: &[usize], ep: &[usize], en: &[usize], live: &[bool]| -> bool {
+                    let b = rn[a];
+                    if b == NO || !live[a] || eof[a] != eof[b] {
+                        return false;
+                    }
+                    let nx = if b > a { en } else { ep };
+                    let mut x = nx[a];
+                    while x != b {
+                        if x == NO || netof[x] != netof[a] {
+                            return false;
+                        }
+                        x = nx[x];
+                    }
+                    true
+                };
+                let mut work: Vec<usize> = (0..tot).filter(|&a| rn[a] != NO).collect();
+                loop {
+                    while let Some(a) = work.pop() {
+                        if !free(a, &rn, &ep, &en, &live) {
+                            continue;
+                        }
+                        let b = rn[a];
+                        live[a] = false;
+                        live[b] = false;
+                        let (p, n) = (rp[a], rn[b]);
+                        if p != NO { rn[p] = n; }
+                        if n != NO { rp[n] = p; }
+                        if p != NO && n != NO { work.push(p); }
+                        for x in [a, b] {
+                            let (l, r) = (ep[x], en[x]);
+                            if l != NO { en[l] = r; }
+                            if r != NO { ep[r] = l; }
+                            for y in [l, r] {
+                                if y != NO {
+                                    work.push(y);
+                                    if rp[y] != NO { work.push(rp[y]); }
+                                }
+                            }
                         }
                     }
+                    // a finger freed by removals beyond the near neighbours: one more sweep
+                    work = (0..tot).filter(|&a| free(a, &rn, &ep, &en, &live)).collect();
+                    if work.is_empty() {
+                        break;
+                    }
+                }
+                for (e, li) in lists.iter().enumerate() {
+                    for j in 0..li.len() {
+                        alive[e][j] = live[off[e] + j];
+                    }
+                }
+                let mut red: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+                for (ri, ids) in sqs {
+                    let mut st: Vec<(usize, usize)> = ids.into_iter().filter(|&id| live[id]).map(|id| (eof[id], id - off[eof[id]])).collect();
                     // a crossing of an edge out of the run's own end with nothing foreign between the end and us: the
                     // start pivots around its end, no obstacle passed (the same at the far end)
                     let run = &runs[ri];
