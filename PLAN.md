@@ -125,6 +125,18 @@ Known construction defects (core):
   solder jumper: the centre is 0.15 from the notch, the track 0.5 wide): the stub was drawn where its
   centre line stays in the copper; now only where its whole width does (the end is in its copper
   already). Dev 83 / 6 / 3 -> 82 / 5 / 3.
+- ~~Survivors of cancelled crossings in an order no plane picture has~~ (s9 with the rules-based via grid:
+  NET_1072 and three nets snaking 20-25 times across one 98 mm obstacle edge through empty sites; the
+  per-run stack kept each run's last crossing, NET_1072's at the far end, and the hair bands crossed at
+  the via NET_1074): a pair cancels innermost first, once nothing live of another net lies between its
+  crossings on the edge (a sibling run of the same net does not hold it). Dev 79 / 3 / 2 -> 78 / 3 / 2;
+  full run unchanged (106 / 19 / 10).
+- ~~No zone for a feature more than 3 mm from a band~~ (s9 NET_41 passing NET_780's pad at 3.10 with seven
+  nets between, which need 3.155): zones reach as far as the cut test looks (`CUT_R`, 5 mm).
+- ~~A half-cut that skips the wire's own other pass~~ (s9 NET_96 wrapping the corner of a 0.1 mm pad with
+  NET_772 outside it, then passing the same corner again at 0.67: the stack was [NET_772] instead of
+  [NET_96, NET_772], one track short): the stack counts every band across the half-cut. With the zone
+  reach: dev 78 / 3 / 2 -> 76 / 3 / 2, full run 106 / 19 / 10 -> 104 / 19 / 10 (s9, trellis-core).
 - Zero-slack fine pitch (s8, 0.4 mm BGA, s5): microns short where a track meets its own pad edge.
   `RB_PIN_NECK` necks a track down to the pad's width (not below the board minimum) next to pads
   narrower than it; `RB_PIN_NECK=any` goes below the minimum as well (breaks that rule, like

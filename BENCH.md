@@ -18,3 +18,5 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-10 | c746fd4 | core, oracle, RB_CORE_OFF=share | 29 boards: failed nets 4, places 107, deep 26, shorts 14 | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
 | 2026-12-10 | c746fd4 | core, oracle, RB_CORE_OFF=own | 29 boards: failed nets 4, places 201, deep 85, shorts 45 | 5 boards: failed nets 0, places 15, deep 9, shorts 8 |
 | 2026-12-10 | c746fd4 | core, oracle, RB_CORE_OFF=neck | 29 boards: failed nets 4, places 101, deep 19, shorts 10 | 5 boards: failed nets 0, places 22, deep 23, shorts 16 |
+| 2026-12-11 | a82a5bc | core, oracle | 29 boards: failed nets 4, places 101, deep 19, shorts 10 | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
+| 2026-12-11 | 6fb06e1 | core, oracle | 29 boards: failed nets 4, places 99, deep 19, shorts 10 | 5 boards: failed nets 0, places 5, deep 0, shorts 0 |
