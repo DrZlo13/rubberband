@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 36ec339 (BENCH.md): 29 public boards 15 failed nets / 83 places / 5 deep / 2 shorts; 5 local
+Full run 556de51 (BENCH.md): 29 public boards 15 failed nets / 75 places / 1 deep / 0 shorts; 5 local
 boards 0 / 11 / 0 / 0. Failed nets are honest now: nets left crossing or across unsafe cuts are dropped
 rather than shorted (astable 4, s8 5, ftdi 2, s10 2, s5 1, s9 1; most over cuts 14-38 um short at fine
-pitch, item 3). `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18
+pitch, item 2). `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18
 and 0 / 21 / 7 / 2.
 
 ## How it is built

@@ -26,3 +26,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-11 | bc15acf | core, oracle, via sites by rules; dead code removed | 29 boards: failed nets 0, places 106, deep 18, shorts 12 (no change) | 5 boards: failed nets 0, places 11, deep 0, shorts 0 |
 | 2026-12-11 | 66dec9d | core, oracle, via sites by rules; crossing nets failed | 29 boards: failed nets 3, places 103, deep 15, shorts 9 (astable only) | 5 boards: failed nets 0, places 11, deep 0, shorts 0 |
 | 2026-12-11 | 36ec339 | core, oracle, via sites by rules; crossing and unsafe-cut nets failed | 29 boards: failed nets 15, places 83, deep 5, shorts 2 | 5 boards: failed nets 0, places 11, deep 0, shorts 0 |
+| 2026-12-11 | 556de51 | core, oracle, via sites by rules; crossing and unsafe-cut nets failed; no protrusion at dropped nets | 29 boards: failed nets 15, places 75, deep 1, shorts 0 | 5 boards: failed nets 0, places 11, deep 0, shorts 0 |
