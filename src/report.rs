@@ -17,7 +17,7 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
     let rubber_len = crate::geometry::length(&rb);
     let rubber: Vec<_> = rb.into_iter().map(|(n, l, pts)| json!({
         "net": m.net_names[n], "layer": m.layers[l], "width": r.width[n], "pts": pts})).collect();
-    let (tr, ist) = crate::geometry::inflate(r);
+    let (tr, ist) = crate::theory::inflate_core(r);
     // the cut test of the theory on the topology (skip with RB_NOCHECK)
     if let (Ok(ns), Ok(pt)) = (std::env::var("RB_DEBUG_PATHS"), std::env::var("RB_DEBUG_PT")) {
         let q: Vec<f64> = pt.split(',').filter_map(|x| x.parse().ok()).collect();

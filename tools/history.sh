@@ -4,7 +4,7 @@
 # Appends the totals of a regression summary (tools/remote.sh, tools/quick.sh) to BENCH.md: date, commit,
 # label, then totals over the public boards and, separately, over the local boards (counts only: local
 # boards are private and are never named here).
-#   tools/history.sh out/remote/summary.txt 'label (e.g. RB_GEOM=tan)'
+#   tools/history.sh out/remote/summary.txt 'label (e.g. RB_PIN_NECK=any)'
 cd "$(dirname "$0")/.."
 sum=${1:?summary file}
 label=${2:-}

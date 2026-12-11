@@ -266,9 +266,6 @@ pub struct Router {
     pub neck_zones: Vec<(Vec<Pt>, f64)>,
     vzone: Vec<Vec<u32>>,
     pub net_zones: Vec<Vec<u32>>,
-    /// which nets have neck-down enabled (geometry enables it only where it is needed to avoid violations);
-    /// None: all nets where it is allowed (topology computes capacity with neck-down)
-    pub neck_on: Option<Vec<bool>>,
     /// at a via site: nearby pads (mesh index, distance to the ring) and nearby sites
     site_pads: Vec<Vec<(u32, f32)>>,
     site_nb: Vec<Vec<(u32, f32)>>,
@@ -456,7 +453,6 @@ impl Router {
             neck_zones,
             vzone,
             net_zones,
-            neck_on: None,
             site_pads: Vec::new(),
             site_nb: Vec::new(),
             m,
@@ -1092,13 +1088,6 @@ impl Router {
         alive
     }
 
-    /// Chords of a pass in triangles: (triangle, start, end) for path window number k.
-    pub(crate) fn path_chord(&self, net: usize, pi: usize, k: usize) -> Option<(usize, f64, f64)> {
-        let st = &self.paths[net][pi];
-        let t = self.path_tris[net][pi][k]? as usize;
-        Some((t, self.coord(t, &st[k]), self.coord(t, &st[k + 1])))
-    }
-
     /// Diagnostics: all cuts of layer l between vertices at most maxlen apart whose segment
     /// passes closer than r to point p — without the corridor limit and without dropping covered ones.
     /// (margin, whether it is in the checked set, u, v, length, nets)
@@ -1272,26 +1261,6 @@ impl Router {
         worst + hist
     }
 
-    /// Current neck-down flags (a copy; None: all enabled).
-    pub fn clone_neck(&self, _n: usize) -> Vec<bool> {
-        self.neck_on.clone().unwrap_or_else(|| vec![true; self.width.len()])
-    }
-
-    /// Segment width for the given neck-down flags.
-    pub fn w_seg_with(&self, n: usize, a: Pt, b: Pt, on: &[bool]) -> f64 {
-        if self.net_zones[n].is_empty() || !on[n] {
-            return self.width[n];
-        }
-        let mut w = self.width[n];
-        for &z in &self.net_zones[n] {
-            let (ring, wm) = &self.neck_zones[z as usize];
-            if *wm < w && seg_touches_ring(a, b, ring) {
-                w = *wm;
-            }
-        }
-        w
-    }
-
     /// Smallest net width over neck-down zones (with neck-down enabled), otherwise the working width.
     pub fn w_min_net(&self, n: usize) -> f64 {
         if !self.necked(n) {
@@ -1301,7 +1270,7 @@ impl Router {
     }
 
     fn necked(&self, n: usize) -> bool {
-        !self.net_zones[n].is_empty() && self.neck_on.as_ref().is_none_or(|v| v[n])
+        !self.net_zones[n].is_empty()
     }
 
     /// Net width at a vertex: in a neck-down zone where the net has a pad — the smallest.
@@ -1347,11 +1316,6 @@ impl Router {
             }
         }
         w
-    }
-
-    /// Crossings of edge e on layer l: (key along the edge from edges[e][0], net).
-    pub(crate) fn edge_crossings(&self, l: usize, e: usize) -> &[(f64, u32)] {
-        &self.crossings[self.ie(l, e)]
     }
 
     fn ie(&self, l: usize, e: usize) -> usize {

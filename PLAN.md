@@ -70,7 +70,7 @@ hard part (SURF's moving points).
    sketches). Measure on the full set: how many violations are unsafe cuts, how many construction.
    Compare with `main`.~~ `src/theory.rs`: sketch of hairline rubber bands, the full cut test
    (reported as `unsafe_cuts`, `band_crossings`), construction by forbidden zones with sliding ends
-   (default since 44193ee; the previous layout is `RB_GEOM=tan`). Full set (BENCH.md): tan 190 places / 54
+   (default since 44193ee; the previous layout is in tag `pre-theory`). Full set (BENCH.md): tan 190 places / 54
    deep / 20 shorts, core 124 / 31 / 19 (f33ee5a), 117 / 24 / 11 (9b154bf: ftdi and s9 fixes), 113 / 21 / 11
    (c34ef96: s9, s6, pic-programmer); what is left deep is ftdi's unroutable U2 exits, astable's
    unconverged negotiation and s7's topology (all from search), and s8's zero-slack microns, which
@@ -277,7 +277,10 @@ Smaller audit items (placement gradient of nested parts, `set_fp` orientation, `
 pad without a net, key precision after ~40 bisections, via–via clearance from layer 0 only):
 take when touching that code.
 
-## 1. Router: honest deficit instead of the midpoint
+## 1. ~~Router: honest deficit instead of the midpoint~~
+
+Written for the previous geometries (channel, tan; removed, tag `pre-theory`). The core's cut test as the
+negotiation oracle is that feedback now; what is below is history.
 
 A squeezed portal (`tl < tr`) currently places the trace in the middle. Instead: feedback into the topology.
 Squeeze classes (`RB_OVERDIAG`):

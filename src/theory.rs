@@ -7,7 +7,7 @@
 //! gives the wires: every run of a net path on a layer is a wire between its end copper.
 //!
 //! Rubber band (RBE): the shortest path of a wire in its homotopy class, zero width. Bands are found by
-//! the funnel over the obstacle triangulation (`geometry::tan_runs` in hairline mode); bands sharing a
+//! the funnel over the obstacle triangulation (`geometry::tan_runs`); bands sharing a
 //! corner wrap it at radii HAIR * (rank + 1), so their order there is kept and cut contents can be read
 //! off the geometry. A band is clipped where it leaves its own end copper (the wire may start anywhere
 //! in it).
@@ -32,7 +32,7 @@ use rayon::prelude::*;
 
 use crate::board::Pt;
 use crate::geom::{dist, in_ring};
-use crate::geometry::{disk_path_keep, HAIR, drc_segs, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
+use crate::geometry::{disk_path_keep, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
 use crate::router::{Router, EPS};
 
@@ -365,11 +365,11 @@ impl Sketch {
     fn build(r: &Router) -> Sketch {
         let m = &r.m;
         let runs = runs(r);
-        let hair = tan_runs(r, &runs, true);
+        let hair = tan_runs(r, &runs);
         let bands: Vec<Band> = runs
             .par_iter()
             .zip(hair)
-            .map(|(run, (t, _, _, _, nodes))| {
+            .map(|(run, (t, nodes))| {
                 let clip = clip_band(r, run.l, run.v0, run.v1, &t.pts);
                 Band { net: run.net, l: run.l, pts: t.pts, clip, nodes }
             })
@@ -940,7 +940,7 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 }
 
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.
-pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2], [(Pt, Pt); 2])>) {
+pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
     let sk = Sketch::new(r);
     let m = &r.m;
     let dbg = std::env::var("RB_DEBUG_NET").ok();
@@ -949,7 +949,7 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
         (v.len() == 2).then(|| [v[0], v[1]])
     });
     let off = Off::from_env();
-    let res: Vec<(Track, usize, f64, Vec<usize>)> = (0..sk.runs.len())
+    let res: Vec<(Track, usize, f64)> = (0..sk.runs.len())
         .into_par_iter()
         .map(|bi| {
             let run = &sk.runs[bi];
@@ -1152,7 +1152,6 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             }
             // zones on opposite sides that overlap: the content did not fit there
             let (mut over, mut deficit) = (0usize, 0.0f64);
-            let mut sq = Vec::new();
             for w in kept.windows(2) {
                 let (a, b) = (w[0], w[1]);
                 if a.s * b.s < 0.0 {
@@ -1160,7 +1159,6 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
                     if x > 1e-4 {
                         over += 1;
                         deficit = deficit.max(x);
-                        sq.push(net);
                     }
                 }
             }
@@ -1190,23 +1188,17 @@ pub fn inflate_core(r: &Router) -> ((Vec<Track>, InflateStats), Vec<([usize; 2],
             if path.len() < 2 {
                 path = vec![p0, p1];
             }
-            (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit, sq)
+            (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit)
         })
         .collect();
     let mut st = InflateStats::default();
     let mut out = Vec::with_capacity(res.len());
-    for (t, o, d, sq) in res {
+    for (t, o, d) in res {
         st.squeezed += o.min(1);
-        st.squeezed_nets.extend(sq);
         st.deficit = st.deficit.max(d);
         out.push(Some(t));
     }
-    let left: Vec<([usize; 2], [(Pt, Pt); 2])> = {
-        let mut v: Vec<_> = drc_segs(r, &out).into_iter().map(|(i, j, si, sj)| ([sk.runs[i].net, sk.runs[j].net], [si, sj])).collect();
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        v
-    };
-    ((tracks_from(r, out, Vec::new()), st), left)
+    (tracks_from(r, out, Vec::new()), st)
 }
 
 #[cfg(test)]
