@@ -94,6 +94,23 @@ hard part (SURF's moving points).
    boards), neck off 123/42/26 (only the local boards, the ones with neck-down rules). Each addition
    pays for itself.
 6. ~~Bench history~~ `tools/history.sh` → BENCH.md (local boards as counts only).
+7. Theory into `main` (the old `main` is tag `pre-theory`, a17f95b). Before the fast-forward, no dead
+   code: what the default run never executes goes, measurement switches stay. Found (2026-12-11):
+   - Remove: `inflate_tan` and `inflate_channel` with `RB_GEOM` (the two previous geometries);
+     `tan_runs`'s full-width mode (`hair = false`: circles of stack radii; only `inflate_tan` used it)
+     with its `RB_REACH`, `RB_CH_STEP`, ghosts and squeeze bookkeeping if nothing else needs them; the
+     neck-down retry loop in `inflate()` and `RB_NECK` (skipped under the core); `RB_OVERDIAG`
+     (channel only).
+   - Keep: `RB_CORE_OFF` (switches our additions off; costs nothing, measures each one);
+     `RB_PIN_NECK` (neck-down to the pad at fine-pitch pins, `any` below the board minimum as
+     Freerouting does on s8: a real mode, off by default because it changes the board's rules);
+     `RB_DEBUG_*`, `RB_CHECK`.
+   - To decide: `RB_ORACLE=0` (negotiation without the cut-test oracle); `RB_HIST_UNIT`,
+     `RB_SITE_PAIR`, `RB_CUT_R`, `RB_NOSTRAIGHT` (router tuning: constants, or keep as switches).
+   - The route JSON's `rubber` is the plain funnel (`geometry::rubber`), not the sketch's bands: on
+     5x5 they differed at a via. Write the sketch's bands there, so triage (runaway) and pictures look
+     at what construction used.
+   Then dev, a full run (must stay 0 / 106 / 18 / 12 public), fast-forward `main`, push with the tag.
 
 Known construction defects (core):
 - ~~One disk per vertex cannot hold a zone that belongs to one passage of a wire~~ (s9 NET_32 looping
