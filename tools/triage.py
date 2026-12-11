@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 # SPDX-License-Identifier: AGPL-3.0-only
 """Why each clearance violation of a routing happened, by the theory's cut test in the route JSON
-(`unsafe_cuts`, written by the router):
+(`unsafe_cuts`, `band_crossings`, written by the router):
+
+  crossing      two bands of the sketch cross there: no geometry can separate them (the router left a
+                crossing, or the sketch lost the topology);
 
   topology      an unsafe cut (with our additions) passes the place: the content does not fit, the
                 router's topology is at fault;
@@ -27,7 +30,7 @@ from clearance import check  # noqa: E402
 NEAR = 0.5
 # a track this far from its band has run away, mm
 RUNAWAY = 1.0
-CLASSES = ('topology', 'addition', 'runaway', 'construction')
+CLASSES = ('crossing', 'topology', 'addition', 'runaway', 'construction')
 
 
 def seg_dist(p, a, b):
@@ -47,13 +50,16 @@ def classify(b, r):
     """[(class, deep, key, value)] for every violating item pair."""
     worst, _, _ = check(b, r)
     cuts = r.get('unsafe_cuts', [])
+    xs = r.get('band_crossings', [])
     out = []
     for key, v in worst.items():
         d, need, pt, layer = v
         nets = {key[0][0], key[1][0]}
         deep = d == 0 or d < need - 0.05
         near = [c for c in cuts if c['layer'] == layer and seg_dist(pt, c['p'], c['q']) < NEAR and nets & set(c['nets'])]
-        if any(c['short_add'] > 1e-6 for c in near):
+        if any(x['layer'] == layer and math.dist(pt, x['p']) < NEAR and nets & set(x['nets']) for x in xs):
+            cls = 'crossing'
+        elif any(c['short_add'] > 1e-6 for c in near):
             cls = 'topology'
         elif any(c['short'] > 1e-6 for c in near):
             cls = 'addition'
