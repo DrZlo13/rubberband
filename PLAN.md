@@ -46,12 +46,12 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **ftdi-jtag-programmer under U2**: 9 places, 4 deep, 2 shorts and 2 nets dropped over unsafe cuts
-   (36ec339; before 13 / 13 / 8). The remaining places are construction. Traced: a GND wire leaves the exposed pad through a GND pin of the 0.5 mm row; the zones of the
-   foreign pins either side (one with VPHY wrapped round it, radius 0.95) overlap by 0.06 where the wire
-   leaves its pin, yet no cut reports it. To check: the cuts across that gap are blocked by the GND pin's
-   own ring (a wire inside its own copper is not seen by cuts through it), and `vclr_for` adds the pad's
-   own trace bulge to the zone.
+1. **A wire leaving its own pad is not tested**: the cut test skips the half-cuts at a wire's terminal,
+   while the construction's zones see them. On ftdi (before the dropped-net fix) the D+ exit between
+   its pad's neighbours was 5 um short, no cut said so, and the construction, with two zones at the same
+   place along the band (both project onto its start), wound a loop over two pads: 2 shorts. To do:
+   test the exit (the terminal's own copper edge to the features beside it), and order zones at the same
+   place so a misfit stays a shallow place, not a loop. ftdi now: 4 places of 1 um, 2 nets dropped.
 2. **Zero slack at fine pitch** (s8 0.4 mm BGA, s5, s9; most of the remaining places, all shallow):
    microns short where a track leaves its own pad. Traced on s8 NET_4368 (pads 0.1 mm at 0.4 pitch, track
    0.2, clearance 0.2): the band leaves its pad 0.003 off the pad's centre line, so the wire's end lies
@@ -117,6 +117,8 @@ Core and its integration:
   s10 drop nets over cuts 14-38 um short).
 - Dead `pub` code swept: the ray stack (`ray_stack`, `ray_xs`, `edge_stack`), `w_pt`, and the segment
   walk's own-chord mode that only they used; dev unchanged.
+- No protrusion of a wide wire at the pads of a dropped net (it has no wire): ftdi 9 / 4 / 2 -> 4 / 0 / 0
+  (the D+ loop over U2 was round VPLL's pads, VPLL dropped); dev places 70 -> 67.
 
 Construction and sketch defects fixed (with the board that showed them):
 - Zones per passage of a wire, not one disk per vertex (s9 NET_32).

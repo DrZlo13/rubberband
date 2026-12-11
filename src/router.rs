@@ -258,6 +258,9 @@ pub struct Router {
     pour_via_cost: f64,
     /// nets the last `run` failed to route
     pub failed: HashSet<usize>,
+    /// nets ripped up for good after negotiation (crossing, or across unsafe cuts): no wire, so no
+    /// protrusion of a wide wire at their pads
+    dropped: HashSet<usize>,
     /// abort negotiation if the optimistic lower bound of the cost (no conflicts) is not better than
     /// this threshold — the candidate cannot win anyway (placement evaluation)
     pub abort_above: Option<f64>,
@@ -450,6 +453,7 @@ impl Router {
             p_over: 2.0,
             pour_via_cost,
             failed: HashSet::default(),
+            dropped: HashSet::default(),
             abort_above: None,
             aborted: false,
             neck_zones,
@@ -1265,7 +1269,7 @@ impl Router {
             Kind::Outline => self.m.edge_clearance,
             Kind::Pad => {
                 // pad narrower than its own net's trace: the trace copper sticks out past its edges — neighbours
-                // need clearance from the protrusion too
+                // need clearance from the protrusion too (not for a dropped net: it has no wire)
                 let g = self.m.group_on(v, l);
                 // no pad on this layer — empty site
                 if !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l)) {
@@ -1277,7 +1281,7 @@ impl Router {
                     .filter(|p| p.on(l))
                     .map(|p| {
                         let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
-                        let w = p.net.map_or(0.0, |n| self.w_at(n, p.center));
+                        let w = p.net.filter(|n| !self.dropped.contains(n)).map_or(0.0, |n| self.w_at(n, p.center));
                         p.clearance + p.sag + (w / 2.0 - half).max(0.0)
                     })
                     .fold(0.0, f64::max)
@@ -1367,7 +1371,7 @@ impl Router {
     }
 
     /// Vertex clearance for a trace of net `net` (by rules, pairwise): own via and own pad — 0;
-    /// foreign pad — its clearance to this net's trace (plus the protrusion of its net's wide trace); foreign
+    /// foreign pad — its clearance to this net's trace (plus the protrusion of its net's wide trace, unless the net is dropped); foreign
     /// via — half the diameter plus the via-to-trace clearance.
     pub(crate) fn vclr_for(&self, v: usize, l: usize, net: usize) -> f64 {
         match self.m.kind[v] {
@@ -1390,7 +1394,7 @@ impl Router {
                     .filter(|p| p.net != Some(net))
                     .map(|p| {
                         let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
-                        let (w, bulge_clr) = match p.net {
+                        let (w, bulge_clr) = match p.net.filter(|n| !self.dropped.contains(n)) {
                             Some(n) => (self.w_at(n, p.center), self.cw(l, n, net)),
                             None => (0.0, 0.0),
                         };
@@ -1992,6 +1996,7 @@ impl Router {
         }
         self.straighten(log);
         self.oracle(&mut failed, log);
+        self.dropped.clear();
         self.drop_crossing(&mut failed, log);
         self.drop_unsafe(&mut failed, log);
         self.failed = failed.clone();
@@ -2023,6 +2028,7 @@ impl Router {
                 break;
             };
             log(&format!("unresolved crossings: {} ripped up ({} crossings)", self.m.net_names[net], cnt[&net]));
+            self.dropped.insert(net);
             self.ripup(net);
             failed.insert(net);
         }
@@ -2052,6 +2058,7 @@ impl Router {
                 break;
             };
             log(&format!("unsafe cuts: {} ripped up ({} cuts)", self.m.net_names[net], cnt[&net]));
+            self.dropped.insert(net);
             self.ripup(net);
             failed.insert(net);
         }
