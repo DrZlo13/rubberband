@@ -119,7 +119,6 @@ impl Mesh {
 
 pub struct MeshOptions {
     pub site_step: f64,
-    pub site_margin: f64,
     /// farther than this from pads (mm), via sites are sparser: every `site_far`-th grid point
     pub site_near: f64,
     pub site_far: usize,
@@ -127,7 +126,7 @@ pub struct MeshOptions {
 
 impl Default for MeshOptions {
     fn default() -> Self {
-        MeshOptions { site_step: 1.0, site_margin: 0.55, site_near: 3.0, site_far: 3 }
+        MeshOptions { site_step: 1.0, site_near: 3.0, site_far: 3 }
     }
 }
 
@@ -241,14 +240,19 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         groups[g].push(i);
         group_of[i] = g;
     }
-    // via sites: a grid, no closer than site_margin to pads and edge+0.4 to the board edge;
-    // beyond site_near from pads only every site_far-th grid point (a dense grid over empty
-    // space only bloats the search)
+    // via sites: a grid; a site keeps the largest via of the board clear of every pad (by that pad's
+    // clearance to a foreign via, or the hole clearance from the drill) and of the board edge. Beyond
+    // site_near from pads only every site_far-th grid point (a dense grid over empty space only bloats
+    // the search). Near pads a finer grid fills the places the coarse one misses (a free spot between
+    // pads narrower than the step): a fine point is taken where no site is within the step.
     let mut site_pts: Vec<Pt> = Vec::new();
     let ob = bbox(&outline);
-    let edge_keep = b.rules.edge_clearance + 0.4;
-    let m = opt.site_margin;
-    let reach = m.max(opt.site_near);
+    let via_r = b.classes.values().map(|c| c.via_diameter).fold(b.rules.min_via, f64::max) / 2.0;
+    let drill_r = b.classes.values().map(|c| c.via_drill).fold(b.rules.min_drill, f64::max) / 2.0;
+    let edge_keep = via_r + b.rules.edge_clearance;
+    let margin = |p: &Pad| (via_r + p.clearance).max(drill_r + b.rules.hole_clearance);
+    let m_max = pads.iter().map(margin).fold(0.0, f64::max);
+    let reach = m_max.max(opt.site_near);
     let cell = 2.0;
     let cx = |x: f64| ((x - ob[0]) / cell).floor() as i64;
     let cy = |y: f64| ((y - ob[1]) / cell).floor() as i64;
@@ -260,37 +264,60 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             }
         }
     }
-    let far = opt.site_far.max(1);
     let empty = Vec::new();
+    let bdist = |p: &Pad, q: Pt| {
+        let dx = (p.bbox[0] - q[0]).max(q[0] - p.bbox[2]).max(0.0);
+        let dy = (p.bbox[1] - q[1]).max(q[1] - p.bbox[3]).max(0.0);
+        dx.hypot(dy)
+    };
+    let fits = |q: Pt| {
+        in_ring(q, &outline)
+            && ring_dist(q, &outline) >= edge_keep
+            && buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().map(|&i| &pads[i]).all(|p| {
+                let mg = margin(p);
+                q[0] < p.bbox[0] - mg || q[0] > p.bbox[2] + mg || q[1] < p.bbox[1] - mg || q[1] > p.bbox[3] + mg || (!in_ring(q, &p.ring) && ring_dist(q, &p.ring) >= mg)
+            })
+    };
+    let near = |q: Pt| buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().any(|&i| bdist(&pads[i], q) <= opt.site_near);
+    let far = opt.site_far.max(1);
+    let step = opt.site_step;
     let mut ix = 0usize;
-    let mut x = ob[0] + opt.site_step / 2.0;
+    let mut x = ob[0] + step / 2.0;
     while x < ob[2] {
         let mut iy = 0usize;
-        let mut y = ob[1] + opt.site_step / 2.0;
+        let mut y = ob[1] + step / 2.0;
         while y < ob[3] {
             let q = [x, y];
-            let near_pads = buckets.get(&(cx(x), cy(y))).unwrap_or(&empty);
-            let bdist = |p: &Pad| {
-                let dx = (p.bbox[0] - q[0]).max(q[0] - p.bbox[2]).max(0.0);
-                let dy = (p.bbox[1] - q[1]).max(q[1] - p.bbox[3]).max(0.0);
-                dx.hypot(dy)
-            };
             let lattice = ix % far == 0 && iy % far == 0;
-            let wanted = lattice || near_pads.iter().any(|&i| bdist(&pads[i]) <= opt.site_near);
-            if wanted && in_ring(q, &outline) && ring_dist(q, &outline) >= edge_keep {
-                let clear = near_pads.iter().map(|&i| &pads[i]).all(|p| {
-                    q[0] < p.bbox[0] - m || q[0] > p.bbox[2] + m || q[1] < p.bbox[1] - m || q[1] > p.bbox[3] + m
-                        || (!in_ring(q, &p.ring) && ring_dist(q, &p.ring) >= m)
-                });
-                if clear {
-                    site_pts.push(q);
-                }
+            if (lattice || near(q)) && fits(q) {
+                site_pts.push(q);
             }
-            y += opt.site_step;
+            y += step;
             iy += 1;
         }
-        x += opt.site_step;
+        x += step;
         ix += 1;
+    }
+    let sc = |q: Pt| ((q[0] / step).floor() as i64, (q[1] / step).floor() as i64);
+    let mut taken: HashMap<(i64, i64), Vec<Pt>> = HashMap::new();
+    for &q in &site_pts {
+        taken.entry(sc(q)).or_default().push(q);
+    }
+    let fine = step / 4.0;
+    let mut x = ob[0] + fine / 2.0;
+    while x < ob[2] {
+        let mut y = ob[1] + fine / 2.0;
+        while y < ob[3] {
+            let q = [x, y];
+            let (gx, gy) = sc(q);
+            let lone = (gx - 1..=gx + 1).all(|a| (gy - 1..=gy + 1).all(|c| taken.get(&(a, c)).is_none_or(|v| v.iter().all(|&s| dist(s, q) >= step))));
+            if lone && near(q) && fits(q) {
+                site_pts.push(q);
+                taken.entry((gx, gy)).or_default().push(q);
+            }
+            y += fine;
+        }
+        x += fine;
     }
 
     let mut group_ring: Vec<Vec<Pt>> = Vec::with_capacity(groups.len());
