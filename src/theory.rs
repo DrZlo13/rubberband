@@ -204,43 +204,6 @@ fn toward_edge(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
     crate::geom::lerp(c, p, lo)
 }
 
-/// Point of the copper at vertex v on layer l closest to p (p itself if inside); `or` if v has no copper.
-#[allow(dead_code)]
-fn nearest_copper(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
-    let m = &r.m;
-    if in_copper(r, v, l, p) {
-        return p;
-    }
-    match m.kind[v] {
-        Kind::Pad | Kind::Center => {
-            let mut best = (f64::INFINITY, or);
-            for &i in &m.groups[m.group_on(v, l)] {
-                if !m.pads[i].on(l) {
-                    continue;
-                }
-                let ring = &m.pads[i].ring;
-                for k in 0..ring.len() {
-                    let q = closest_on_seg(p, ring[k], ring[(k + 1) % ring.len()]);
-                    if dist(p, q) < best.0 {
-                        best = (dist(p, q), q);
-                    }
-                }
-            }
-            best.1
-        }
-        Kind::Site => match r.vias[v] {
-            Some(n) => {
-                let c = m.xy[v];
-                let d = dist(c, p).max(1e-12);
-                let rv = r.via_d[n as usize] / 2.0;
-                [c[0] + (p[0] - c[0]) * rv / d, c[1] + (p[1] - c[1]) * rv / d]
-            }
-            None => or,
-        },
-        Kind::Outline => or,
-    }
-}
-
 /// Distance from p to the edge of the copper at vertex v on layer l (0 outside it).
 fn copper_depth(r: &Router, v: usize, l: usize, p: Pt) -> f64 {
     let m = &r.m;

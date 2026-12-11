@@ -178,21 +178,10 @@ fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
     }
 }
 
-/// Polyline over nodes: tangents between circles and arcs on them (chord vertices on the
-/// circumscribed circle so chords do not cut inside).
-#[allow(dead_code)]
-fn disk_path(nodes: &[Nd]) -> Vec<Pt> {
-    disk_path_ex(nodes).0
-}
-
-/// Same, plus for each point the index of the node (in the input list) it belongs to, and
-/// the remaining nodes.
-fn disk_path_ex(nodes: &[Nd]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
-    disk_path_pin(nodes, &[])
-}
-
-/// With nodes `pin` that are never removed (the path without them enters them): a reverse arc on such
-/// a node becomes a kink at the tangent points.
+/// Polyline over nodes: tangents between circles and arcs on them (chord vertices on the circumscribed
+/// circle so chords do not cut inside), with for each point the index of the node (in the input list) it
+/// belongs to, and the remaining nodes. Nodes `pin` are never removed (the path without them enters them):
+/// a reverse arc on such a node becomes a kink at the tangent points.
 pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
     disk_path_keep(nodes, pin, &|_, _, _, _, _| false)
 }
