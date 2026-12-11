@@ -174,7 +174,12 @@ Known construction defects (core):
   a 0.5 mm site step: never 0 crossings; Freerouting leaves 5 of 16 connections there): likely not
   routable under its rules. Nets still crossing after the oracle are ripped up and reported failed
   (66dec9d): astable 0 failed / 4 shorts -> 3 failed / 1 short; full run 0 / 106 / 18 / 12 -> 3 / 103 /
-  15 / 9 public. Open: the same for cuts still unsafe after the oracle (astable's last short is one).
+  15 / 9 public.
+- Cuts still unsafe after the oracle (decided 2026-12-11: same rule as crossings). Their content does not
+  fit, so the topology is not a routing there: rip up a net of each such cut (the one in most unsafe cuts,
+  then the shorter) and report it failed, until every cut is safe. Full run today: 10 topology places
+  (astable's last short among them); expect more failed nets and fewer shorts. Measure on dev, then the
+  full set.
 - (history) astable (Topola test, 5.8 x 7.3 mm, overlapping parts on both sides): the router's negotiation ends
   with crossings (old grid: 4 nets unrouted for lack of sites; new grid: all routed, 4 crossings; a
   0.5 mm step does not help). Triage now names such places `crossing`. A negotiation topic, left for later.
