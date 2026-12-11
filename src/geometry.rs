@@ -1909,7 +1909,21 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run], hair: bool) -> Vec<(Track, usiz
                     if rr < 1e-6 || kept.iter().any(|x| x.id == d.id) || pin.contains(&d.id) && nodes.iter().any(|x| x.id == d.id) {
                         return;
                     }
-                    let (dmin, qi) = near(d.c);
+                    // a circle with a place along the run is entered only by the path between the nodes around
+                    // that place: another pass of the run (a snake back along its own first pass) wraps the
+                    // same vertex at its own rank and is no reason to insert this circle
+                    let (dmin, qi) = match rank {
+                        Some(rk) => {
+                            let lo = ranks.iter().rposition(|&x| x < rk).unwrap_or(0);
+                            let hi = ranks.iter().position(|&x| x > rk).unwrap_or(nodes.len() - 1);
+                            path.windows(2)
+                                .enumerate()
+                                .filter(|&(q, _)| owner[q] >= lo && owner[q + 1] <= hi)
+                                .map(|(q, w)| (seg_dist(d.c, w[0], w[1]), q))
+                                .fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a })
+                        }
+                        None => near(d.c),
+                    };
                     if dmin < rr - 1e-4 && worst.is_none_or(|w| rr - dmin > w.0) {
                         *worst = Some((rr - dmin, qi, d, rank));
                     }
