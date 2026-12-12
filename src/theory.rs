@@ -1353,6 +1353,8 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 });
         ranks.push(f64::INFINITY);
         let mut pin: Vec<usize> = Vec::new();
+        // zones the path cannot hold even pinned (the arc would turn back): left out, the others still go in
+        let mut lost: Vec<usize> = Vec::new();
         let mut path: Vec<Pt>;
         let mut kept: Vec<Nd>;
         let mut rounds = 0;
@@ -1369,7 +1371,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             }
             let mut worst: Option<(f64, usize)> = None;
             for (i, &(nd, _, lo, hi)) in cand.iter().enumerate() {
-                if kept.iter().any(|x| x.id == nd.id) {
+                if kept.iter().any(|x| x.id == nd.id) || lost.contains(&nd.id) {
                     continue;
                 }
                 let rr = nd.s.abs();
@@ -1403,9 +1405,10 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             }
             if nodes.iter().any(|x| x.id == nd.id) {
                 if pin.contains(&nd.id) {
-                    break;
+                    lost.push(nd.id);
+                } else {
+                    pin.push(nd.id);
                 }
-                pin.push(nd.id);
                 continue;
             }
             let pos = ranks.iter().position(|&x| x > a).unwrap_or(nodes.len() - 1).clamp(1, nodes.len() - 1);
