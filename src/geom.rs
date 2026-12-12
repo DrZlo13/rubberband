@@ -122,6 +122,14 @@ pub fn segs_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     on(c, d, a) || on(c, d, b) || on(a, b, c) || on(a, b, d)
 }
 
+/// Distance between segments ab and cd.
+pub fn seg_seg_dist(a: Pt, b: Pt, c: Pt, d: Pt) -> f64 {
+    if segs_cross(a, b, c, d) {
+        return 0.0;
+    }
+    seg_dist(a, c, d).min(seg_dist(b, c, d)).min(seg_dist(c, a, b)).min(seg_dist(d, a, b))
+}
+
 /// Rings overlap (boundaries intersect or one lies inside the other).
 pub fn rings_overlap(a: &[Pt], b: &[Pt]) -> bool {
     let (ba, bb) = (bbox(a), bbox(b));

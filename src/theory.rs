@@ -1378,7 +1378,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         st.deficit = st.deficit.max(d);
         out.push(Some(t));
     }
-    (tracks_from(r, out, Vec::new()), st)
+    (tracks_from(r, out), st)
 }
 
 #[cfg(test)]

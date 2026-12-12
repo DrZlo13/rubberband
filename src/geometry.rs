@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 
 use crate::board::Pt;
-use crate::geom::{dist, lerp};
+use crate::geom::{dist, lerp, seg_seg_dist};
 use crate::mesh::Kind;
 use crate::router::{Router, S};
 
@@ -460,53 +460,100 @@ pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
 
 
 
-pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> Vec<Track> {
-    // track is cut by neck-down zones: a segment touching a zone gets minimum width; so does a segment
-    // at a vertex where layout treated the net as narrow (w_at): the vertex circle was laid out for a
-    // narrow track. Outside courtyard a narrow track is legal (DRC minimum there is board min_track)
+/// Tracks of the wires with their widths. A net with neck-down is drawn at its working width where that
+/// fits and narrowed to its minimum elsewhere: the construction keeps every wire legal at the width it
+/// took at each vertex (`w_at`), the minimum where an end or a tight place needed it, so each segment
+/// starts at the minimum and is widened when the wide segment clears foreign copper (pads by their true
+/// outline, vias, the board edge at its vertices) and the tracks drawn so far, at their current widths.
+/// Narrow outside a neck-down zone is legal: KiCad's minimum there is the board's.
+pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>) -> Vec<Track> {
     let m = &r.m;
-    let narrow_at = |net: usize, l: usize, a: Pt, b: Pt| -> Option<f64> {
-        let wo = r.width[net];
-        let reach = wo / 2.0 + r.clr.max_ww + 0.05;
-        let (x0, x1) = (a[0].min(b[0]) - reach - 1.0, a[0].max(b[0]) + reach + 1.0);
-        let (y0, y1) = (a[1].min(b[1]) - reach - 1.0, a[1].max(b[1]) + reach + 1.0);
-        let mut w = wo;
-        for v in 0..m.xy.len() {
-            let c = m.xy[v];
-            if c[0] < x0 || c[0] > x1 || c[1] < y0 || c[1] > y1 {
-                continue;
-            }
-            let wv = r.w_at(net, v);
-            if wv < w && seg_dist(c, a, b) < wo / 2.0 + r.clr_for(v, l, net) + 0.05 {
-                w = wv;
-            }
-        }
-        (w < wo).then_some(w)
-    };
-    for t in out.into_iter().flatten() {
-        let mut cur: Option<Track> = None;
-        let necked = r.width[t.net] > r.w_min_net(t.net);
+    let wires: Vec<Track> = out.into_iter().flatten().collect();
+    // per segment width; necked nets start at their minimum
+    let mut ws: Vec<Vec<f64>> = wires
+        .iter()
+        .map(|t| vec![r.w_min_net(t.net); t.pts.len().saturating_sub(1)])
+        .collect();
+    // segments in grid cells per layer
+    const CELL: f64 = 1.0;
+    let cell = |p: Pt| ((p[0] / CELL).floor() as i64, (p[1] / CELL).floor() as i64);
+    let mut grid: HashMap<(usize, i64, i64), Vec<(u32, u32)>> = HashMap::new();
+    for (i, t) in wires.iter().enumerate() {
         for k in 0..t.pts.len().saturating_sub(1) {
-            let mut w = r.w_seg(t.net, t.pts[k], t.pts[k + 1]);
-            if necked && w >= r.width[t.net] {
-                if let Some(wn) = narrow_at(t.net, t.layer, t.pts[k], t.pts[k + 1]) {
-                    w = wn;
+            let (c0, c1) = (cell(t.pts[k]), cell(t.pts[k + 1]));
+            for x in c0.0.min(c1.0)..=c0.0.max(c1.0) {
+                for y in c0.1.min(c1.1)..=c0.1.max(c1.1) {
+                    grid.entry((t.layer, x, y)).or_default().push((i as u32, k as u32));
                 }
             }
+        }
+    }
+    let reach = r.width.iter().copied().fold(0.0, f64::max) + r.clr.max_ww + 1.0;
+    for i in 0..wires.len() {
+        let t = &wires[i];
+        let (net, l, wo) = (t.net, t.layer, r.width[t.net]);
+        if r.w_min_net(net) >= wo {
+            continue;
+        }
+        for k in 0..t.pts.len() - 1 {
+            let (a, b) = (t.pts[k], t.pts[k + 1]);
+            let (x0, y0) = (a[0].min(b[0]) - reach, a[1].min(b[1]) - reach);
+            let (x1, y1) = (a[0].max(b[0]) + reach, a[1].max(b[1]) + reach);
+            let half = wo / 2.0;
+            let pads = m.pads.iter().filter(|p| {
+                p.net != Some(net) && p.on(l) && p.bbox[0] <= x1 && p.bbox[2] >= x0 && p.bbox[1] <= y1 && p.bbox[3] >= y0
+            });
+            let pads_ok = pads.into_iter().all(|p| {
+                let n = p.ring.len();
+                let d = (0..n).map(|j| seg_seg_dist(a, b, p.ring[j], p.ring[(j + 1) % n]) - p.esag[j]).fold(f64::INFINITY, f64::min);
+                d >= r.pad_clr(l, p, net) + half
+            });
+            let verts_ok = || {
+                m.verts_near(x0, y0, x1, y1).all(|v| {
+                    let need = match m.kind[v] {
+                        Kind::Site if r.vias[v].is_some_and(|n| n as usize != net) => r.clr_for(v, l, net),
+                        Kind::Outline => r.vclr(v, l),
+                        _ => return true,
+                    };
+                    seg_dist(m.xy[v], a, b) >= need + half
+                })
+            };
+            let tracks_ok = || {
+                let (c0, c1) = (cell([x0, y0]), cell([x1, y1]));
+                (c0.0..=c1.0).all(|x| {
+                    (c0.1..=c1.1).all(|y| {
+                        grid.get(&(l, x, y)).is_none_or(|v| {
+                            v.iter().all(|&(j, s)| {
+                                let o = &wires[j as usize];
+                                o.net == net || {
+                                    let (c, d) = (o.pts[s as usize], o.pts[s as usize + 1]);
+                                    seg_seg_dist(a, b, c, d) >= r.cw(l, net, o.net) + half + ws[j as usize][s as usize] / 2.0
+                                }
+                            })
+                        })
+                    })
+                })
+            };
+            if pads_ok && verts_ok() && tracks_ok() {
+                ws[i][k] = wo;
+            }
+        }
+    }
+    let mut tracks = Vec::new();
+    for (t, w) in wires.into_iter().zip(ws) {
+        let mut cur: Option<Track> = None;
+        for k in 0..t.pts.len().saturating_sub(1) {
             match &mut cur {
-                Some(c) if (c.width - w).abs() < 1e-9 => c.pts.push(t.pts[k + 1]),
+                Some(c) if (c.width - w[k]).abs() < 1e-9 => c.pts.push(t.pts[k + 1]),
                 _ => {
                     if let Some(c) = cur.take() {
                         tracks.push(c);
                     }
-                    cur = Some(Track { net: t.net, layer: t.layer, width: w, pts: vec![t.pts[k], t.pts[k + 1]] });
+                    cur = Some(Track { net: t.net, layer: t.layer, width: w[k], pts: vec![t.pts[k], t.pts[k + 1]] });
                 }
             }
         }
-        match cur {
-            Some(c) => tracks.push(c),
-            None => tracks.push(t),
-        }
+        tracks.extend(cur);
     }
     tracks
 }

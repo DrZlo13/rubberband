@@ -1192,22 +1192,6 @@ impl Router {
         w
     }
 
-    /// Width of a net segment per KiCad's `intersectsCourtyard` rule: a segment touching a neck-down zone
-    /// (where the net has a pad) may be narrow along its whole length.
-    pub fn w_seg(&self, n: usize, a: Pt, b: Pt) -> f64 {
-        let mut w = self.width[n];
-        if !self.necked(n) {
-            return w;
-        }
-        for &z in &self.net_zones[n] {
-            let (ring, wm) = &self.neck_zones[z as usize];
-            if *wm < w && seg_touches_ring(a, b, ring) {
-                w = *wm;
-            }
-        }
-        w
-    }
-
     fn ie(&self, l: usize, e: usize) -> usize {
         l * self.m.edges.len() + e
     }
@@ -2749,17 +2733,6 @@ pub fn glob(pat: &str, s: &str) -> bool {
         }
     }
     go(pat.as_bytes(), s.as_bytes())
-}
-
-fn seg_touches_ring(a: Pt, b: Pt, ring: &[Pt]) -> bool {
-    if crate::geom::in_ring(a, ring) || crate::geom::in_ring(b, ring) {
-        return true;
-    }
-    let cr = |o: Pt, p: Pt, q: Pt| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-    (0..ring.len()).any(|i| {
-        let (c, d) = (ring[i], ring[(i + 1) % ring.len()]);
-        cr(a, b, c) * cr(a, b, d) <= 0.0 && cr(c, d, a) * cr(c, d, b) <= 0.0
-    })
 }
 
 #[cfg(test)]
