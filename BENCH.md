@@ -32,3 +32,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-12 | 6fece09 | a pad outline's sag per ring edge and vertex | 29 boards: failed nets 13, places 5, deep 0, shorts 0 | 5 boards: failed nets 0, places 4, deep 0, shorts 0 |
 | 2026-12-12 | d336884 | drawing: working width where it fits | 29 boards: failed nets 13, places 5, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 0, shorts 0 |
 | 2026-12-12 | 6b6933c | zones with a narrow radius, misfits counted before the gap shrink | 29 boards: failed nets 13, places 5, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-12 | 53365ea | a wire sees a neighbour body by its end; an unholdable zone no longer stops the rest | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |

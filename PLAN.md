@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 6b6933c (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
-failed nets / 5 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
+Full run 53365ea (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
-1). Every remaining place is of the construction class.
+1). Left outside these counts: GND 90 um over the board edge on ender3-loadcell (item 3).
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,50 +46,35 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Construction misfits** (s8 4, s5 1). s8 (1-3 um) and s5 (34 um) are
-   one kind: two wire ends exactly at pitch, wire B leaves its end on an arc round a farther ball T, and
-   wire A sees B's end disk but not B's body by it. A zone of T for A with B in its stack would be the
-   arc concentric with B's, but the half-cut from T to A is split by B's pad. s5: a row of balls T105,
-   949, 948, 4229, then NET_946's end; NET_4229 wraps T105 at 1.2, so NET_946 needs 1.6 from T105 (the
-   cut test is right: 1.6 fits exactly). Counting the wire ends' disks on a half-cut as content fixes s5
-   and s8 but breaks s9 (3 deep, 2 shorts): a disk is an extended feature, so the half-cut from one
-   feature to an inner wire meets it and the one to the next wire out misses it, and the outer zone no
-   longer holds the inner wire (patch kept out of main). Needs zones consistent across the wires round a
-   feature (each wire's zone at least the inner one's plus its width and spacing). Also order zones at
-   the same place along a band so a misfit stays a shallow place, not a loop.
-   Tight arcs (a zone cut down to its exact need, no band) are circumscribed polygons that bulge up to EPS
-   toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 4 (arcs).
-   Pad corners: zones round the centre of a rounded corner (exact, no chord sag) were tried and dropped:
-   bands wrap the ring's vertices, so passages, sides and caps at the ends stop matching a circle inside
-   the pad (loops and shorts on through-hole and 1206 boards); the sag per ring edge was enough.
-2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
+1. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
    (`overflow`), construction and terminals each vertex (`w_at`, with a radius for the minimum width
    where zones on the two sides overlap). Drawing no longer guesses: working width wherever it fits,
    minimum elsewhere. Pick one rule for the rest and use it everywhere.
-3. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
+2. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-4. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
+3. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
    fewer segments; needs the writer and the clearance check); inner board cutouts and second outlines
    (`outline[0][0]` everywhere), keepout zones (exported, not read), warm start keeps a path on the old
-   layer after a pad flip, the board edge as a wall only at vertices. Smaller (take when touching that code): placement gradient of nested parts,
+   layer after a pad flip, the board edge as a wall only at vertices (ender3-loadcell: GND 90 um over the
+   edge at (85.645, 52.0)). Smaller (take when touching that code): placement gradient of nested parts,
    `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via
    clearance from layer 0 only.
-5. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+4. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+5. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-7. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+6. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-8. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-9. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+8. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -98,6 +83,17 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Zones consistent round a feature by a wire's end (6b6933c..53365ea): a wire ending right after it wraps
+  a feature was seen by its neighbours only as its end disk, and the half-cut from the feature to them ran
+  through the pads the wires end on, so they cut the corner (s5 34 um, s8 four of 1-3 um). The
+  construction runs in passes: each wire records the zone it wraps last by each end and the path round
+  it; a wire whose half-cut from that feature crosses that path gets a zone of that radius plus the width
+  and spacing. Also: a zone the path cannot hold even pinned no longer stops the insertion loop (it hid a
+  neighbour's end disk on s10). Full set 13 / 5 / 0 / 0 -> 13 / 0 / 0 / 0, local 0 / 0 / 0 / 0, time
+  unchanged. Tried before and dropped: the wire ends' disks as half-cut content (s9 3 deep, 2 shorts);
+  zones round the centre of a rounded pad corner (bands wrap the ring's vertices, so passages, sides and
+  end caps stopped matching: loops and shorts on through-hole and 1206 boards). Tight arcs bulge up to
+  EPS toward the next wire, below KiCad's DRC tolerance; exact with KiCad arcs (item 3).
 - Repeatability checked (the s9 note of 16 vs 21 places dated from before the core): the dev set run
   twice gives byte-identical output, s9 the same with 1, 3 and all threads. macOS and Windows differ only
   in the last bits of some coordinates (up to 6e-14 mm, the system libm's sin/atan2), never in topology,
