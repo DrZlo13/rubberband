@@ -51,6 +51,8 @@ end not counted, Maley pp. 310, 319).
    228.4) F.Cu 165 um short. Trace each kind to the step where the construction first leaves the theory
    (zone radii, the order of zones at one place along a band, arcs, the fixed ends). Also order zones at
    the same place along a band so a misfit stays a shallow place, not a loop.
+   Tight arcs (a zone cut down to its exact need, no band) are circumscribed polygons that bulge up to EPS
+   toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 5 (arcs).
 2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
    (`overflow`), construction and terminals each vertex (`w_at`), drawing each segment (`w_seg`). Pick
    one and use it everywhere.
@@ -59,9 +61,10 @@ end not counted, Maley pp. 310, 319).
 4. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-5. **Functional holes**: inner board cutouts and second outlines (`outline[0][0]` everywhere), keepout
-   zones (exported, not read), warm start keeps a path on the old layer after a pad flip, the board edge
-   as a wall only at vertices. Smaller (take when touching that code): placement gradient of nested parts,
+5. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
+   fewer segments; needs the writer and the clearance check); inner board cutouts and second outlines
+   (`outline[0][0]` everywhere), keepout zones (exported, not read), warm start keeps a path on the old
+   layer after a pad flip, the board edge as a wall only at vertices. Smaller (take when touching that code): placement gradient of nested parts,
    `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via
    clearance from layer 0 only.
 6. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
