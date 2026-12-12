@@ -25,6 +25,8 @@ from shapely.strtree import STRtree
 
 # maximum arc error in KiCad polygons (default m_MaxError), mm
 ARC_ERR = 0.005
+# KiCad's DRC tolerance (BOARD_DESIGN_SETTINGS::GetDRCEpsilon, 500 nm in KiCad 10): shortfalls below it pass, mm
+DRC_EPS = 0.0005
 
 
 def check(b, r):
@@ -94,7 +96,7 @@ def check(b, r):
                 continue
             need = need_of(items[i], items[j])
             d = max(g.distance(g2) - ri - rj, 0.0)
-            if d < need - 1e-6:
+            if d < need - DRC_EPS:
                 key = tuple(sorted([(n, k), (n2, k2)]))
                 if key not in worst or d < worst[key][0]:
                     p = nearest_points(g, g2)[0]
@@ -110,7 +112,7 @@ def check(b, r):
         d = g.distance(edge_line) - ri
         if not area.contains(g):
             d = min(d, 0.0)
-        if d < ec - 1e-6 and (n not in edge or d < edge[n][0]):
+        if d < ec - DRC_EPS and (n not in edge or d < edge[n][0]):
             p = nearest_points(g, edge_line)[0]
             edge[n] = (d, (round(p.x, 3), round(p.y, 3)))
     return worst, edge, ec
