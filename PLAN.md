@@ -58,7 +58,7 @@ end not counted, Maley pp. 310, 319).
    feature (each wire's zone at least the inner one's plus its width and spacing). Also order zones at
    the same place along a band so a misfit stays a shallow place, not a loop.
    Tight arcs (a zone cut down to its exact need, no band) are circumscribed polygons that bulge up to EPS
-   toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 5 (arcs).
+   toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 4 (arcs).
    Pad corners: zones round the centre of a rounded corner (exact, no chord sag) were tried and dropped:
    bands wrap the ring's vertices, so passages, sides and caps at the ends stop matching a circle inside
    the pad (loops and shorts on through-hole and 1206 boards); the sag per ring edge was enough.
@@ -66,40 +66,42 @@ end not counted, Maley pp. 310, 319).
    (`overflow`), construction and terminals each vertex (`w_at`, with a radius for the minimum width
    where zones on the two sides overlap). Drawing no longer guesses: working width wherever it fits,
    minimum elsewhere. Pick one rule for the rest and use it everywhere.
-3. **Nondeterminism** (s9 gave 16 and 21 places with the same settings): find the source (hash order,
-   parallel reductions) and make runs repeatable.
-4. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
+3. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-5. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
+4. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
    fewer segments; needs the writer and the clearance check); inner board cutouts and second outlines
    (`outline[0][0]` everywhere), keepout zones (exported, not read), warm start keeps a path on the old
    layer after a pad flip, the board edge as a wall only at vertices. Smaller (take when touching that code): placement gradient of nested parts,
    `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via
    clearance from layer 0 only.
-6. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+5. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-7. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
-    with batched flips and a termination proof instead of "the innermost one" and pass limits;
-    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-8. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
-    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
-    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
-    45/90° on top of the topology: the user's decision, not now.
-9. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
-    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
-    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
-    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-10. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
-    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
-    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
+6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+   with batched flips and a termination proof instead of "the innermost one" and pass limits;
+   `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
+7. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+   metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
+   clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
+   45/90° on top of the topology: the user's decision, not now.
+8. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+   other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
+   Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
+   built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
+9. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+   (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
+   zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
 ## Done
 
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Repeatability checked (the s9 note of 16 vs 21 places dated from before the core): the dev set run
+  twice gives byte-identical output, s9 the same with 1, 3 and all threads. macOS and Windows differ only
+  in the last bits of some coordinates (up to 6e-14 mm, the system libm's sin/atan2), never in topology,
+  widths or places; a portable libm would make them identical if that ever starts to matter.
 - Zones carry their radius for the wire at its minimum width; overlapping zones on the two sides of a
   wire shrink toward those (the wire narrows there) and only their overlap is a misfit, counted before
   the shrink that had hidden it (a 122 um overlap read 0: one zone took the wire at 1.0 by a via outside
