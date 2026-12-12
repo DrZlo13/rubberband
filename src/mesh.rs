@@ -83,6 +83,8 @@ pub struct Mesh {
     pub pads: Vec<Pad>,
     /// per vertex: how far the true outline of its pads sticks out past the ring edges at it (0 off pads)
     pub vsag: Vec<f64>,
+    /// per vertex: the ring of the board edge it lies on (an outline or a cutout; u32::MAX off the edge)
+    pub edge_ring: Vec<u32>,
     pub edge_clearance: f64,
     /// vertices binned into VGRID mm cells, for searching vertices in a rectangle
     pub vgrid: HashMap<(i64, i64), Vec<usize>>,
@@ -168,8 +170,13 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     // the edge is not just outline corners: also perpendicular feet from pad vertices onto its
     // sides (up to EDGE_FEET mm). Otherwise the shortest "pad to edge" cut is missing among
     // vertex-to-vertex cuts, and the topology cannot see that a trace does not fit by the edge
-    let outline = with_edge_feet(&open_ring(&b.outline[0][0]), b);
-    rings.push(outline.iter().map(|&p| add(&mut xy, p, Kind::Outline, None)).collect());
+    // every outline and cutout of the board
+    let edge = b.edge_rings();
+    for ring in &edge {
+        let ring = with_edge_feet(ring, b);
+        rings.push(ring.iter().map(|&p| add(&mut xy, p, Kind::Outline, None)).collect());
+    }
+    let edge_dist = |q: Pt| edge.iter().map(|r| ring_dist(q, r)).fold(f64::INFINITY, f64::min);
 
     let pad_clear = rules::pad_clearances(b);
     let mut pads: Vec<Pad> = Vec::new();
@@ -248,7 +255,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     // the search). Near pads a finer grid fills the places the coarse one misses (a free spot between
     // pads narrower than the step): a fine point is taken where no site is within the step.
     let mut site_pts: Vec<Pt> = Vec::new();
-    let ob = bbox(&outline);
+    let ob = b.bbox();
     let via_r = b.classes.values().map(|c| c.via_diameter).fold(b.rules.min_via, f64::max) / 2.0;
     let drill_r = b.classes.values().map(|c| c.via_drill).fold(b.rules.min_drill, f64::max) / 2.0;
     let edge_keep = via_r + b.rules.edge_clearance;
@@ -273,8 +280,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         dx.hypot(dy)
     };
     let fits = |q: Pt| {
-        in_ring(q, &outline)
-            && ring_dist(q, &outline) >= edge_keep
+        b.on_board(q)
+            && edge_dist(q) >= edge_keep
             && buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().map(|&i| &pads[i]).all(|p| {
                 let mg = margin(p);
                 q[0] < p.bbox[0] - mg || q[0] > p.bbox[2] + mg || q[1] < p.bbox[1] - mg || q[1] > p.bbox[3] + mg || (!in_ring(q, &p.ring) && ring_dist(q, &p.ring) >= mg)
@@ -484,7 +491,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         let v = f.vertices().map(|h| back[&h.fix().index()]);
         let (p, q, r) = (xy[v[0]], xy[v[1]], xy[v[2]]);
         let c = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
-        if !in_ring(c, &outline) {
+        if !b.on_board(c) {
             continue;
         }
         let cross = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
@@ -544,6 +551,12 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         vgrid.entry(((p[0] / VGRID).floor() as i64, (p[1] / VGRID).floor() as i64)).or_default().push(v);
     }
     let vsag: Vec<f64> = (0..xy.len()).map(|v| vsag_at.get(&v).copied().unwrap_or(0.0)).collect();
+    let mut edge_ring = vec![u32::MAX; xy.len()];
+    for (k, ring) in rings[..edge.len()].iter().enumerate() {
+        for &v in ring {
+            edge_ring[v] = k as u32;
+        }
+    }
     Ok(Mesh {
         layers,
         net_names,
@@ -562,6 +575,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         elen,
         pads,
         vsag,
+        edge_ring,
         edge_clearance: b.rules.edge_clearance,
         vgrid,
     })

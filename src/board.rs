@@ -167,6 +167,22 @@ pub struct ClrJson {
 }
 
 impl Board {
+    /// Rings of the board edge: every outline and every cutout in it (closing point dropped).
+    pub fn edge_rings(&self) -> Vec<Vec<Pt>> {
+        self.outline.iter().flatten().map(|r| crate::geom::open_ring(r)).collect()
+    }
+
+    /// Point on the board: inside an outline and outside its cutouts.
+    pub fn on_board(&self, p: Pt) -> bool {
+        self.outline.iter().any(|poly| crate::geom::in_poly(p, poly))
+    }
+
+    /// Bounding box of the board: [x0, y0, x1, y1].
+    pub fn bbox(&self) -> [f64; 4] {
+        let pts: Vec<Pt> = self.outline.iter().flat_map(|poly| poly[0].iter().copied()).collect();
+        crate::geom::bbox(&pts)
+    }
+
     pub fn load(path: &str) -> anyhow::Result<Board> {
         let f = std::fs::File::open(path)?;
         Ok(serde_json::from_reader(std::io::BufReader::new(f))?)

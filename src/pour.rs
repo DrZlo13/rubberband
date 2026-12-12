@@ -115,8 +115,8 @@ pub struct PourReport {
 }
 
 pub fn check(b: &Board, cu: &Copper, res: f64, count_tracks: bool) -> PourReport {
-    let outline = open_ring(&b.outline[0][0]);
-    let ob = bbox(&outline);
+    let edge = b.edge_rings();
+    let ob = b.bbox();
     let g = Grid { x0: ob[0], y0: ob[1], res, w: ((ob[2] - ob[0]) / res).ceil() as usize, h: ((ob[3] - ob[1]) / res).ceil() as usize };
     let mut starved = Vec::new();
     for z in &b.zones {
@@ -124,13 +124,13 @@ pub fn check(b: &Board, cu: &Copper, res: f64, count_tracks: bool) -> PourReport
             continue;
         }
         for ln in &z.layers {
-            starved.extend(check_layer(b, cu, &g, &outline, z, ln, count_tracks));
+            starved.extend(check_layer(b, cu, &g, &edge, z, ln, count_tracks));
         }
     }
     PourReport { starved }
 }
 
-fn check_layer(b: &Board, cu: &Copper, g: &Grid, outline: &[Pt], z: &Zone, ln: &str, count_tracks: bool) -> Vec<Starved> {
+fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln: &str, count_tracks: bool) -> Vec<Starved> {
     let n = g.w * g.h;
     // zone
     let mut fill = vec![false; n];
@@ -148,7 +148,7 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, outline: &[Pt], z: &Zone, ln: &
     for j in 0..g.h {
         for i in 0..g.w {
             let c = g.center(i, j);
-            if !in_ring(c, outline) || ring_dist(c, outline) < b.rules.edge_clearance {
+            if !b.on_board(c) || edge.iter().any(|e| ring_dist(c, e) < b.rules.edge_clearance) {
                 fill[j * g.w + i] = false;
             }
         }

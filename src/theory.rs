@@ -205,7 +205,7 @@ pub struct Sketch {
     grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>>,
     pads: Vec<PadGrid>,
     /// boundary edges of the board (the outline and cutouts)
-    outline: Vec<(Pt, Pt)>,
+    outline: Vec<(Pt, Pt, u32)>,
     outline_grid: HashMap<(i64, i64), Vec<u32>>,
 }
 
@@ -426,9 +426,9 @@ impl Sketch {
                 cells(w[0], w[1], |c| grid[band.l].entry(c).or_default().push((b as u32, k as u32)));
             }
         }
-        let outline: Vec<(Pt, Pt)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b])).collect();
+        let outline: Vec<(Pt, Pt, u32)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b], m.edge_ring[a].min(m.edge_ring[b]))).collect();
         let mut outline_grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
-        for (i, &(a, b)) in outline.iter().enumerate() {
+        for (i, &(a, b, _)) in outline.iter().enumerate() {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
         Sketch { runs, bands, terms, ends, grid, pads, outline, outline_grid }
@@ -515,7 +515,7 @@ impl Sketch {
         cells(a, b, |c| {
             if let Some(v) = self.outline_grid.get(&c) {
                 for &i in v {
-                    let (c, d) = self.outline[i as usize];
+                    let (c, d, _) = self.outline[i as usize];
                     hit |= segs_cross(a, b, c, d);
                 }
             }
@@ -576,14 +576,15 @@ pub struct CutReport {
 enum Feat {
     Group(usize),
     Via(usize),
-    Outline,
+    /// a ring of the board edge (an outline or a cutout)
+    Edge(u32),
 }
 
 fn feat(r: &Router, v: usize, l: usize) -> Feat {
     match r.m.kind[v] {
         Kind::Pad | Kind::Center => Feat::Group(r.m.group_on(v, l)),
         Kind::Site => Feat::Via(v),
-        Kind::Outline => Feat::Outline,
+        Kind::Outline => Feat::Edge(r.m.edge_ring[v]),
     }
 }
 
@@ -690,14 +691,17 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
             }
             best.1
         }
-        Feat::Outline => {
+        Feat::Edge(k) => {
             let mut best = (f64::INFINITY, m.xy[rep]);
             let (x0, y0) = (((p[0] - CUT_R) / CELL).floor() as i64, ((p[1] - CUT_R) / CELL).floor() as i64);
             let (x1, y1) = (((p[0] + CUT_R) / CELL).floor() as i64, ((p[1] + CUT_R) / CELL).floor() as i64);
             for x in x0..=x1 {
                 for y in y0..=y1 {
                     for &i in sk.outline_grid.get(&(x, y)).into_iter().flatten() {
-                        let (a, b) = sk.outline[i as usize];
+                        let (a, b, ring) = sk.outline[i as usize];
+                        if ring != k {
+                            continue;
+                        }
                         let q = closest_on_seg(p, a, b);
                         let d = dist(p, q);
                         if d < best.0 {

@@ -477,8 +477,7 @@ fn part_cost(m: &Model, s: &State, segs: &[Seg], i: usize, area: [f64; 4], w: &W
 /// Global placement and legalization. Returns a new board.
 pub fn global_place(b0: &Board, mov: &[usize], o: &GlobalOptions, log: &mut dyn FnMut(&str)) -> Board {
     let m = model(b0, mov, o);
-    let outline = open_ring(&b0.outline[0][0]);
-    let ob = bbox(&outline);
+    let ob = b0.bbox();
     let mg = b0.rules.edge_clearance + 0.1;
     let area = [ob[0] + mg, ob[1] + mg, ob[2] - mg, ob[3] - mg];
     let mut s = State { pos: b0.footprints.iter().map(|f| f.pos).collect(), rot: vec![0; m.parts.len()] };

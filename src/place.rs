@@ -208,11 +208,11 @@ fn pad_ring(b: &Board, pi: usize) -> Option<&Vec<Pt>> {
 
 /// Whether the positions of the moved footprints are legal.
 pub fn legal(b: &Board, fps: &[usize], pad_clear: &[f64]) -> bool {
-    let outline = open_ring(&b.outline[0][0]);
+    let edge = b.edge_rings();
     for &i in fps {
         let fp = &b.footprints[i];
         for c in &fp.courtyard {
-            if c[0].iter().any(|&p| !in_ring(p, &outline)) {
+            if c[0].iter().any(|&p| !b.on_board(p)) {
                 return false;
             }
         }
@@ -245,7 +245,7 @@ pub fn legal(b: &Board, fps: &[usize], pad_clear: &[f64]) -> bool {
         // pads: board edge and foreign pads on shared layers
         for &pi in &fp.pads {
             let Some(ring) = pad_ring(b, pi) else { continue };
-            if ring.iter().any(|&p| ring_dist(p, &outline) < b.rules.edge_clearance) {
+            if ring.iter().any(|&p| !b.on_board(p) || edge.iter().any(|e| ring_dist(p, e) < b.rules.edge_clearance)) {
                 return false;
             }
             let pa = &b.pads[pi];

@@ -107,7 +107,7 @@ fn main() -> anyhow::Result<()> {
             }
             if ng > 0 {
                 let mov = place::movable(&b, &so);
-                let ob = rubberband::geom::bbox(&b.outline[0][0]);
+                let ob = b.bbox();
                 let jitter = opt("--jitter", 0.5 * (ob[2] - ob[0]).min(ob[3] - ob[1]));
                 let pc = rubberband::rules::pad_clearances(&b);
                 for k in 0..nstarts {
