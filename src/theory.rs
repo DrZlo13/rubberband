@@ -1124,6 +1124,8 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         let show = print && dbg.as_deref() == Some(m.net_names[net].as_str());
         // how much less a zone needs for this wire at its minimum width than at `w` (none with neck-down off)
         let narrow = |w: f64| if off.neck { 0.0 } else { (w - r.w_min_net(net)).max(0.0) / 2.0 };
+        // vertex v in a neck-down zone of this net (the wire may narrow across a cut from it)
+        let necked = |v: usize| !off.neck && r.w_at(net, v) < r.width[net];
         let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
         let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -1201,7 +1203,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                     eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                 }
-                cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr }, along, lo, hi));
+                cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, neck: necked(w) }, along, lo, hi));
                 inside.push(crossed);
             }
         }
@@ -1265,7 +1267,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                         }
                         continue;
                     }
-                    cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight, n: nr }, along, lo, hi));
+                    cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight, n: nr, neck: necked(t.v) }, along, lo, hi));
                     inside.push(crossed);
                 }
             }
@@ -1322,7 +1324,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                         continue;
                     }
                     let id = nv * 1000 + sk.terms.len() * 64 + (((tb << 1) + ei) << 4) + pi;
-                    cand.push((Nd { c: f, s: sv, id, v: z.v, tight, n: nr }, along, lo, hi));
+                    cand.push((Nd { c: f, s: sv, id, v: z.v, tight, n: nr, neck: necked(if z.v == TERM { t.v } else { z.v }) }, along, lo, hi));
                     inside.push(ins);
                 }
             }
@@ -1331,7 +1333,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
         // start from the corners of the band, with their zones, on the sides the band wraps them
         // the ends slide over the end copper: they start where the band leaves it
-        let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0 }];
+        let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false }];
         let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
         let mut corners: Vec<(Nd, f64)> = band
             .nodes
@@ -1350,7 +1352,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             nodes.push(nd);
             ranks.push(a);
         }
-        nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 });
+        nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, neck: false });
         ranks.push(f64::INFINITY);
         let mut pin: Vec<usize> = Vec::new();
         // zones the path cannot hold even pinned (the arc would turn back): left out, the others still go in
@@ -1415,14 +1417,15 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             nodes.insert(pos, nd);
             ranks.insert(pos, a);
         }
-        // zones on opposite sides that overlap even for the narrow wire: the content did not fit there (by
-        // the zones' own radii: the path shrinks such pairs to leave a gap)
+        // zones on opposite sides that overlap even for the narrow wire (where it may narrow): the content did
+        // not fit there (by the zones' own radii: the path shrinks such pairs to leave a gap)
         let (mut over, mut deficit) = (0usize, 0.0f64);
-        let zone_n = |x: &Nd| nodes.iter().find(|n| n.id == x.id).map_or(x.n, |n| n.n);
+        let zone = |x: &Nd| nodes.iter().find(|n| n.id == x.id).copied().unwrap_or(*x);
         for w in kept.windows(2) {
-            let (a, b) = (w[0], w[1]);
+            let (a, b) = (zone(&w[0]), zone(&w[1]));
             if a.s * b.s < 0.0 {
-                let x = zone_n(&a) + zone_n(&b) - dist(a.c, b.c);
+                let (ra, rb) = if a.neck || b.neck { (a.n, b.n) } else { (a.s.abs(), b.s.abs()) };
+                let x = ra + rb - dist(a.c, b.c);
                 if x > 1e-4 {
                     over += 1;
                     deficit = deficit.max(x);

@@ -140,6 +140,8 @@ pub(crate) struct Nd {
     /// the radius for this wire at its minimum width (neck-down), at most |s|: where zones on the two
     /// sides of the wire overlap, the wire narrows there (drawing keeps the working width where it fits)
     pub(crate) n: f64,
+    /// the vertex lies in a neck-down zone of the wire's net: the wire may narrow across a cut from it
+    pub(crate) neck: bool,
 }
 
 /// Common tangent from circle a to circle b: tangent points on a and on b. If there is no
@@ -212,7 +214,8 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
     }
     // neighboring nodes on opposite sides of the path whose circles touch or overlap have no inner
     // tangent (or it degenerates and the arc becomes a full turn): shrink them, leaving a gap; first
-    // toward their radii for the narrow wire (as little as needed), below them only if those overlap too
+    // toward their radii for the narrow wire (as little as needed, and only across a cut where the wire may
+    // narrow), below them only if those overlap too
     for _ in 0..3 {
         for k in 0..nodes.len().saturating_sub(1) {
             let (a, b) = (nodes[k], nodes[k + 1]);
@@ -221,7 +224,8 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             }
             let d = dist(a.c, b.c);
             let (sa, sb) = (a.s.abs(), b.s.abs());
-            let (na, nb) = (a.n.min(sa), b.n.min(sb));
+            // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
+            let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
             let lim = (d - 1e-3).max(0.0);
             if sa + sb <= lim {
                 continue;
@@ -1038,11 +1042,11 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     }
                 }
             }
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0 };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 };
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, neck: false };
             let node = |k: usize, sd: usize| -> Nd {
                 let s = rad[k][sd];
-                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs() }
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs(), neck: false }
             };
             // a portal empty on both sides is dropped
             let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
@@ -1098,7 +1102,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     let c = m.xy[*w];
                     // a circle over an end of the run: there the end pad holds the trace, not this vertex
                     let rr = HAIR * (1 + st.len()) as f64;
-                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr })
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr, neck: false })
                 })
                 .collect();
             // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the
