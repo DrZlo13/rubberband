@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run b625cf5 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+Full run 295362d (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
-1). Left outside these counts: GND 90 um into an inner board cutout on ender3-loadcell (item 4).
+1). No board edge or cutout violations either.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -61,11 +61,11 @@ end not counted, Maley pp. 310, 319).
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
 4. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
-   fewer segments; needs the writer and the clearance check); inner board cutouts and second outlines
-   (`outline[0][0]` everywhere: ender3-loadcell routes GND through a slot), keepout zones (exported, not read), warm start keeps a path on the old
-   layer after a pad flip, the board edge as a wall only at vertices (item 1). Smaller (take when touching that code): placement gradient of nested parts,
-   `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via
-   clearance from layer 0 only.
+   fewer segments; needs the writer and the clearance check); keepout zones (exported, not read); warm
+   start keeps a path on the old layer after a pad flip; the board edge as a wall only at vertices
+   (item 1). Smaller (take when touching that code): placement gradient of nested parts, `set_fp`
+   orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via clearance
+   from layer 0 only.
 5. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
@@ -89,6 +89,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Board cutouts and every outline (295362d): the mesh, via sites, pour checks and placement read only
+  `outline[0][0]`, so cutouts did not exist (ender3-loadcell ran GND through a slot, 90 um past its
+  edge). Every ring of every outline is now a constraint ring; on the board means inside an outline and
+  outside its cutouts; the cut test takes each ring of the edge as its own feature. Full set unchanged
+  otherwise, no edge violations left.
 - One width rule for construction (gate): zones on the two sides of a wire shrink toward their radii for
   the minimum width only where one of them lies in a neck-down zone of the wire's net, as the cut test
   lets a wire narrow (min over a cut's ends); the misfit count follows. Full set unchanged (13 / 0 / 0 /
