@@ -302,7 +302,7 @@ fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64,
     let slack = |p: Pt| {
         let a = fpads.iter().map(|&i| {
             let pd = &m.pads[i];
-            if in_ring(p, &pd.ring) { f64::NEG_INFINITY } else { crate::geom::ring_dist(p, &pd.ring) - r.pad_clr(l, pd, net) - w / 2.0 }
+            if in_ring(p, &pd.ring) { f64::NEG_INFINITY } else { pd.out_dist(p) - r.pad_clr(l, pd, net) - w / 2.0 }
         });
         let b = vias.iter().map(|&s| dist(p, m.xy[s]) - r.clr_for(s, l, net) - w / 2.0);
         a.chain(b).fold(f64::INFINITY, f64::min)
@@ -310,8 +310,7 @@ fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64,
     if slack(q) >= -1e-9 {
         return q;
     }
-    // the clear point closest to q; with none, the point of the most margin (the clearances carry the arc
-    // sag of the pads' outlines, so a pin's exit lane may close by microns that are not there)
+    // the clear point closest to q; with none, the point of the most margin
     let step = ((x1 - x0).max(y1 - y0) / 80.0).max(1e-3);
     let mut near: Option<(f64, Pt)> = None;
     let mut most: Option<(f64, Pt)> = None;
@@ -633,10 +632,7 @@ fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> f64 {
         (End::V(v), End::T(t)) | (End::T(t), End::V(v)) => {
             let t = &sk.terms[t];
             // the feature's clearance without its arc sag: the wire's side faces a flat side of the pad
-            let sag = match r.m.kind[v] {
-                Kind::Pad => r.m.groups[r.m.group_on(v, l)].iter().map(|&i| r.m.pads[i].sag).fold(0.0, f64::max),
-                _ => 0.0,
-            };
+            let sag = r.m.vsag[v];
             if r.vnet(v, l) == Some(t.net) { 0.0 } else { t.w / 2.0 + r.clr_for(v, l, t.net) - sag }
         }
         (End::T(x), End::T(y)) => {

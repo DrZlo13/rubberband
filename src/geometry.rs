@@ -428,8 +428,9 @@ pub struct InflateStats {
     pub deficit: f64,
 }
 
-/// Vertex clearance for a net: own pad, own via and empty space are not obstacles.
-fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
+/// Distance from vertex v to the copper edge of a trace of net `net`: a foreign obstacle's clearance (with
+/// the sag of its outline there); own pad or via, or empty space, 0 (the trace's copper may touch the corner).
+pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     let m = &r.m;
     match m.kind[v] {
         Kind::Center => 0.0,
@@ -437,7 +438,7 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
             let g = m.group_on(v, l);
             let on: Vec<_> = m.groups[g].iter().map(|&p| &m.pads[p]).filter(|p| p.on(l)).collect();
             if on.is_empty() {
-                // no pad on this layer: empty space (half clearance, see vertex_core)
+                // no pad on this layer: empty space
                 return 0.0;
             }
             if on.iter().all(|p| p.net == Some(net)) {
@@ -457,26 +458,6 @@ fn own_clr(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     }
 }
 
-/// Distance from a vertex to the copper edge of a trace of net `net`: foreign obstacle, its clearance;
-/// own pad or via, 0 (trace copper touches the corner without sticking past it); empty space,
-/// half clearance (traces on opposite sides of a free vertex diverge by the full clearance).
-pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
-    let c = own_clr(r, v, l, net);
-    if c > 0.0 {
-        return c;
-    }
-    let m = &r.m;
-    let empty_pad = |v: usize| {
-        let g = m.group_on(v, l);
-        !m.groups[g].iter().any(|&p| m.pads[p].on(l))
-    };
-    match m.kind[v] {
-        Kind::Site if r.vias[v].is_none() => 0.0,
-        Kind::Pad if empty_pad(v) => 0.0,
-        Kind::Center if !m.pads[m.owner[v].unwrap()].on(l) => 0.0,
-        _ => 0.0,
-    }
-}
 
 
 pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>, mut tracks: Vec<Track>) -> Vec<Track> {

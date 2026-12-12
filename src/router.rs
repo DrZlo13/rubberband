@@ -1380,9 +1380,10 @@ impl Router {
         self.clr_ex(v, l, net, false)
     }
 
-    /// Clearance of pad `p` on layer l to a trace of net `net` (with the arc sag of its outline).
+    /// Clearance of pad `p` on layer l to a trace of net `net` by the rules (measure it from the true
+    /// outline: `Pad::out_dist`).
     pub(crate) fn pad_clr(&self, l: usize, p: &crate::mesh::Pad, net: usize) -> f64 {
-        p.sag + self.clr.pad(l, p.src, It::Track, self.cn[net])
+        self.clr.pad(l, p.src, It::Track, self.cn[net])
     }
 
     fn clr_ex(&self, v: usize, l: usize, net: usize, bulge: bool) -> f64 {
@@ -1407,9 +1408,11 @@ impl Router {
                     .map(|p| {
                         let c = self.clr.pad(l, p.src, It::Track, self.cn[net]);
                         let n = p.net.filter(|_| bulge);
-                        let Some(n) = n else { return self.pad_clr(l, p, net) };
+                        // the outline's sag at this vertex, not the pad's largest
+                        let sag = self.m.vsag[v];
+                        let Some(n) = n else { return sag + c };
                         let half = (p.bbox[2] - p.bbox[0]).min(p.bbox[3] - p.bbox[1]) / 2.0;
-                        p.sag + c.max(self.cw(l, n, net) + (self.w_at(n, p.center) / 2.0 - half).max(0.0))
+                        sag + c.max(self.cw(l, n, net) + (self.w_at(n, p.center) / 2.0 - half).max(0.0))
                     })
                     .fold(0.0, f64::max)
             }

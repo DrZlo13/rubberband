@@ -39,11 +39,19 @@ pub struct Pad {
     pub src: usize,
     /// how far the true outline sticks out past the simplified ring (added to the clearance)
     pub sag: f64,
+    /// the same per edge of the ring (edge k: ring[k] to ring[k + 1])
+    pub esag: Vec<f64>,
 }
 
 impl Pad {
     pub fn on(&self, l: usize) -> bool {
         self.layers & (1 << l) != 0
+    }
+
+    /// Distance from p outside the ring to the true outline, at least (each edge less its sag).
+    pub fn out_dist(&self, p: Pt) -> f64 {
+        let n = self.ring.len();
+        (0..n).map(|k| seg_dist(p, self.ring[k], self.ring[(k + 1) % n]) - self.esag[k]).fold(f64::INFINITY, f64::min)
     }
 }
 
@@ -73,6 +81,8 @@ pub struct Mesh {
     pub vert_tris: Vec<Vec<usize>>,
     pub elen: Vec<f64>,
     pub pads: Vec<Pad>,
+    /// per vertex: how far the true outline of its pads sticks out past the ring edges at it (0 off pads)
+    pub vsag: Vec<f64>,
     pub edge_clearance: f64,
     /// vertices binned into VGRID mm cells, for searching vertices in a rectangle
     pub vgrid: HashMap<(i64, i64), Vec<usize>>,
@@ -167,20 +177,11 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for (i, p) in b.pads.iter().enumerate() {
         let Some((_, shp)) = p.shapes.iter().next() else { continue };
         let ring = simplify_ring(&shp[0][0], 0.04);
-        // how far the true outline (on all layers) sticks out past the simplified ring: the
-        // sagitta of a rounding arc over its chord. Added to the pad clearance, so a track
-        // tangent to the vertex circles keeps at least the clearance from the arc
-        let sag = p
-            .shapes
-            .values()
-            .flat_map(|polys| polys.iter())
-            .flat_map(|poly| poly[0].iter())
-            .filter(|&&q| !in_ring(q, &ring))
-            .map(|&q| ring_dist(q, &ring))
-            .fold(0.0, f64::max)
-            // the exported outline is inscribed in the arcs (ERROR_INSIDE): KiCad measures to
-            // the arcs, which lie farther out
-            + ARC_ERR;
+        // how far the true outline (on all layers) sticks out past each edge of the simplified ring: the
+        // sagitta of a rounding arc over its chord. Added to the pad clearance, so a track tangent to the
+        // vertex circles keeps at least the clearance from the arc
+        let esag = edge_sags(&ring, p.shapes.values().flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied()));
+        let sag = esag.iter().copied().fold(ARC_ERR, f64::max);
         let mut mask = 0;
         for l in p.shapes.keys() {
             if let Some(k) = lidx(l) {
@@ -199,6 +200,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             clearance: pad_clear[i],
             src: i,
             sag,
+            esag,
         });
         src.push(i);
     }
@@ -380,6 +382,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     // one vertex (owned by both groups), so both rings stay constraints
     split_crossing(&mut group_ring);
     let mut owner2: Vec<Option<usize>> = vec![None; xy.len()];
+    let mut vsag_at: HashMap<usize, f64> = HashMap::new();
     let mut at: HashMap<(u64, u64), (usize, usize)> = HashMap::new();
     let bits = |q: Pt| (q[0].to_bits(), q[1].to_bits());
     for (k, ring) in group_ring.iter().enumerate() {
@@ -405,6 +408,20 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             if r.last() != Some(&v) && r.first() != Some(&v) {
                 r.push(v);
             }
+        }
+        // the true outlines of the ring's pads: sag per edge (a vertex takes its two edges')
+        let members: Vec<usize> = match ring_pad[k] {
+            Some(i) => vec![i],
+            None => groups[gi].clone(),
+        };
+        let polys: Vec<&Vec<Pt>> = members.iter().flat_map(|&i| b.pads[src[i]].shapes.values().flat_map(|ps| ps.iter().map(|poly| &poly[0]))).collect();
+        let rp: Vec<Pt> = r.iter().map(|&v| xy[v]).collect();
+        let es = edge_sags(&rp, polys.iter().flat_map(|poly| poly.iter().copied()));
+        let n = r.len();
+        for (j, &v) in r.iter().enumerate() {
+            let s = es[j].max(es[(j + n - 1) % n]);
+            let e = vsag_at.entry(v).or_insert(0.0);
+            *e = e.max(s);
         }
         rings.push(r);
     }
@@ -526,6 +543,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for (v, p) in xy.iter().enumerate() {
         vgrid.entry(((p[0] / VGRID).floor() as i64, (p[1] / VGRID).floor() as i64)).or_default().push(v);
     }
+    let vsag: Vec<f64> = (0..xy.len()).map(|v| vsag_at.get(&v).copied().unwrap_or(0.0)).collect();
     Ok(Mesh {
         layers,
         net_names,
@@ -543,9 +561,26 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         vert_tris,
         elen,
         pads,
+        vsag,
         edge_clearance: b.rules.edge_clearance,
         vgrid,
     })
+}
+
+/// How far the points `pts` of a true outline stick out past each edge of `ring` (edge k: ring[k] to
+/// ring[k + 1]; a point counts for its nearest edge), plus ARC_ERR: the exported outline is inscribed in
+/// the arcs (ERROR_INSIDE), and KiCad measures to the arcs, which lie farther out.
+fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
+    let n = ring.len();
+    let mut es = vec![0.0f64; n];
+    for q in pts {
+        if n < 2 || in_ring(q, ring) {
+            continue;
+        }
+        let (k, d) = (0..n).map(|k| (k, seg_dist(q, ring[k], ring[(k + 1) % n]))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
+        es[k] = es[k].max(d);
+    }
+    es.iter().map(|&s| s + ARC_ERR).collect()
 }
 
 /// Union of rings (a connected group): the outer outline.
