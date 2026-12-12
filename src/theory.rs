@@ -1091,6 +1091,19 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
     out
 }
 
+/// A zone: node, place along the band, the stretch of the band it owns.
+type Zone = (Nd, f64, f64, f64);
+
+/// The zones a wire wraps right by its two ends: node as the path wraps it, the wires across its half-cut, the
+/// path from the end round it.
+type Held = [Option<(Nd, Vec<u32>, Vec<Pt>)>; 2];
+
+/// How far the drawn arc round a node may lie outside its circle (a circumscribed polygon).
+const ARC_TOL: f64 = 0.01;
+
+/// Passes of the construction in which the zones of each wire take those of the others.
+const ZONE_PASSES: usize = 4;
+
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.
 pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
     let sk = Sketch::new(r);
@@ -1101,48 +1114,112 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         (v.len() == 2).then(|| [v[0], v[1]])
     });
     let off = Off::from_env();
-    let res: Vec<(Track, usize, f64)> = (0..sk.runs.len())
-        .into_par_iter()
-        .map(|bi| {
-            let run = &sk.runs[bi];
-            let band = &sk.bands[bi];
-            let (net, l) = (run.net, run.l);
-            let show = dbg.as_deref() == Some(m.net_names[net].as_str());
-            // how much less a zone needs for this wire at its minimum width than at `w` (none with neck-down off)
-            let narrow = |w: f64| if off.neck { 0.0 } else { (w - r.w_min_net(net)).max(0.0) / 2.0 };
-            let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
-            let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
-            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-            // pads of the end copper: a half-cut may pass over them (the end slides there)
-            let end_pads: Vec<usize> = [run.v0, run.v1]
-                .iter()
-                .filter(|&&v| matches!(m.kind[v], Kind::Pad | Kind::Center))
-                .flat_map(|&v| m.groups[m.group_on(v, l)].iter().copied())
-                .collect();
-            // zones look at the band outside its end copper (inside it the end slides)
-            let bpts: &[Pt] = if band.clip.len() >= 2 { &band.clip } else { &band.pts };
-            for p in bpts {
-                (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
-            }
-            let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
-            if show {
-                if let Some(p) = dbg_pt {
-                    for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
-                        eprintln!("  vert v{w} {:?} {:.4?} obst {} owner {:?}", m.kind[w], m.xy[w], is_obstacle(r, w, l), m.owner[w]);
-                    }
+    let nv = m.xy.len();
+    // one wire: its zones (with the wires inside each, by band) from the zones of the others in `prev`, and its
+    // path round them
+    let build = |bi: usize, prev: Option<&[Held]>, print: bool| -> (Track, usize, f64, Held) {
+        let run = &sk.runs[bi];
+        let band = &sk.bands[bi];
+        let (net, l) = (run.net, run.l);
+        let show = print && dbg.as_deref() == Some(m.net_names[net].as_str());
+        // how much less a zone needs for this wire at its minimum width than at `w` (none with neck-down off)
+        let narrow = |w: f64| if off.neck { 0.0 } else { (w - r.w_min_net(net)).max(0.0) / 2.0 };
+        let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
+        let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        // pads of the end copper: a half-cut may pass over them (the end slides there)
+        let end_pads: Vec<usize> = [run.v0, run.v1]
+            .iter()
+            .filter(|&&v| matches!(m.kind[v], Kind::Pad | Kind::Center))
+            .flat_map(|&v| m.groups[m.group_on(v, l)].iter().copied())
+            .collect();
+        // zones look at the band outside its end copper (inside it the end slides)
+        let bpts: &[Pt] = if band.clip.len() >= 2 { &band.clip } else { &band.pts };
+        for p in bpts {
+            (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+        }
+        let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
+        if show {
+            if let Some(p) = dbg_pt {
+                for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
+                    eprintln!("  vert v{w} {:?} {:.4?} obst {} owner {:?}", m.kind[w], m.xy[w], is_obstacle(r, w, l), m.owner[w]);
                 }
             }
-            // the wire's ends, fixed with its terminals
-            let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
-            let (s0, e0) = (end(0, p0), end(1, p1));
-            // zones, one per passage of the band by a feature: (node, place along the band, stretch it owns)
-            let nv = m.xy.len();
-            let mut cand: Vec<(Nd, f64, f64, f64)> = Vec::new();
-            for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
-                if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
+        }
+        // the wire's ends, fixed with its terminals
+        let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
+        let (s0, e0) = (end(0, p0), end(1, p1));
+        // zones, one per passage of the band by a feature: (node, place along the band, stretch it owns), and
+        // the wires across each one's half-cut
+        let mut cand: Vec<Zone> = Vec::new();
+        let mut inside: Vec<Vec<u32>> = Vec::new();
+        for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
+            if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
+                continue;
+            }
+            let c = m.xy[w];
+            for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
+                let Passage { d, q, k, along, lo, hi } = ps;
+                if d > REACH || d < 1e-12 {
                     continue;
                 }
-                let c = m.xy[w];
+                let (a, b) = (bpts[k], bpts[k + 1]);
+                let side = orient(a, b, c);
+                if side.abs() < 1e-12 * dist(a, b).max(1e-9) {
+                    continue;
+                }
+                // the half-cut must run through free space: not into w's own copper, not through other pads
+                let dir = [(q[0] - c[0]) / d, (q[1] - c[1]) / d];
+                let step = (1e-4f64).min(d / 2.0);
+                if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q, &end_pads) {
+                    continue;
+                }
+                // every wire across the half-cut, this one's other passes of the feature too (its copper lies there)
+                let crossed: Vec<u32> = sk.crossings(l, c, q, None).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| x.1 as u32).collect();
+                let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
+                if own(w) && !stack.iter().any(|&n| n != net) {
+                    continue;
+                }
+                // a zone may not swallow an end of the wire its passage reaches (a passage that does not reach
+                // the end is cut off from it by the feature's other passes): down to the end where the exact need
+                // (no band EPS) still fits there, else the misfit stays
+                let full = zone_radius(r, w, l, net, &stack, off, EPS);
+                let exact = zone_radius(r, w, l, net, &stack, off, 0.0);
+                let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+                let mut rr = full;
+                if lo == f64::NEG_INFINITY {
+                    rr = rr.min(cap(s0));
+                }
+                if hi == f64::INFINITY {
+                    rr = rr.min(cap(e0));
+                }
+                let tight = rr < full - EPS;
+                if rr <= 1e-6 {
+                    continue;
+                }
+                let nr = rr.min(full - narrow(r.w_at(net, w))).max(0.0);
+                if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
+                    eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
+                }
+                cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr }, along, lo, hi));
+                inside.push(crossed);
+            }
+        }
+        // terminals of other wires (of this net too, with other wires between): the disk of a wire's end
+        for (ti, t) in sk.terms.iter().enumerate() {
+            if t.l != l || t.band == bi {
+                continue;
+            }
+            let tpads: Vec<usize> = match m.kind[t.v] {
+                Kind::Pad | Kind::Center => m.groups[m.group_on(t.v, l)].clone(),
+                _ => Vec::new(),
+            };
+            let skip: Vec<usize> = end_pads.iter().chain(&tpads).copied().collect();
+            {
+                let c = t.e;
+                if c[0] < x0 - REACH || c[0] > x1 + REACH || c[1] < y0 - REACH || c[1] > y1 + REACH {
+                    continue;
+                }
                 for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
                     let Passage { d, q, k, along, lo, hi } = ps;
                     if d > REACH || d < 1e-12 {
@@ -1150,26 +1227,19 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     }
                     let (a, b) = (bpts[k], bpts[k + 1]);
                     let side = orient(a, b, c);
-                    if side.abs() < 1e-12 * dist(a, b).max(1e-9) {
+                    if side.abs() < 1e-12 * dist(a, b).max(1e-9) || sk.blocked(r, l, c, q, &skip) {
                         continue;
                     }
-                    // the half-cut must run through free space: not into w's own copper, not through other pads
-                    let dir = [(q[0] - c[0]) / d, (q[1] - c[1]) / d];
-                    let step = (1e-4f64).min(d / 2.0);
-                    if m.kind[w] == Kind::Pad && in_copper(r, w, l, [c[0] + dir[0] * step, c[1] + dir[1] * step]) || sk.blocked(r, l, c, q, &end_pads) {
+                    let crossed: Vec<u32> = sk.crossings(l, c, q, Some(t.band)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| x.1 as u32).collect();
+                    let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
+                    // a terminal of this net is this wire's copper, unless other wires run between
+                    if t.net == net && !stack.iter().any(|&n| n != net) {
                         continue;
                     }
-                    // every wire across the half-cut, this one's other passes of the feature too (its copper lies there)
-                    let stack: Vec<usize> = sk.crossings(l, c, q, None).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
-                    if own(w) && !stack.iter().any(|&n| n != net) {
-                        continue;
-                    }
-                    // a zone may not swallow an end of the wire its passage reaches (a passage that does not reach
-                    // the end is cut off from it by the feature's other passes): down to the end where the exact need
-                    // (no band EPS) still fits there, else the misfit stays
-                    let full = zone_radius(r, w, l, net, &stack, off, EPS);
-                    let exact = zone_radius(r, w, l, net, &stack, off, 0.0);
+                    // a zone may not swallow an end of this wire its passage reaches, as for features
+                    let exact = term_radius(r, t, l, net, &stack, off, 0.0);
                     let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+                    let full = term_radius(r, t, l, net, &stack, off, EPS);
                     let mut rr = full;
                     if lo == f64::NEG_INFINITY {
                         rr = rr.min(cap(s0));
@@ -1181,205 +1251,240 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     if rr <= 1e-6 {
                         continue;
                     }
-                    let nr = rr.min(full - narrow(r.w_at(net, w))).max(0.0);
+                    let nr = rr.min(full - narrow(r.w_at(net, t.v))).max(0.0);
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
-                        eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
+                        eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
-                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr }, along, lo, hi));
-                }
-            }
-            // terminals of other wires (of this net too, with other wires between): the disk of a wire's end
-            for (ti, t) in sk.terms.iter().enumerate() {
-                if t.l != l || t.band == bi {
-                    continue;
-                }
-                let tpads: Vec<usize> = match m.kind[t.v] {
-                    Kind::Pad | Kind::Center => m.groups[m.group_on(t.v, l)].clone(),
-                    _ => Vec::new(),
-                };
-                let skip: Vec<usize> = end_pads.iter().chain(&tpads).copied().collect();
-                {
-                    let c = t.e;
-                    if c[0] < x0 - REACH || c[0] > x1 + REACH || c[1] < y0 - REACH || c[1] > y1 + REACH {
+                    // terminals at one point (wires ending at one pad centre): one zone, the widest
+                    let s = if side > 0.0 { rr } else { -rr };
+                    if let Some(zi) = cand.iter().position(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
+                        if rr > cand[zi].0.s.abs() {
+                            let z = &mut cand[zi].0;
+                            (z.s, z.tight, z.n) = (s, tight, nr);
+                            inside[zi] = crossed;
+                        }
                         continue;
                     }
-                    for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
-                        let Passage { d, q, k, along, lo, hi } = ps;
-                        if d > REACH || d < 1e-12 {
-                            continue;
-                        }
-                        let (a, b) = (bpts[k], bpts[k + 1]);
-                        let side = orient(a, b, c);
-                        if side.abs() < 1e-12 * dist(a, b).max(1e-9) || sk.blocked(r, l, c, q, &skip) {
-                            continue;
-                        }
-                        let stack: Vec<usize> = sk.crossings(l, c, q, Some(t.band)).into_iter().filter(|x| x.0 < d - 1e-9).map(|x| sk.bands[x.1].net).collect();
-                        // a terminal of this net is this wire's copper, unless other wires run between
-                        if t.net == net && !stack.iter().any(|&n| n != net) {
-                            continue;
-                        }
-                        // a zone may not swallow an end of this wire its passage reaches, as for features
-                        let exact = term_radius(r, t, l, net, &stack, off, 0.0);
-                        let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
-                        let full = term_radius(r, t, l, net, &stack, off, EPS);
-                        let mut rr = full;
-                        if lo == f64::NEG_INFINITY {
-                            rr = rr.min(cap(s0));
-                        }
-                        if hi == f64::INFINITY {
-                            rr = rr.min(cap(e0));
-                        }
-                        let tight = rr < full - EPS;
-                        if rr <= 1e-6 {
-                            continue;
-                        }
-                        let nr = rr.min(full - narrow(r.w_at(net, t.v))).max(0.0);
-                        if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
-                            eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
-                        }
-                        // terminals at one point (wires ending at one pad centre): one zone, the widest
-                        let s = if side > 0.0 { rr } else { -rr };
-                        if let Some(z) = cand.iter_mut().find(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
-                            if rr > z.0.s.abs() {
-                                (z.0.s, z.0.tight, z.0.n) = (s, tight, nr);
-                            }
-                            continue;
-                        }
-                        cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight, n: nr }, along, lo, hi));
-                    }
+                    cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight, n: nr }, along, lo, hi));
+                    inside.push(crossed);
                 }
             }
-            // a corner of the band takes the zone of the passage it lies in
-            let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
-            // start from the corners of the band, with their zones, on the sides the band wraps them
-            // the ends slide over the end copper: they start where the band leaves it
-            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0 }];
-            let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
-            let mut corners: Vec<(Nd, f64)> = band
-                .nodes
-                .iter()
-                .filter(|nd| nd.v != usize::MAX)
-                .filter_map(|nd| match zone_at(nd.v, nearest_on(nd.c, bpts).3) {
-                    Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
-                    // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
-                    // (the end slides over it)
-                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, nearest_on(nd.c, bpts).3)),
-                })
-                .collect();
-            corners.sort_by(|a, b| a.1.total_cmp(&b.1));
-            corners.dedup_by_key(|x| x.0.id);
-            for (nd, a) in corners {
-                nodes.push(nd);
-                ranks.push(a);
+            // the body of t's wire by its end: the zone it wraps last before the end, seen from this wire beyond it
+            // as that zone plus the wire's width and the spacing (the half-cut from that feature to this wire may
+            // run through the pads the wires end on, and miss them); a wire of this net is this wire's copper
+            let Some(prev) = prev.filter(|_| t.net != net) else { continue };
+            let tb = t.band;
+            let ei = usize::from(sk.ends[tb][0] != Some(ti));
+            if let Some((z, tin, body)) = &prev[tb][ei] {
+                if tin.contains(&(bi as u32)) || dist(z.c, t.e) < 1e-9 || z.v != TERM && in_copper(r, t.v, l, z.c) {
+                    continue;
+                }
+                let (f, rb) = (z.c, z.s.abs());
+                let wa = r.w_at(net, if z.v == TERM { t.v } else { z.v });
+                let need = rb + t.w / 2.0 + r.cw(l, t.net, net) + wa / 2.0;
+                for (pi, ps) in passages(f, bpts).into_iter().enumerate() {
+                    let Passage { d, q, k, along, lo, hi } = ps;
+                    // only where t's wire runs between the feature and this one
+                    if d > REACH || d <= rb || !body.windows(2).any(|w| crate::geom::segs_cross(f, q, w[0], w[1])) {
+                        continue;
+                    }
+                    let (a, b) = (bpts[k], bpts[k + 1]);
+                    let side = orient(a, b, f);
+                    if side.abs() < 1e-12 * dist(a, b).max(1e-9) {
+                        continue;
+                    }
+                    let cap = |e: Pt| if dist(f, e) >= need - 1e-9 { dist(f, e) - 1e-7 } else { dist(f, e) - 0.002 };
+                    let full = need + EPS;
+                    let mut rr = full;
+                    if lo == f64::NEG_INFINITY {
+                        rr = rr.min(cap(s0));
+                    }
+                    if hi == f64::INFINITY {
+                        rr = rr.min(cap(e0));
+                    }
+                    if rr <= 1e-6 {
+                        continue;
+                    }
+                    let nr = rr.min(full - narrow(wa)).max(0.0);
+                    if show && dbg_pt.is_some_and(|p| dist(p, f) < 1.5) {
+                        eprintln!("  body zone {} {f:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3}", m.net_names[t.net], side > 0.0);
+                    }
+                    let mut ins = tin.clone();
+                    ins.push(tb as u32);
+                    let (sv, tight) = (if side > 0.0 { rr } else { -rr }, rr < full - EPS);
+                    // a zone of the same feature and passage already there: one zone, the widest
+                    if let Some(zi) = cand.iter().position(|x| dist(x.0.c, f) < 1e-9 && x.0.s * sv > 0.0 && x.2 == lo && x.3 == hi) {
+                        if rr > cand[zi].0.s.abs() {
+                            let x = &mut cand[zi].0;
+                            (x.s, x.tight, x.n) = (sv, tight, nr);
+                            inside[zi] = ins;
+                        }
+                        continue;
+                    }
+                    let id = nv * 1000 + sk.terms.len() * 64 + (((tb << 1) + ei) << 4) + pi;
+                    cand.push((Nd { c: f, s: sv, id, v: z.v, tight, n: nr }, along, lo, hi));
+                    inside.push(ins);
+                }
             }
-            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 });
-            ranks.push(f64::INFINITY);
-            let mut pin: Vec<usize> = Vec::new();
-            let mut path: Vec<Pt>;
-            let mut kept: Vec<Nd>;
-            let mut rounds = 0;
-            loop {
-                // removing a node may not change the homotopy: the band over the stretch between the
-                // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
-                let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| winds_round(nodes[ik].c, bpts, total, ranks[ia], ranks[ib], &[a, b]);
-                let (p, owner, k) = disk_path_keep(&nodes, &pin, &keep);
-                path = p;
-                kept = k;
-                rounds += 1;
-                if rounds > 300 {
+        }
+        // a corner of the band takes the zone of the passage it lies in
+        let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
+        // start from the corners of the band, with their zones, on the sides the band wraps them
+        // the ends slide over the end copper: they start where the band leaves it
+        let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0 }];
+        let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
+        let mut corners: Vec<(Nd, f64)> = band
+            .nodes
+            .iter()
+            .filter(|nd| nd.v != usize::MAX)
+            .filter_map(|nd| match zone_at(nd.v, nearest_on(nd.c, bpts).3) {
+                Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
+                // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
+                // (the end slides over it)
+                None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, nearest_on(nd.c, bpts).3)),
+            })
+            .collect();
+        corners.sort_by(|a, b| a.1.total_cmp(&b.1));
+        corners.dedup_by_key(|x| x.0.id);
+        for (nd, a) in corners {
+            nodes.push(nd);
+            ranks.push(a);
+        }
+        nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 });
+        ranks.push(f64::INFINITY);
+        let mut pin: Vec<usize> = Vec::new();
+        let mut path: Vec<Pt>;
+        let mut kept: Vec<Nd>;
+        let mut rounds = 0;
+        loop {
+            // removing a node may not change the homotopy: the band over the stretch between the
+            // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
+            let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| winds_round(nodes[ik].c, bpts, total, ranks[ia], ranks[ib], &[a, b]);
+            let (p, owner, k) = disk_path_keep(&nodes, &pin, &keep);
+            path = p;
+            kept = k;
+            rounds += 1;
+            if rounds > 300 {
+                break;
+            }
+            let mut worst: Option<(f64, usize)> = None;
+            for (i, &(nd, _, lo, hi)) in cand.iter().enumerate() {
+                if kept.iter().any(|x| x.id == nd.id) {
+                    continue;
+                }
+                let rr = nd.s.abs();
+                // only the part of the path over the stretch of the band this passage owns (by the places of
+                // the nodes along the band)
+                let over: Vec<usize> = (0..path.len().saturating_sub(1))
+                    .filter(|&j| {
+                        let (a, b) = (ranks[owner[j]], ranks[owner[j + 1]]);
+                        if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
+                    })
+                    .collect();
+                let dmin = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi)).fold(f64::INFINITY, f64::min);
+                // the path may also clear the zone by passing the feature on the other side: the band and
+                // the path over that stretch then wind round the feature (a change of homotopy, as deep as
+                // the zone and the distance together)
+                let pen = if dmin < rr - 1e-4 {
+                    rr - dmin
+                } else if !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
+                    rr + dmin
+                } else {
+                    0.0
+                };
+                if pen > 0.0 && worst.is_none_or(|w| pen > w.0) {
+                    worst = Some((pen, i));
+                }
+            }
+            let Some((pen, i)) = worst else { break };
+            let (nd, a, _, _) = cand[i];
+            if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
+                eprintln!("  round {rounds}: insert v{} pen {pen:.5} nodes {:?}", nd.v, nodes.iter().map(|x| (x.v as i64, format!("{:.3?} {:.3}", x.c, x.s))).collect::<Vec<_>>());
+            }
+            if nodes.iter().any(|x| x.id == nd.id) {
+                if pin.contains(&nd.id) {
                     break;
                 }
-                let mut worst: Option<(f64, usize)> = None;
-                for (i, &(nd, _, lo, hi)) in cand.iter().enumerate() {
-                    if kept.iter().any(|x| x.id == nd.id) {
-                        continue;
-                    }
-                    let rr = nd.s.abs();
-                    // only the part of the path over the stretch of the band this passage owns (by the places of
-                    // the nodes along the band)
-                    let over: Vec<usize> = (0..path.len().saturating_sub(1))
-                        .filter(|&j| {
-                            let (a, b) = (ranks[owner[j]], ranks[owner[j + 1]]);
-                            if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
-                        })
-                        .collect();
-                    let dmin = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi)).fold(f64::INFINITY, f64::min);
-                    // the path may also clear the zone by passing the feature on the other side: the band and
-                    // the path over that stretch then wind round the feature (a change of homotopy, as deep as
-                    // the zone and the distance together)
-                    let pen = if dmin < rr - 1e-4 {
-                        rr - dmin
-                    } else if !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
-                        rr + dmin
-                    } else {
-                        0.0
-                    };
-                    if pen > 0.0 && worst.is_none_or(|w| pen > w.0) {
-                        worst = Some((pen, i));
-                    }
-                }
-                let Some((pen, i)) = worst else { break };
-                let (nd, a, _, _) = cand[i];
-                if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
-                    eprintln!("  round {rounds}: insert v{} pen {pen:.5} nodes {:?}", nd.v, nodes.iter().map(|x| (x.v as i64, format!("{:.3?} {:.3}", x.c, x.s))).collect::<Vec<_>>());
-                }
-                if nodes.iter().any(|x| x.id == nd.id) {
-                    if pin.contains(&nd.id) {
-                        break;
-                    }
-                    pin.push(nd.id);
-                    continue;
-                }
-                let pos = ranks.iter().position(|&x| x > a).unwrap_or(nodes.len() - 1).clamp(1, nodes.len() - 1);
-                nodes.insert(pos, nd);
-                ranks.insert(pos, a);
+                pin.push(nd.id);
+                continue;
             }
-            // zones on opposite sides that overlap even for the narrow wire: the content did not fit there (by
-            // the zones' own radii: the path shrinks such pairs to leave a gap)
-            let (mut over, mut deficit) = (0usize, 0.0f64);
-            let zone_n = |x: &Nd| nodes.iter().find(|n| n.id == x.id).map_or(x.n, |n| n.n);
-            for w in kept.windows(2) {
-                let (a, b) = (w[0], w[1]);
-                if a.s * b.s < 0.0 {
-                    let x = zone_n(&a) + zone_n(&b) - dist(a.c, b.c);
-                    if x > 1e-4 {
-                        over += 1;
-                        deficit = deficit.max(x);
-                    }
+            let pos = ranks.iter().position(|&x| x > a).unwrap_or(nodes.len() - 1).clamp(1, nodes.len() - 1);
+            nodes.insert(pos, nd);
+            ranks.insert(pos, a);
+        }
+        // zones on opposite sides that overlap even for the narrow wire: the content did not fit there (by
+        // the zones' own radii: the path shrinks such pairs to leave a gap)
+        let (mut over, mut deficit) = (0usize, 0.0f64);
+        let zone_n = |x: &Nd| nodes.iter().find(|n| n.id == x.id).map_or(x.n, |n| n.n);
+        for w in kept.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if a.s * b.s < 0.0 {
+                let x = zone_n(&a) + zone_n(&b) - dist(a.c, b.c);
+                if x > 1e-4 {
+                    over += 1;
+                    deficit = deficit.max(x);
                 }
             }
-            if show {
-                eprintln!("core {} l{l}: zones {} nodes {} rounds {rounds} over {over}", m.net_names[net], cand.len(), kept.len());
-                eprintln!("  band {:.3?}", band.pts);
-                for nd in &band.nodes {
-                    eprintln!("  hair v{} {:.3?} s {:.4} {:?} zone {:?}", nd.v, nd.c, nd.s, m.kind.get(nd.v), zone_at(nd.v, nearest_on(nd.c, bpts).3).map(|i| cand[i].0.s));
-                }
-                for nd in &kept {
-                    eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
-                }
+        }
+        if show {
+            eprintln!("core {} l{l}: zones {} nodes {} rounds {rounds} over {over}", m.net_names[net], cand.len(), kept.len());
+            eprintln!("  band {:.3?}", band.pts);
+            for nd in &band.nodes {
+                eprintln!("  hair v{} {:.3?} s {:.4} {:?} zone {:?}", nd.v, nd.c, nd.s, m.kind.get(nd.v), zone_at(nd.v, nearest_on(nd.c, bpts).3).map(|i| cand[i].0.s));
             }
-            // on to the end vertices through their copper, where the whole width of the wire stays in it (the end
-            // is in its copper already: a stub into a thin part, a notched pad's centre, would stick out)
-            if path.len() >= 2 {
-                let inside = |v: usize, a: Pt, b: Pt| (1..=10).all(|k| copper_depth(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)) >= r.w_at(net, v) / 2.0 - 1e-9);
-                if path[0] != p0 && inside(run.v0, p0, path[0]) {
-                    path.insert(0, p0);
-                }
-                let k = path.len();
-                if path[k - 1] != p1 && inside(run.v1, path[k - 1], p1) {
-                    path.push(p1);
-                }
+            for nd in &kept {
+                eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
             }
-            path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
-            if path.len() < 2 {
-                path = vec![p0, p1];
+        }
+        // on to the end vertices through their copper, where the whole width of the wire stays in it (the end
+        // is in its copper already: a stub into a thin part, a notched pad's centre, would stick out)
+        if path.len() >= 2 {
+            let inside = |v: usize, a: Pt, b: Pt| (1..=10).all(|k| copper_depth(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)) >= r.w_at(net, v) / 2.0 - 1e-9);
+            if path[0] != p0 && inside(run.v0, p0, path[0]) {
+                path.insert(0, p0);
             }
-            (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit)
-        })
-        .collect();
+            let k = path.len();
+            if path[k - 1] != p1 && inside(run.v1, path[k - 1], p1) {
+                path.push(p1);
+            }
+        }
+        path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
+        if path.len() < 2 {
+            path = vec![p0, p1];
+        }
+        // the zones next to the ends, as the path wraps them
+        let held_at = |k: usize, rev: bool| -> Option<(Nd, Vec<u32>, Vec<Pt>)> {
+            let nd = kept.get(k).filter(|nd| nd.v != usize::MAX)?;
+            let i = cand.iter().position(|z| z.0.id == nd.id)?;
+            // from the end to where the path leaves the node's circle (the arc is a circumscribed polygon)
+            let on = |p: &Pt| dist(*p, nd.c) <= nd.s.abs() + ARC_TOL;
+            let pts: Vec<Pt> = if rev { path.iter().rev().copied().collect() } else { path.clone() };
+            let a = pts.iter().position(on)?;
+            let b = a + pts[a..].iter().take_while(|p| on(p)).count();
+            Some((*nd, inside[i].clone(), pts[..b].to_vec()))
+        };
+        let held = [held_at(1, false), kept.len().checked_sub(2).and_then(|k| held_at(k, true))];
+        (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit, held)
+    };
+    // the zones of each wire take those of the others (bodies by their ends): again until they settle
+    let n = sk.runs.len();
+    let mut res: Vec<_> = (0..n).into_par_iter().map(|bi| build(bi, None, false)).collect();
+    for pass in 1..=ZONE_PASSES {
+        let prev: Vec<Held> = res.iter().map(|x| x.3.clone()).collect();
+        let last = pass == ZONE_PASSES;
+        res = (0..n).into_par_iter().map(|bi| build(bi, Some(&prev), last)).collect();
+        let key = |h: &Held| h.iter().map(|z| z.as_ref().map(|z| (z.0.id, z.0.s.to_bits()))).collect::<Vec<_>>();
+        let same = res.iter().zip(&prev).all(|(x, p)| key(&x.3) == key(p));
+        if same && !last {
+            if dbg.is_some() {
+                res = (0..n).into_par_iter().map(|bi| build(bi, Some(&prev), true)).collect();
+            }
+            break;
+        }
+    }
     let mut st = InflateStats::default();
     let mut out = Vec::with_capacity(res.len());
-    for (t, o, d) in res {
+    for (t, o, d, _) in res {
         st.squeezed += o.min(1);
         st.deficit = st.deficit.max(d);
         out.push(Some(t));
