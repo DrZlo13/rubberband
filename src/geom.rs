@@ -97,6 +97,20 @@ pub fn centroid(r: &[Pt]) -> Pt {
     [r.iter().map(|p| p[0]).sum::<f64>() / n, r.iter().map(|p| p[1]).sum::<f64>() / n]
 }
 
+/// A point strictly inside a simple ring (convex or not): inside the ear at its leftmost vertex, or
+/// halfway to the nearest vertex that cuts into that ear.
+pub fn inner_pt(r: &[Pt]) -> Pt {
+    let n = r.len();
+    let i = (0..n).min_by(|&a, &c| r[a][0].total_cmp(&r[c][0]).then(r[a][1].total_cmp(&r[c][1]))).unwrap();
+    let (a, v, c) = (r[(i + n - 1) % n], r[i], r[(i + 1) % n]);
+    let ear = [a, v, c];
+    let cut = (0..n).filter(|&k| k != i && k != (i + n - 1) % n && k != (i + 1) % n && in_ring(r[k], &ear)).min_by(|&p, &q| dist(r[p], v).total_cmp(&dist(r[q], v)));
+    match cut {
+        Some(k) => lerp(v, r[k], 0.5),
+        None => centroid(&ear),
+    }
+}
+
 pub fn bbox(r: &[Pt]) -> [f64; 4] {
     let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     for p in r {

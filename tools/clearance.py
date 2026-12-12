@@ -3,7 +3,7 @@
 """Our own exact clearance check of a routing (repeatable, and without the report truncation KiCad has):
 copper of tracks, vias and pads of different nets on the same layer closer than the clearance, and
 routed copper (tracks, vias) closer to the board edge than the edge clearance or outside the board
-(cutouts and inner outlines included).
+(cutouts and inner outlines included), and routed copper inside keepout areas that bar it.
 
     python tools/clearance.py board.json route.json [--list N]
 
@@ -31,7 +31,7 @@ DRC_EPS = 0.0005
 
 def check(b, r):
     """Violations of a routing: (worst per item pair {key: (distance, need, point, layer)}, edge
-    {net: (distance, point)}, edge clearance)."""
+    {net: (distance, point)}, edge clearance, keepout {(net, area): point})."""
     if 'clr' not in b:
         sys.exit('the board has no clearance tables: re-export (export_board.py) or run kicad/dru.py board.json')
     c = b['clr']
@@ -115,7 +115,19 @@ def check(b, r):
         if d < ec - DRC_EPS and (n not in edge or d < edge[n][0]):
             p = nearest_points(g, edge_line)[0]
             edge[n] = (d, (round(p.x, 3), round(p.y, 3)))
-    return worst, edge, ec
+    # keepout areas: a track (no_tracks) or via (no_vias) on a layer of the area overlapping it
+    keep = {}
+    for ko in b.get('keepouts', []):
+        bar = {'track': ko.get('no_tracks'), 'via': ko.get('no_vias')}
+        area_k = unary_union([Polygon(poly[0], poly[1:]) for poly in ko['poly']])
+        for i, (l, n, g, ri, k, _) in enumerate(items):
+            if k == 'pad' or not bar[k] or l not in ko['layers'] or (n, ko['name']) in keep:
+                continue
+            x = geoms[i].intersection(area_k)
+            if x.area > 1e-6:
+                p = x.representative_point()
+                keep[(n, ko['name'])] = (round(p.x, 3), round(p.y, 3))
+    return worst, edge, ec, keep
 
 
 def main():
@@ -124,18 +136,20 @@ def main():
     ap.add_argument('route')
     ap.add_argument('--list', type=int, default=0)
     a = ap.parse_args()
-    worst, edge, ec = check(json.load(open(a.board)), json.load(open(a.route)))
+    worst, edge, ec, keep = check(json.load(open(a.board)), json.load(open(a.route)))
     places = {tuple(sorted([k[0][0], k[1][0]])) for k in worst}
     deep = sum(1 for v in worst.values() if v[0] < v[1] - 0.05 or v[0] == 0)  # a short is deep at any rule
     shorts = sum(1 for v in worst.values() if v[0] == 0)
     mn = min((v[0] for v in worst.values()), default=None)
     edge_deep = sum(1 for v in edge.values() if v[0] < ec - 0.05)
     print(f"places {len(places)}, item pairs {len(worst)}, deep(>0.05) {deep}, shorts {shorts}, worst {mn}, "
-          f"edge {len(edge)}, edge deep {edge_deep}")
+          f"edge {len(edge)}, edge deep {edge_deep}, keepout {len(keep)}")
     for k, v in sorted(worst.items(), key=lambda kv: kv[1][0])[:a.list]:
         print(f"  {v[0]:.3f}/{v[1]:.2f} {k[0][0]}:{k[0][1]} — {k[1][0]}:{k[1][1]} at {v[2]}")
     for n, v in sorted(edge.items(), key=lambda kv: kv[1][0])[:a.list]:
         print(f"  {v[0]:.3f}/{ec:.2f} {n} — board edge at {v[1]}")
+    for (n, name), p in sorted(keep.items())[:a.list]:
+        print(f"  {n} — keepout {name!r} at {p}")
 
 
 if __name__ == '__main__':

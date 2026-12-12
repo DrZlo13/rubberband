@@ -35,7 +35,8 @@ pub struct Pad {
     pub center: usize,
     /// largest clearance to foreign copper (per rules)
     pub clearance: f64,
-    /// index of the pad in `board.pads`
+    /// index of the pad in `board.pads`; `KEEPOUT` for a keepout area tracks may not enter (no net,
+    /// nothing enters it, clearance 0: see `rules::Clr::pad`)
     pub src: usize,
     /// how far the true outline sticks out past the simplified ring (added to the clearance)
     pub sag: f64,
@@ -91,6 +92,9 @@ pub struct Mesh {
 }
 
 const VGRID: f64 = 1.0;
+
+/// `Pad::src` of a keepout area.
+pub const KEEPOUT: usize = usize::MAX;
 
 impl Mesh {
     /// Vertices in the rectangle [x0, x1] × [y0, y1] (by cells, so up to one cell extra).
@@ -180,7 +184,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 
     let pad_clear = rules::pad_clearances(b);
     let mut pads: Vec<Pad> = Vec::new();
-    let mut src: Vec<usize> = Vec::new(); // board pad
+    // per pad: its true outlines on all layers, and the point to put its center at
+    let mut outl: Vec<Vec<&Vec<Pt>>> = Vec::new();
+    let mut spot: Vec<Option<Pt>> = Vec::new();
     for (i, p) in b.pads.iter().enumerate() {
         let Some((_, shp)) = p.shapes.iter().next() else { continue };
         let ring = simplify_ring(&shp[0][0], 0.04);
@@ -209,7 +215,37 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             sag,
             esag,
         });
-        src.push(i);
+        outl.push(p.shapes.values().flat_map(|polys| polys.iter()).map(|poly| &poly[0]).collect());
+        spot.push(Some(p.pos));
+    }
+    // keepout areas where tracks may not go: a pad of no net on the area's layers, each contour of
+    // it whole (its holes barred too)
+    for k in b.keepouts.iter().filter(|k| k.no_tracks) {
+        let mask = k.layers.iter().filter_map(|l| lidx(l)).fold(0, |m, l| m | 1 << l);
+        if mask == 0 {
+            continue;
+        }
+        for poly in &k.poly {
+            let ring = simplify_ring(&poly[0], 0.04);
+            let esag = edge_sags(&ring, poly[0].iter().copied());
+            let sag = esag.iter().copied().fold(0.0, f64::max);
+            pads.push(Pad {
+                id: pads.len(),
+                reference: String::new(),
+                num: k.name.clone(),
+                net: None,
+                layers: mask,
+                bbox: bbox(&ring),
+                ring,
+                center: 0,
+                clearance: 0.0,
+                src: KEEPOUT,
+                sag,
+                esag,
+            });
+            outl.push(vec![&poly[0]]);
+            spot.push(None);
+        }
     }
     // pads overlapping or touching on a shared layer form one ring in the mesh
     let mut parent: Vec<usize> = (0..pads.len()).collect();
@@ -229,6 +265,11 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             }
             let (ba, bc) = (pads[a].bbox, pads[c].bbox);
             if ba[1] > bc[3] + 1e-3 || bc[1] > ba[3] + 1e-3 {
+                continue;
+            }
+            // a keepout is no copper: it never joins a group of pads (a group is one obstacle of one
+            // net; a pad in a keepout keeps its own ring, the overlap is the pad's)
+            if (pads[a].src == KEEPOUT) != (pads[c].src == KEEPOUT) {
                 continue;
             }
             if pads[a].layers & pads[c].layers != 0 && (rings_overlap(&pads[a].ring, &pads[c].ring) || rings_dist(&pads[a].ring, &pads[c].ring) < 1e-3) {
@@ -259,7 +300,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let via_r = b.classes.values().map(|c| c.via_diameter).fold(b.rules.min_via, f64::max) / 2.0;
     let drill_r = b.classes.values().map(|c| c.via_drill).fold(b.rules.min_drill, f64::max) / 2.0;
     let edge_keep = via_r + b.rules.edge_clearance;
-    let margin = |p: &Pad| (via_r + p.clearance).max(drill_r + b.rules.hole_clearance);
+    let margin = |p: &Pad| if p.src == KEEPOUT { via_r } else { (via_r + p.clearance).max(drill_r + b.rules.hole_clearance) };
+    // keepout areas where vias may not go (a via goes through every layer)
+    let no_via: Vec<&Vec<Vec<Pt>>> = b.keepouts.iter().filter(|k| k.no_vias).flat_map(|k| k.poly.iter()).collect();
     let m_max = pads.iter().map(margin).fold(0.0, f64::max);
     let reach = m_max.max(opt.site_near);
     let cell = 2.0;
@@ -282,6 +325,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let fits = |q: Pt| {
         b.on_board(q)
             && edge_dist(q) >= edge_keep
+            && no_via.iter().all(|poly| !in_poly(q, poly) && poly.iter().all(|r| ring_dist(q, r) >= via_r))
             && buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().map(|&i| &pads[i]).all(|p| {
                 let mg = margin(p);
                 q[0] < p.bbox[0] - mg || q[0] > p.bbox[2] + mg || q[1] < p.bbox[1] - mg || q[1] > p.bbox[3] + mg || (!in_ring(q, &p.ring) && ring_dist(q, &p.ring) >= mg)
@@ -421,7 +465,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             Some(i) => vec![i],
             None => groups[gi].clone(),
         };
-        let polys: Vec<&Vec<Pt>> = members.iter().flat_map(|&i| b.pads[src[i]].shapes.values().flat_map(|ps| ps.iter().map(|poly| &poly[0]))).collect();
+        let polys: Vec<&Vec<Pt>> = members.iter().flat_map(|&i| outl[i].iter().copied()).collect();
         let rp: Vec<Pt> = r.iter().map(|&v| xy[v]).collect();
         let es = edge_sags(&rp, polys.iter().flat_map(|poly| poly.iter().copied()));
         let n = r.len();
@@ -436,9 +480,12 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let taken = |xy: &[Pt], c: Pt| xy.iter().any(|&q| dist(q, c) < 0.02);
     for g in &groups {
         for &i in g {
-            let p = &b.pads[src[i]];
             let ring = &pads[i].ring;
-            let mut c = if in_ring(p.pos, ring) { p.pos } else { centroid(ring) };
+            let mut c = match spot[i] {
+                Some(q) if in_ring(q, ring) => q,
+                _ if in_ring(centroid(ring), ring) => centroid(ring),
+                _ => inner_pt(ring),
+            };
             // pad centers must not coincide with each other or with ring points (top and bottom at the same spot)
             let mut k = 0;
             while taken(&xy, c) && k < 16 {

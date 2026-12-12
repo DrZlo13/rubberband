@@ -109,8 +109,12 @@ impl Clr {
         }
     }
 
-    /// Clearance from a pad (index in `board.pads`) to a trace item of net n on layer l.
+    /// Clearance from a pad (index in `board.pads`) to a trace item of net n on layer l. An index past
+    /// the board's pads is a keepout area (see `mesh::Pad::src`): no copper, nothing may enter it, 0.
     pub fn pad(&self, l: usize, pad: usize, it: It, n: usize) -> f64 {
+        if pad >= self.npads {
+            return 0.0;
+        }
         self.pw[self.lt[l]][(it == It::Via) as usize][pad * self.nb + n]
     }
 

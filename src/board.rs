@@ -95,11 +95,18 @@ pub struct Zone {
     pub pad_connection: i32,
 }
 
+/// A rule area (KiCad keepout) on copper layers: what may not enter it.
 #[derive(Deserialize, Debug, Clone)]
 pub struct Keepout {
     pub name: String,
     pub layers: Vec<String>,
     pub poly: Vec<Poly>,
+    #[serde(default)]
+    pub no_tracks: bool,
+    #[serde(default)]
+    pub no_vias: bool,
+    #[serde(default)]
+    pub no_pour: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

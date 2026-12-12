@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Raster pour model: where zone copper ends up and whether thermal reliefs get enough spokes.
 //!
-//! The pour of net N on layer L = zone minus (foreign copper + clearance) minus (own pads with
-//! thermal relief + thermal gap) minus board edge; then areas thinner than the minimum width are
-//! dropped (opening). A pad spoke counts if a spoke-wide corridor across the thermal gap is free
-//! of foreign copper and reaches poured copper (or the copper/thermal gap of another pad of the
-//! same net). A pad is "starved" if it has exactly one spoke: this matches KiCad DRC on the
-//! test boards.
+//! The pour of net N on layer L = zone minus (foreign copper + clearance, and keepout areas barring
+//! the pour) minus (own pads with thermal relief + thermal gap) minus board edge; then areas thinner
+//! than the minimum width are dropped (opening). A pad spoke counts if a spoke-wide corridor across
+//! the thermal gap is free of foreign copper and reaches poured copper (or the copper/thermal gap of
+//! another pad of the same net). A pad is "starved" if it has exactly one spoke: this matches KiCad
+//! DRC on the test boards.
 
 use crate::board::{Board, Pt, Zone};
 use crate::geom::*;
@@ -59,6 +59,17 @@ impl Grid {
             for i in i0..=i1 {
                 let c = self.center(i, j);
                 if in_ring(c, ring) || ring_dist(c, ring) < r {
+                    m[j * self.w + i] = val;
+                }
+            }
+        }
+    }
+    /// Mark cells inside the polygon (holes excluded).
+    fn paint_poly(&self, m: &mut [bool], poly: &[Vec<Pt>], val: bool) {
+        let (i0, j0, i1, j1) = self.span(bbox(&poly[0]), 0.0);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if in_poly(self.center(i, j), poly) {
                     m[j * self.w + i] = val;
                 }
             }
@@ -135,14 +146,7 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
     // zone
     let mut fill = vec![false; n];
     for poly in &z.poly {
-        let (i0, j0, i1, j1) = g.span(bbox(&poly[0]), 0.0);
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                if in_poly(g.center(i, j), poly) {
-                    fill[j * g.w + i] = true;
-                }
-            }
-        }
+        g.paint_poly(&mut fill, poly, true);
     }
     // board edge
     for j in 0..g.h {
@@ -177,6 +181,12 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
         if *net != z.net {
             let r = d / 2.0 + clr.zone(li, zi, rules::It::Via, clr.net(net));
             g.paint_capsule(&mut foreign, *pos, *pos, r, true);
+        }
+    }
+    // keepout areas the pour may not enter: like foreign copper, spokes do not cross them either
+    for k in b.keepouts.iter().filter(|k| k.no_pour && k.layers.iter().any(|l| l == ln)) {
+        for poly in &k.poly {
+            g.paint_poly(&mut foreign, poly, true);
         }
     }
     // own pads with thermal relief: thermal gap around them

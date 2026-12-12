@@ -25,14 +25,14 @@ def board(clr, outline, edge=0.5):
     }
 
 
-def check(b, tracks):
+def check(b, tracks, vias=()):
     with tempfile.TemporaryDirectory() as d:
         bp, rp = os.path.join(d, 'b.json'), os.path.join(d, 'r.json')
         json.dump(b, open(bp, 'w'))
-        json.dump({'tracks': tracks, 'vias': []}, open(rp, 'w'))
+        json.dump({'tracks': tracks, 'vias': list(vias)}, open(rp, 'w'))
         out = subprocess.run([sys.executable, os.path.join(HERE, 'clearance.py'), bp, rp], capture_output=True, text=True, check=True).stdout
     f = out.split()
-    return {'places': int(f[1].rstrip(',')), 'edge': int(f[f.index('edge') + 1].rstrip(','))}
+    return {'places': int(f[1].rstrip(',')), 'edge': int(f[f.index('edge') + 1].rstrip(',')), 'keepout': int(f[f.index('keepout') + 1])}
 
 
 def track(net, pts, w=0.2):
@@ -50,7 +50,7 @@ def test_large_rule():
 
 def test_rule_met():
     r = check(board(0.2, RECT), [track('A', [[2, 4], [18, 4]]), track('B', [[2, 5], [18, 5]])])
-    assert r == {'places': 0, 'edge': 0}, r
+    assert r == {'places': 0, 'edge': 0, 'keepout': 0}, r
 
 
 def test_cutout():
@@ -63,6 +63,19 @@ def test_cutout():
 def test_edge():
     r = check(board(0.2, RECT, edge=0.5), [track('A', [[2, 0.4], [18, 0.4]])])
     assert r['edge'] == 1, r
+
+
+def test_keepout():
+    # keepout (8..12, 3..7) on F.Cu barring tracks only: a track through it counts, a via in it does
+    # not, a track along its side does not
+    b = board(0.2, RECT)
+    b['keepouts'] = [{'name': 'K', 'layers': ['F.Cu'], 'poly': [[[[8, 3], [12, 3], [12, 7], [8, 7]]]],
+                      'no_tracks': True, 'no_vias': False, 'no_pour': True}]
+    assert check(b, [track('A', [[2, 5], [18, 5]])])['keepout'] == 1
+    assert check(b, [track('A', [[2, 2.9], [18, 2.9]])])['keepout'] == 0
+    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6}])['keepout'] == 0
+    b['keepouts'][0]['no_vias'] = True
+    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6}])['keepout'] == 1
 
 
 if __name__ == '__main__':
