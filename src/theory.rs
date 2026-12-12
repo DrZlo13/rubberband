@@ -413,8 +413,9 @@ impl Sketch {
             if k < 2 {
                 continue;
             }
-            let w = r.w_at(run.net, run.v0).min(r.w_at(run.net, run.v1));
             for (i, (v, x, next)) in [(run.v0, band.clip[0], band.clip[1]), (run.v1, band.clip[k - 1], band.clip[k - 2])].into_iter().enumerate() {
+                // the wire's width at this end (a neck-down at the other end does not reach here)
+                let w = r.w_at(run.net, v);
                 let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, next, x), w / 2.0));
                 ends[b][i] = Some(terms.len());
                 terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
