@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 64294c8 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
-failed nets / 11 places / 0 deep / 0 shorts; 5 local boards 0 / 9 / 0 / 0. Failed nets are honest: nets
+Full run 6fece09 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+failed nets / 5 places / 0 deep / 0 shorts; 5 local boards 0 / 4 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
-1). Every remaining place is of the construction class, a few microns short but one (s5, 34 um).
+1). Every remaining place is of the construction class.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,18 +46,22 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Construction misfits** (ftdi 4, s8 4, ender3 2, s5 1; local boards 9): construction class, a few
-   microns short, but s5 NET_946 beside NET_4229 (34 um): a row of BGA balls T105, 949, 948, 4229 then
-   NET_946's end; NET_4229 wraps T105 at 1.2, so NET_946 needs 1.6 from T105, but the half-cut along the
-   row is split by the pads (the cut test is right: 1.6 fits exactly; the zone of 4229's pad does not
-   know its wire is pushed out by T105). Counting the wire ends' disks on a half-cut as content fixes it
-   and s8, but breaks s9 (3 deep, 2 shorts): a disk is an extended feature, so the half-cut from one
+1. **Construction misfits** (s8 4, s5 1; local boards 4, not traced yet). s8 (1-3 um) and s5 (34 um) are
+   one kind: two wire ends exactly at pitch, wire B leaves its end on an arc round a farther ball T, and
+   wire A sees B's end disk but not B's body by it. A zone of T for A with B in its stack would be the
+   arc concentric with B's, but the half-cut from T to A is split by B's pad. s5: a row of balls T105,
+   949, 948, 4229, then NET_946's end; NET_4229 wraps T105 at 1.2, so NET_946 needs 1.6 from T105 (the
+   cut test is right: 1.6 fits exactly). Counting the wire ends' disks on a half-cut as content fixes s5
+   and s8 but breaks s9 (3 deep, 2 shorts): a disk is an extended feature, so the half-cut from one
    feature to an inner wire meets it and the one to the next wire out misses it, and the outer zone no
    longer holds the inner wire (patch kept out of main). Needs zones consistent across the wires round a
-   feature (e.g. each wire's zone from the copper of the one inside it). Also order zones at the same
-   place along a band so a misfit stays a shallow place, not a loop.
+   feature (each wire's zone at least the inner one's plus its width and spacing). Also order zones at
+   the same place along a band so a misfit stays a shallow place, not a loop.
    Tight arcs (a zone cut down to its exact need, no band) are circumscribed polygons that bulge up to EPS
    toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 5 (arcs).
+   Pad corners: zones round the centre of a rounded corner (exact, no chord sag) were tried and dropped:
+   bands wrap the ring's vertices, so passages, sides and caps at the ends stop matching a circle inside
+   the pad (loops and shorts on through-hole and 1206 boards); the sag per ring edge was enough.
 2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
    (`overflow`), construction and terminals each vertex (`w_at`), drawing each segment (`w_seg`). Pick
    one and use it everywhere.
@@ -95,6 +99,9 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- A pad outline's sag (a rounded corner's chord sagitta) per ring edge and per vertex, not one per pad
+  (6fece09): it closed fine-pitch exit lanes on straight sides by microns that are not there. Full set
+  13 / 11 / 0 / 0 -> 13 / 5 / 0 / 0 (ftdi 4 -> 0, ender3 2 -> 0), local 0 / 9 / 0 / 0 -> 0 / 4 / 0 / 0.
 - Construction fixes after the terminal model (05090bf..64294c8): a closed exit lane takes the end of
   most margin (ftdi 23 -> 4 places); a terminal is as wide as its wire at its own end (a neck-down at the
   other end made a wide wire's end narrow: two deep places on local boards); a zone is cut down only at
