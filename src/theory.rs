@@ -1126,7 +1126,6 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             for p in bpts {
                 (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
             }
-            let full: f64 = band.pts.windows(2).map(|w| dist(w[0], w[1])).sum();
             let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
             if show {
                 if let Some(p) = dbg_pt {
@@ -1149,12 +1148,6 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
                     let Passage { d, q, k, along, lo, hi } = ps;
                     if d > REACH || d < 1e-12 {
-                        continue;
-                    }
-                    // the half-cut ends at the wire's terminal: a wire ending at a cut end is not in its flow, and
-                    // the side of the wire is not defined there (that cut is between features, the cut test's)
-                    let (_, _, _, at) = nearest_on(c, &band.pts);
-                    if (lo == f64::NEG_INFINITY && at < 1e-9) || (hi == f64::INFINITY && at > full - 1e-9) {
                         continue;
                     }
                     let (a, b) = (bpts[k], bpts[k + 1]);
@@ -1214,10 +1207,6 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     for (pi, ps) in passages(c, bpts).into_iter().enumerate() {
                         let Passage { d, q, k, along, lo, hi } = ps;
                         if d > REACH || d < 1e-12 {
-                            continue;
-                        }
-                        let (_, _, _, at) = nearest_on(c, &band.pts);
-                        if (lo == f64::NEG_INFINITY && at < 1e-9) || (hi == f64::INFINITY && at > full - 1e-9) {
                             continue;
                         }
                         let (a, b) = (bpts[k], bpts[k + 1]);
