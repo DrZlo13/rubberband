@@ -1108,6 +1108,8 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             let band = &sk.bands[bi];
             let (net, l) = (run.net, run.l);
             let show = dbg.as_deref() == Some(m.net_names[net].as_str());
+            // how much less a zone needs for this wire at its minimum width than at `w` (none with neck-down off)
+            let narrow = |w: f64| if off.neck { 0.0 } else { (w - r.w_min_net(net)).max(0.0) / 2.0 };
             let (p0, p1) = (m.xy[run.v0], m.xy[run.v1]);
             let own = |w: usize| in_copper(r, run.v0, l, m.xy[w]) || in_copper(r, run.v1, l, m.xy[w]) || w == run.v0 || w == run.v1 || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v0, l) || r.vnet(w, l) == Some(net) && feat(r, w, l) == feat(r, run.v1, l);
             let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -1179,10 +1181,11 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     if rr <= 1e-6 {
                         continue;
                     }
+                    let nr = rr.min(full - narrow(r.w_at(net, w))).max(0.0);
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
-                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight }, along, lo, hi));
+                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr }, along, lo, hi));
                 }
             }
             // terminals of other wires (of this net too, with other wires between): the disk of a wire's end
@@ -1230,6 +1233,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                         if rr <= 1e-6 {
                             continue;
                         }
+                        let nr = rr.min(full - narrow(r.w_at(net, t.v))).max(0.0);
                         if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                             eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                         }
@@ -1237,11 +1241,11 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                         let s = if side > 0.0 { rr } else { -rr };
                         if let Some(z) = cand.iter_mut().find(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
                             if rr > z.0.s.abs() {
-                                (z.0.s, z.0.tight) = (s, tight);
+                                (z.0.s, z.0.tight, z.0.n) = (s, tight, nr);
                             }
                             continue;
                         }
-                        cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight }, along, lo, hi));
+                        cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight, n: nr }, along, lo, hi));
                     }
                 }
             }
@@ -1249,7 +1253,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
             // start from the corners of the band, with their zones, on the sides the band wraps them
             // the ends slide over the end copper: they start where the band leaves it
-            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false }];
+            let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0 }];
             let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
             let mut corners: Vec<(Nd, f64)> = band
                 .nodes
@@ -1259,7 +1263,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
                     // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
                     // (the end slides over it)
-                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, ..*nd }, nearest_on(nd.c, bpts).3)),
+                    None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, nearest_on(nd.c, bpts).3)),
                 })
                 .collect();
             corners.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1268,7 +1272,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 nodes.push(nd);
                 ranks.push(a);
             }
-            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false });
+            nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0 });
             ranks.push(f64::INFINITY);
             let mut pin: Vec<usize> = Vec::new();
             let mut path: Vec<Pt>;
@@ -1330,12 +1334,14 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 nodes.insert(pos, nd);
                 ranks.insert(pos, a);
             }
-            // zones on opposite sides that overlap: the content did not fit there
+            // zones on opposite sides that overlap even for the narrow wire: the content did not fit there (by
+            // the zones' own radii: the path shrinks such pairs to leave a gap)
             let (mut over, mut deficit) = (0usize, 0.0f64);
+            let zone_n = |x: &Nd| nodes.iter().find(|n| n.id == x.id).map_or(x.n, |n| n.n);
             for w in kept.windows(2) {
                 let (a, b) = (w[0], w[1]);
                 if a.s * b.s < 0.0 {
-                    let x = a.s.abs() + b.s.abs() - dist(a.c, b.c);
+                    let x = zone_n(&a) + zone_n(&b) - dist(a.c, b.c);
                     if x > 1e-4 {
                         over += 1;
                         deficit = deficit.max(x);
