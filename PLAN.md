@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run ca40d76 (BENCH.md): 29 public boards 13 failed nets / 36 places / 1 deep / 0 shorts; 5 local
-boards 0 / 10 / 0 / 0. Failed nets are honest: nets left crossing or across unsafe cuts are dropped rather
-than shorted (astable 4, s8 5, ftdi 2, s5 1, s10 1). Every remaining place is of the construction class
-(the cut test says it fits, the construction does not make it fit), nearly all a few microns short.
+Full run 64294c8 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+failed nets / 11 places / 0 deep / 0 shorts; 5 local boards 0 / 9 / 0 / 0. Failed nets are honest: nets
+left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
+1). Every remaining place is of the construction class, a few microns short but one (s5, 34 um).
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,11 +46,16 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Construction misfits** (s5 12 places, s8 14 with the one deep, ftdi 4, s9 2, local boards 10): all
-   construction class, mostly 1-6 um short, s5 up to 34 um, s8 NET_4639 beside NET_4671 at (308.8,
-   228.4) F.Cu 165 um short. Trace each kind to the step where the construction first leaves the theory
-   (zone radii, the order of zones at one place along a band, arcs, the fixed ends). Also order zones at
-   the same place along a band so a misfit stays a shallow place, not a loop.
+1. **Construction misfits** (ftdi 4, s8 4, ender3 2, s5 1; local boards 9): construction class, a few
+   microns short, but s5 NET_946 beside NET_4229 (34 um): a row of BGA balls T105, 949, 948, 4229 then
+   NET_946's end; NET_4229 wraps T105 at 1.2, so NET_946 needs 1.6 from T105, but the half-cut along the
+   row is split by the pads (the cut test is right: 1.6 fits exactly; the zone of 4229's pad does not
+   know its wire is pushed out by T105). Counting the wire ends' disks on a half-cut as content fixes it
+   and s8, but breaks s9 (3 deep, 2 shorts): a disk is an extended feature, so the half-cut from one
+   feature to an inner wire meets it and the one to the next wire out misses it, and the outer zone no
+   longer holds the inner wire (patch kept out of main). Needs zones consistent across the wires round a
+   feature (e.g. each wire's zone from the copper of the one inside it). Also order zones at the same
+   place along a band so a misfit stays a shallow place, not a loop.
    Tight arcs (a zone cut down to its exact need, no band) are circumscribed polygons that bulge up to EPS
    toward the next wire: below KiCad's DRC tolerance (500 nm), so not counted; exact with item 5 (arcs).
 2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
@@ -90,6 +95,13 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Construction fixes after the terminal model (05090bf..64294c8): a closed exit lane takes the end of
+  most margin (ftdi 23 -> 4 places); a terminal is as wide as its wire at its own end (a neck-down at the
+  other end made a wide wire's end narrow: two deep places on local boards); a zone is cut down only at
+  the ends its passage reaches (s8 165 um); passages that reach a wire's fixed end get zones too. The
+  clearance check takes KiCad's DRC tolerance (500 nm; KiCad's DRC passed the 0.24 um band misfits at
+  exactly fitting BGA ends). Full set 13 / 36 / 1 / 0 -> 13 / 11 / 0 / 0, local 0 / 10 / 0 / 0 -> 0 / 9
+  / 0 / 0.
 - Exact terminal model (45d9067..ca40d76): a wire's end is fixed from the sketch (`Term`: the disk of
   its width at its own end, in its copper and clear of foreign pads and vias, else the point of most
   margin); other wires' terminals are forbidden zones like obstacles; the cut test runs between features
