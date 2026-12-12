@@ -1173,18 +1173,17 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     if own(w) && !stack.iter().any(|&n| n != net) {
                         continue;
                     }
-                    // a zone may not swallow an end of the wire, unless it is a zone of that end's own copper for a
-                    // passage that does not reach the end: the end's copper cuts it off from that passage
+                    // a zone may not swallow an end of the wire its passage reaches (a passage that does not reach
+                    // the end is cut off from it by the feature's other passes): down to the end where the exact need
+                    // (no band EPS) still fits there, else the misfit stays
                     let full = zone_radius(r, w, l, net, &stack, off, EPS);
                     let exact = zone_radius(r, w, l, net, &stack, off, 0.0);
-                    // down to the end where the exact need (no band EPS) still fits there, else the misfit stays
                     let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
                     let mut rr = full;
-                    let of_end = |v: usize| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[w] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
-                    if !(of_end(run.v0) && lo > f64::NEG_INFINITY) {
+                    if lo == f64::NEG_INFINITY {
                         rr = rr.min(cap(s0));
                     }
-                    if !(of_end(run.v1) && hi < f64::INFINITY) {
+                    if hi == f64::INFINITY {
                         rr = rr.min(cap(e0));
                     }
                     let tight = rr < full - EPS;
@@ -1231,19 +1230,15 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                         if t.net == net && !stack.iter().any(|&n| n != net) {
                             continue;
                         }
-                        // a zone may not swallow an end of this wire: down to the end where the exact need (no band
-                        // EPS) still fits there, else the misfit stays (the cut test reports it)
+                        // a zone may not swallow an end of this wire its passage reaches, as for features
                         let exact = term_radius(r, t, l, net, &stack, off, 0.0);
                         let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
                         let full = term_radius(r, t, l, net, &stack, off, EPS);
-                        // a terminal at this wire's own end copper is cut off by that copper from a passage that does not
-                        // reach the end (the wire comes back round its own pad)
-                        let at_end = |v: usize| t.net == net && (t.v == v || matches!((m.kind[v], m.kind[t.v]), (Kind::Pad | Kind::Center, Kind::Pad | Kind::Center)) && m.group_on(v, l) == m.group_on(t.v, l));
                         let mut rr = full;
-                        if !(at_end(run.v0) && lo > f64::NEG_INFINITY) {
+                        if lo == f64::NEG_INFINITY {
                             rr = rr.min(cap(s0));
                         }
-                        if !(at_end(run.v1) && hi < f64::INFINITY) {
+                        if hi == f64::INFINITY {
                             rr = rr.min(cap(e0));
                         }
                         let tight = rr < full - EPS;
