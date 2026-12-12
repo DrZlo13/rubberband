@@ -127,10 +127,10 @@ pub struct Band {
     nodes: Vec<Nd>,
 }
 
-/// Terminal of a wire: where its end stands in its end copper and where it leaves that copper. The wire's
-/// copper there is the capsule e-x of its width: what other wires see of it beside its pad (a wire wider
-/// than the pad sticks out only there). Fixed from the band before construction, so every wire sees the
-/// same ends the wires themselves are built to.
+/// Terminal of a wire: where its end stands in its end copper. The disk of the wire's width there is the
+/// copper the wire cannot avoid, what other wires see of it beside its pad (a wire wider than the pad sticks
+/// out there; where it leaves is the construction's choice, kept clear by the zones of the features round
+/// it). Fixed from the band before construction, so every wire sees the same ends the wires are built to.
 #[derive(Clone, Copy, Debug)]
 pub struct Term {
     pub band: usize,
@@ -140,8 +140,6 @@ pub struct Term {
     pub v: usize,
     /// the wire's end point
     pub e: Pt,
-    /// where the wire leaves the end copper
-    pub x: Pt,
     /// the wire's width there
     pub w: f64,
 }
@@ -326,49 +324,6 @@ fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64,
     best.map_or(q, |b| b.1)
 }
 
-/// Where a wire ending at e (width w) in the copper at vertex v leaves it, given the band's exit x0 on the
-/// copper's edge: in copper as wide as the wire (e w/2 deep), straight out of e onto the edge x0 lies on, so
-/// the wire's copper stays in the pad up to there; in narrower copper the wire sticks out anyway, along the
-/// band's exit.
-fn exit_point(r: &Router, v: usize, l: usize, e: Pt, x0: Pt, w: f64) -> Pt {
-    let m = &r.m;
-    if copper_depth(r, v, l, e) < w / 2.0 - 1e-9 {
-        return x0;
-    }
-    match m.kind[v] {
-        Kind::Pad | Kind::Center => {
-            let mut best: Option<(f64, Pt)> = None;
-            for &i in &m.groups[m.group_on(v, l)] {
-                if !m.pads[i].on(l) {
-                    continue;
-                }
-                let ring = &m.pads[i].ring;
-                for k in 0..ring.len() {
-                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-                    let d = dist(x0, closest_on_seg(x0, a, b));
-                    if best.is_none_or(|x| d < x.0) {
-                        best = Some((d, closest_on_seg(e, a, b)));
-                    }
-                }
-            }
-            best.map_or(x0, |b| b.1)
-        }
-        Kind::Site => match r.vias[v] {
-            Some(n) => {
-                let (c, rv) = (m.xy[v], r.via_d[n as usize] / 2.0);
-                let dd = dist(e, c);
-                if dd < 1e-9 {
-                    x0
-                } else {
-                    [c[0] + (e[0] - c[0]) * rv / dd, c[1] + (e[1] - c[1]) * rv / dd]
-                }
-            }
-            None => x0,
-        },
-        Kind::Outline => x0,
-    }
-}
-
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
 /// copper and where it last enters the end copper (bisection to the boundary).
 fn clip_band(r: &Router, l: usize, v0: usize, v1: usize, pts: &[Pt]) -> Vec<Pt> {
@@ -449,9 +404,8 @@ impl Sketch {
             let w = r.w_at(run.net, run.v0).min(r.w_at(run.net, run.v1));
             for (i, (v, x, next)) in [(run.v0, band.clip[0], band.clip[1]), (run.v1, band.clip[k - 1], band.clip[k - 2])].into_iter().enumerate() {
                 let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, next, x), w / 2.0));
-                let x = exit_point(r, v, band.l, e, x, w);
                 ends[b][i] = Some(terms.len());
-                terms.push(Term { band: b, net: run.net, l: band.l, v, e, x, w });
+                terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
             }
         }
         let mut grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>> = vec![HashMap::new(); nl];
@@ -1168,6 +1122,9 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     }
                 }
             }
+            // the wire's ends, fixed with its terminals
+            let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
+            let (s0, e0) = (end(0, p0), end(1, p1));
             // zones, one per passage of the band by a feature: (node, place along the band, stretch it owns)
             let nv = m.xy.len();
             let mut cand: Vec<(Nd, f64, f64, f64)> = Vec::new();
@@ -1208,10 +1165,10 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     let mut rr = zone_radius(r, w, l, net, &stack, off);
                     let of_end = |v: usize| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[w] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
                     if !(of_end(run.v0) && lo > f64::NEG_INFINITY) {
-                        rr = rr.min(dist(c, p0) - 0.002);
+                        rr = rr.min(dist(c, s0) - 0.002);
                     }
                     if !(of_end(run.v1) && hi < f64::INFINITY) {
-                        rr = rr.min(dist(c, p1) - 0.002);
+                        rr = rr.min(dist(c, e0) - 0.002);
                     }
                     if rr <= 1e-6 {
                         continue;
@@ -1222,10 +1179,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight: false }, along, lo, hi));
                 }
             }
-            let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
-            let (s0, e0) = (end(0, p0), end(1, p1));
-            // terminals of other wires (of this net too, with other wires between): the capsule e-x of a wire's end as the zones of its two ends (a path
-            // round two equal disks on one side runs along the capsule)
+            // terminals of other wires (of this net too, with other wires between): the disk of a wire's end
             for (ti, t) in sk.terms.iter().enumerate() {
                 if t.l != l || t.band == bi {
                     continue;
@@ -1235,7 +1189,8 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     _ => Vec::new(),
                 };
                 let skip: Vec<usize> = end_pads.iter().chain(&tpads).copied().collect();
-                for (j, c) in [t.e, t.x].into_iter().enumerate() {
+                {
+                    let c = t.e;
                     if c[0] < x0 - REACH || c[0] > x1 + REACH || c[1] < y0 - REACH || c[1] > y1 + REACH {
                         continue;
                     }
@@ -1278,7 +1233,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                             continue;
                         }
                         if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
-                            eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], ["e", "x"][j], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
+                            eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                         }
                         // terminals at one point (wires ending at one pad centre): one zone, the widest
                         let s = if side > 0.0 { rr } else { -rr };
@@ -1288,7 +1243,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                             }
                             continue;
                         }
-                        cand.push((Nd { c, s, id: nv * 1000 + (ti * 2 + j) * 64 + pi, v: TERM, tight }, along, lo, hi));
+                        cand.push((Nd { c, s, id: nv * 1000 + ti * 64 + pi, v: TERM, tight }, along, lo, hi));
                     }
                 }
             }
