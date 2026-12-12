@@ -7,11 +7,11 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 556de51 (BENCH.md): 29 public boards 15 failed nets / 75 places / 1 deep / 0 shorts; 5 local
-boards 0 / 11 / 0 / 0. Failed nets are honest now: nets left crossing or across unsafe cuts are dropped
-rather than shorted (astable 4, s8 5, ftdi 2, s10 2, s5 1, s9 1; most over cuts 14-38 um short at fine
-pitch, item 1). `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18
-and 0 / 21 / 7 / 2.
+Full run ca40d76 (BENCH.md): 29 public boards 13 failed nets / 36 places / 1 deep / 0 shorts; 5 local
+boards 0 / 10 / 0 / 0. Failed nets are honest: nets left crossing or across unsafe cuts are dropped rather
+than shorted (astable 4, s8 5, ftdi 2, s5 1, s10 1). Every remaining place is of the construction class
+(the cut test says it fits, the construction does not make it fit), nearly all a few microns short.
+`main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
 
@@ -46,22 +46,14 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Exact terminal model** (ftdi, s8 0.4 mm BGA, s5, s9, s10: most of the remaining places and the nets
-   dropped over cuts 14-38 um short). A pad's clearance (`vclr_for`) carries the protrusion of its net's
-   wide wire all round the pad, though the wire sticks out only where it leaves. The construction's zones
-   see that protrusion where another wire leaves its own pad beside it; the cut test does not (no cut
-   with a wire across there), so the misfit is not reported. Traced: ftdi D+ beside VPLL (5 um short;
-   with two zones at the same place along the band the construction wound a loop over two pads: 2
-   shorts, gone once VPLL was dropped); s8 NET_4368 (pads 0.1 mm at 0.4 pitch, track 0.2, clearance 0.2:
-   the band leaves its pad 0.003 off the centre line, 0.347 against 0.352). Dropping the protrusion is
-   wrong: it is real where the neighbour's wire leaves (tried: s8 54/1/0 -> 58/11/6; dev 70 -> 508
-   places, 8 shorts). The model: a terminal is its pad plus the disk at the wire's end plus the exit
-   segment to its first turn, one element in the construction and in the cut test (`disk_path` over
-   non-disk elements); days of work on the core. Also: order zones at the same place along a band so a
-   misfit stays a shallow place, not a loop. `RB_PIN_NECK=any` clears s8 (54/1/0 -> 2/0/0) by breaking the
-   board's minimum width.
+1. **Construction misfits** (s5 12 places, s8 14 with the one deep, ftdi 4, s9 2, local boards 10): all
+   construction class, mostly 1-6 um short, s5 up to 34 um, s8 NET_4639 beside NET_4671 at (308.8,
+   228.4) F.Cu 165 um short. Trace each kind to the step where the construction first leaves the theory
+   (zone radii, the order of zones at one place along a band, arcs, the fixed ends). Also order zones at
+   the same place along a band so a misfit stays a shallow place, not a loop.
 2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
-   (`overflow`), construction each vertex (`w_at`). Pick one and use it everywhere.
+   (`overflow`), construction and terminals each vertex (`w_at`), drawing each segment (`w_seg`). Pick
+   one and use it everywhere.
 3. **Nondeterminism** (s9 gave 16 and 21 places with the same settings): find the source (hash order,
    parallel reductions) and make runs repeatable.
 4. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
@@ -95,6 +87,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Exact terminal model (45d9067..ca40d76): a wire's end is fixed from the sketch (`Term`: the disk of
+  its width at its own end, in its copper and clear of foreign pads and vias, else the point of most
+  margin); other wires' terminals are forbidden zones like obstacles; the cut test runs between features
+  and terminals (`End::{V,T}`); the core takes pads' exact clearance (`clr_for`, no wide-wire protrusion
+  all round; the search keeps it in `vclr_for`); obstacle zones capped at the wire's ends by the exact
+  need, tight arcs circumscribed. The dropped-net set and the zero-flow bulge went. An exit segment as
+  part of the terminal was tried and dropped (it closed exit lanes: ender3 37 shorts). Full set 15 / 75
+  / 1 / 0 -> 13 / 36 / 1 / 0, local 0 / 11 / 0 / 0 -> 0 / 10 / 0 / 0.
 - Core cut test and construction fed by the router's topology (`src/theory.rs`); default since 44193ee.
   Full set: tan 190 / 54 / 20 -> core 124 / 31 / 19 (f33ee5a) -> 113 / 21 / 11 (c34ef96).
 - Triage tool (`tools/triage.py`), with band crossings as their own class (898fe5b).
