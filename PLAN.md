@@ -7,8 +7,8 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run d336884 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
-failed nets / 5 places / 0 deep / 0 shorts; 5 local boards 0 / 1 / 0 / 0. Failed nets are honest: nets
+Full run 6b6933c (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+failed nets / 5 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
 1). Every remaining place is of the construction class.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
@@ -46,7 +46,7 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Construction misfits** (s8 4, s5 1, a local board 1). s8 (1-3 um) and s5 (34 um) are
+1. **Construction misfits** (s8 4, s5 1). s8 (1-3 um) and s5 (34 um) are
    one kind: two wire ends exactly at pitch, wire B leaves its end on an arc round a farther ball T, and
    wire A sees B's end disk but not B's body by it. A zone of T for A with B in its stack would be the
    arc concentric with B's, but the half-cut from T to A is split by B's pad. s5: a row of balls T105,
@@ -62,13 +62,10 @@ end not counted, Maley pp. 310, 319).
    Pad corners: zones round the centre of a rounded corner (exact, no chord sag) were tried and dropped:
    bands wrap the ring's vertices, so passages, sides and caps at the ends stop matching a circle inside
    the pad (loops and shorts on through-hole and 1206 boards); the sag per ring edge was enough.
-   Local board, 26 um: a narrow wire between a pad and a via wrapped by another net; the cut test passes,
-   the zones on the two sides overlap. `disk_path_keep` shrinks overlapping opposite zones to leave a gap
-   and the misfit count (`over`, `deficit`) is taken after that, so it reads 0. Count before the shrink,
-   then find where the cut test and the zone radii differ.
 2. **One width rule for neck-down**: a cut takes `min` over its ends (`cut_content`), a mesh edge `max`
-   (`overflow`), construction and terminals each vertex (`w_at`). Drawing no longer guesses: working
-   width wherever it fits, minimum elsewhere. Pick one rule for the rest and use it everywhere.
+   (`overflow`), construction and terminals each vertex (`w_at`, with a radius for the minimum width
+   where zones on the two sides overlap). Drawing no longer guesses: working width wherever it fits,
+   minimum elsewhere. Pick one rule for the rest and use it everywhere.
 3. **Nondeterminism** (s9 gave 16 and 21 places with the same settings): find the source (hash order,
    parallel reductions) and make runs repeatable.
 4. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
@@ -103,6 +100,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Zones carry their radius for the wire at its minimum width; overlapping zones on the two sides of a
+  wire shrink toward those (the wire narrows there) and only their overlap is a misfit, counted before
+  the shrink that had hidden it (a 122 um overlap read 0: one zone took the wire at 1.0 by a via outside
+  a courtyard, the other at 0.4 by a pad inside). Local 0 / 1 / 0 / 0 -> 0 / 0 / 0 / 0, public unchanged,
+  no hidden squeeze left on any board.
 - Drawing of necked nets: working width wherever the wide segment clears foreign copper and the tracks
   drawn so far, minimum elsewhere (d336884), replacing the guesses from courtyard contact (`w_seg`) and
   narrow vertices nearby: a wide arc ran into a zone capped for the narrow end. Local 0 / 4 / 0 / 0 ->
