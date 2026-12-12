@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 295362d (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+Full run 0bee2a5 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
-1). No board edge or cutout violations either.
+1). No board edge, cutout or keepout violations either.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -61,7 +61,9 @@ end not counted, Maley pp. 310, 319).
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
 4. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
-   fewer segments; needs the writer and the clearance check); keepout zones (exported, not read); warm
+   fewer segments; needs the writer and the clearance check); a pad whose center lies in a keepout
+   barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
+   part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
    start keeps a path on the old layer after a pad flip; the board edge as a wall only at vertices
    (item 1). Smaller (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via clearance
@@ -89,6 +91,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Keepout areas (KiCad rule areas): `no_tracks` is a pad of no net on the area's layers (nothing enters,
+  clearance 0; it never joins a group of pads, an overlap is the pad's), `no_vias` drops the via sites
+  in it, `no_pour` comes off the pour model; the clearance check counts copper in an area that bars it.
+  No board in the set bars tracks or vias: checked on boards with a keepout injected into the exported
+  JSON (routes go round it, nothing inside but a wire's start in its own pad copper). Full set
+  unchanged (0bee2a5: 13 / 0 / 0 / 0, local 0 / 0 / 0 / 0).
 - Board cutouts and every outline (295362d): the mesh, via sites, pour checks and placement read only
   `outline[0][0]`, so cutouts did not exist (ender3-loadcell ran GND through a slot, 90 um past its
   edge). Every ring of every outline is now a constraint ring; on the board means inside an outline and
