@@ -566,8 +566,9 @@ fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
 
 /// Radius of the circle of vertex v for a trace of net `net`: vertex core, then traces between (nets
 /// from the vertex outward; adjacent same-net ones share copper; own-net and vertex-net traces are
-/// not counted) with clearances, plus half width. Full stack (Gao et al.: rank on ray from vertex).
-pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>) -> f64 {
+/// not counted) with clearances, plus half width; `eps` per trace (the band EPS, or 0 for the exact need).
+/// Full stack (Gao et al.: rank on ray from vertex).
+pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>, eps: f64) -> f64 {
     let vnet = vnet_of(r, v, l);
     let core0 = vertex_core(r, v, l, net);
     let wi = r.w_at(net, v);
@@ -589,15 +590,15 @@ pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: 
         // inner edge of each trace's band; the band of the one inside is EPS wide
         pos = match prev {
             None => vertex_core(r, v, l, n) + w / 2.0,
-            Some((pn, pw)) => pos + EPS + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
+            Some((pn, pw)) => pos + eps + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
         };
         prev = Some((n, w));
     }
     let rr = match prev {
         None => core0 + wi / 2.0,
-        Some((pn, pw)) => (core0 + wi / 2.0).max(pos + EPS + pw / 2.0 + r.cw(l, pn, net) + wi / 2.0),
+        Some((pn, pw)) => (core0 + wi / 2.0).max(pos + eps + pw / 2.0 + r.cw(l, pn, net) + wi / 2.0),
     };
-    rr + EPS
+    rr + eps
 }
 
 /// Spacing between hairline bands wrapping one vertex, mm: the band of rank k (k bands inside it) wraps

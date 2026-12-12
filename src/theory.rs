@@ -269,7 +269,7 @@ fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
 
 /// Where the end of a wire of net `net`, width w, stands in the copper at vertex v: q (the exit's axis, w/2
 /// deep) if the wire's copper there keeps its clearance from the foreign pads and vias, else the closest
-/// such point of the copper at least w/2 deep (q if there is none: the cut test reports the misfit). Only
+/// such point of the copper at least w/2 deep, else the one with the most margin. Only
 /// fixed features count: other wires' ends are placed the same way, independently.
 fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64, q: Pt) -> Pt {
     let m = &r.m;
@@ -298,30 +298,42 @@ fn end_point(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64,
     let reach = w / 2.0 + r.clr.max_ww + 0.5;
     let fpads: Vec<usize> = pads.in_box(x0 - reach, y0 - reach, x1 + reach, y1 + reach).into_iter().filter(|&i| m.pads[i].net != Some(net)).collect();
     let vias: Vec<usize> = m.verts_near(x0 - reach, y0 - reach, x1 + reach, y1 + reach).into_iter().filter(|&s| m.kind[s] == Kind::Site && r.vias[s].is_some_and(|n| n as usize != net)).collect();
-    let clear = |p: Pt| {
-        fpads.iter().all(|&i| {
+    // the smallest margin of the wire's end copper at p over the clearances to the foreign pads and vias
+    let slack = |p: Pt| {
+        let a = fpads.iter().map(|&i| {
             let pd = &m.pads[i];
-            !in_ring(p, &pd.ring) && crate::geom::ring_dist(p, &pd.ring) >= r.pad_clr(l, pd, net) + w / 2.0 - 1e-9
-        }) && vias.iter().all(|&s| dist(p, m.xy[s]) >= r.clr_for(s, l, net) + w / 2.0 - 1e-9)
+            if in_ring(p, &pd.ring) { f64::NEG_INFINITY } else { crate::geom::ring_dist(p, &pd.ring) - r.pad_clr(l, pd, net) - w / 2.0 }
+        });
+        let b = vias.iter().map(|&s| dist(p, m.xy[s]) - r.clr_for(s, l, net) - w / 2.0);
+        a.chain(b).fold(f64::INFINITY, f64::min)
     };
-    if clear(q) {
+    if slack(q) >= -1e-9 {
         return q;
     }
+    // the clear point closest to q; with none, the point of the most margin (the clearances carry the arc
+    // sag of the pads' outlines, so a pin's exit lane may close by microns that are not there)
     let step = ((x1 - x0).max(y1 - y0) / 80.0).max(1e-3);
-    let mut best: Option<(f64, Pt)> = None;
+    let mut near: Option<(f64, Pt)> = None;
+    let mut most: Option<(f64, Pt)> = None;
     let mut y = y0;
     while y <= y1 {
         let mut x = x0;
         while x <= x1 {
             let p = [x, y];
-            if best.is_none_or(|b| dist(p, q) < b.0) && copper_depth(r, v, l, p) >= w / 2.0 && clear(p) {
-                best = Some((dist(p, q), p));
+            if copper_depth(r, v, l, p) >= w / 2.0 {
+                let s = slack(p);
+                if s >= -1e-9 && near.is_none_or(|b| dist(p, q) < b.0) {
+                    near = Some((dist(p, q), p));
+                }
+                if most.is_none_or(|b| s > b.0 + 1e-9 || s > b.0 - 1e-9 && dist(p, q) < dist(b.1, q)) {
+                    most = Some((s, p));
+                }
             }
             x += step;
         }
         y += step;
     }
-    best.map_or(q, |b| b.1)
+    near.or(most).map_or(q, |b| b.1)
 }
 
 /// Part of a polyline outside the copper at its two end vertices: cut where it first leaves the start
@@ -880,11 +892,11 @@ impl Off {
 
 /// Zone radius of feature vertex v for a wire of net `net` (Maley's construction): v's clearance to the
 /// innermost wire, the widths of the wires of the half-cut `stack` (in order from v) and the spacings
-/// between them, half our width, a band EPS per wire. Our additions per `off` (see `Off`); with none of
-/// them off it equals `geometry::stack_radius`.
-fn zone_radius(r: &Router, v: usize, l: usize, net: usize, stack: &[usize], off: Off) -> f64 {
+/// between them, half our width, `eps` per wire (the band EPS, or 0 for the exact need). Our additions
+/// per `off` (see `Off`); with none of them off it equals `geometry::stack_radius`.
+fn zone_radius(r: &Router, v: usize, l: usize, net: usize, stack: &[usize], off: Off, eps: f64) -> f64 {
     if !off.share && !off.own && !off.neck {
-        return stack_radius(r, v, l, net, stack.iter().copied());
+        return stack_radius(r, v, l, net, stack.iter().copied(), eps);
     }
     let vnet = r.vnet(v, l);
     let w = |n: usize| if off.neck { r.width[n] } else { r.w_at(n, v) };
@@ -905,15 +917,15 @@ fn zone_radius(r: &Router, v: usize, l: usize, net: usize, stack: &[usize], off:
     for &n in &list {
         pos = match prev {
             None => core(n) + w(n),
-            Some(p) => pos + EPS + r.cw(l, p, n) + w(n),
+            Some(p) => pos + eps + r.cw(l, p, n) + w(n),
         };
         prev = Some(n);
     }
     let rr = match prev {
         None => core(net) + w(net) / 2.0,
-        Some(p) => (core(net) + w(net) / 2.0).max(pos + EPS + r.cw(l, p, net) + w(net) / 2.0),
+        Some(p) => (core(net) + w(net) / 2.0).max(pos + eps + r.cw(l, p, net) + w(net) / 2.0),
     };
-    rr + EPS
+    rr + eps
 }
 
 /// Zone radius of a terminal's end point (`e` or `x`) for a wire of net `net`: half the terminal wire's
@@ -1162,21 +1174,26 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     }
                     // a zone may not swallow an end of the wire, unless it is a zone of that end's own copper for a
                     // passage that does not reach the end: the end's copper cuts it off from that passage
-                    let mut rr = zone_radius(r, w, l, net, &stack, off);
+                    let full = zone_radius(r, w, l, net, &stack, off, EPS);
+                    let exact = zone_radius(r, w, l, net, &stack, off, 0.0);
+                    // down to the end where the exact need (no band EPS) still fits there, else the misfit stays
+                    let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+                    let mut rr = full;
                     let of_end = |v: usize| matches!(m.kind[v], Kind::Pad | Kind::Center) && m.kind[w] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
                     if !(of_end(run.v0) && lo > f64::NEG_INFINITY) {
-                        rr = rr.min(dist(c, s0) - 0.002);
+                        rr = rr.min(cap(s0));
                     }
                     if !(of_end(run.v1) && hi < f64::INFINITY) {
-                        rr = rr.min(dist(c, e0) - 0.002);
+                        rr = rr.min(cap(e0));
                     }
+                    let tight = rr < full - EPS;
                     if rr <= 1e-6 {
                         continue;
                     }
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
-                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight: false }, along, lo, hi));
+                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight }, along, lo, hi));
                 }
             }
             // terminals of other wires (of this net too, with other wires between): the disk of a wire's end
