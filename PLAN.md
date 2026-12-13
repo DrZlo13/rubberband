@@ -47,9 +47,10 @@ end not counted, Maley pp. 310, 319).
 ## Open, in order
 
 1. **Functional holes**: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
-   part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
-   start keeps a path on the old layer after a pad flip. Smaller (take when touching that code): placement gradient of
-   nested parts, `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40
+   part); warm start keeps a path on the old layer after a pad flip. Smaller (take when touching that code): placement gradient of
+   nested parts, `set_fp` orientation, a keepout barring only tracks keeps via sites a via radius off
+   (a via inside is of no use but in a pad there, see above) and its holes are barred (no board has
+   either: only all-barring and pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
 2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
