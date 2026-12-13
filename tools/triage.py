@@ -48,7 +48,7 @@ def poly_dist(p, pts):
 
 def classify(b, r):
     """[(class, deep, key, value)] for every violating item pair."""
-    worst, _, _ = check(b, r)
+    worst = check(b, r)[0]
     cuts = r.get('unsafe_cuts', [])
     xs = r.get('band_crossings', [])
     out = []
