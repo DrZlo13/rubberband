@@ -42,3 +42,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-13 | a04cfb8 | negotiation yields every net in a conflict, lost zones hold no walls, full run | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 0, shorts 0 |
 | 2026-12-13 | 3d848ba | cut test finds features by their sides, edge feet from keepouts, full run | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 0, shorts 0 |
 | 2026-12-13 | 805b4d1 | cut test: neck-down as the construction lays it, full run | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-13 | ab3100f | wire ends keep out of keepouts over their pad, warm start after a flip, full run | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |

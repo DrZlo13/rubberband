@@ -46,11 +46,10 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Functional holes**: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
-   part); warm start keeps a path on the old layer after a pad flip. Smaller (take when touching that code): placement gradient of
-   nested parts, `set_fp` orientation, a keepout barring only tracks keeps via sites a via radius off
-   (a via inside is of no use but in a pad there, see above) and its holes are barred (no board has
-   either: only all-barring and pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
+1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+   orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
+   use but in a pad there) and its holes are barred (no board has either: only all-barring and
+   pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
 2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
@@ -75,6 +74,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Functional holes closed. A pad whose centre lies in a keepout barring tracks had its wire drawn on into
+  the centre through the keepout: the copper a wire may end in is now the pad less the keepouts over it
+  (end inset, placement, stub to the centre). The warm start matched vertices by coordinates alone, so a
+  part flipped in place got its old paths back on the side it left: a vertex now also needs the same
+  kind and the same pad layers. A test each; no board has either case, full set (ab3100f) unchanged,
+  15 / 0 / 0 / 0, local 0 / 0 / 0 / 0.
 - Cut test, neck-down as the construction lays it: with the additions the test let every wire across a
   cut narrow where either end allows it, the construction only the wire itself (a wire's zone from a
   feature holds the wires between them at their width at that feature, so every construction agrees on
