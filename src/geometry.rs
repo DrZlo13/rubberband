@@ -213,38 +213,9 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         nodes.remove(k);
         orig.remove(k);
     }
-    // neighboring nodes on opposite sides of the path whose circles touch or overlap have no inner
-    // tangent (or it degenerates and the arc becomes a full turn): shrink them, leaving a gap; first
-    // toward their radii for the narrow wire (as little as needed, and only across a cut where the wire may
-    // narrow), below them only if those overlap too
-    for _ in 0..3 {
-        for k in 0..nodes.len().saturating_sub(1) {
-            let (a, b) = (nodes[k], nodes[k + 1]);
-            if a.s * b.s >= 0.0 {
-                continue;
-            }
-            let d = dist(a.c, b.c);
-            let (sa, sb) = (a.s.abs(), b.s.abs());
-            // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
-            let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
-            let lim = (d - 1e-3).max(0.0);
-            if sa + sb <= lim {
-                continue;
-            }
-            let (ra, rb) = if na + nb <= lim {
-                let t = (sa + sb - lim) / (sa + sb - na - nb);
-                (sa - t * (sa - na), sb - t * (sb - nb))
-            } else {
-                let q = lim / (na + nb).max(1e-12);
-                (na * q, nb * q)
-            };
-            nodes[k].s = ra * a.s.signum();
-            nodes[k + 1].s = rb * b.s.signum();
-            nodes[k].n = nodes[k].n.min(ra);
-            nodes[k + 1].n = nodes[k + 1].n.min(rb);
-        }
-    }
+    // nodes on opposite sides that overlap: shrunk again whenever a node between them goes
     let tans = loop {
+        shrink_opposite(&mut nodes);
         let tans: Vec<(Pt, Pt)> = nodes.windows(2).map(|w| tangent(w[0], w[1])).collect();
         // of such nodes remove the one the detour passes with the largest margin (greedily taking
         // the first in a tight gap may remove the wrong one, and the needed one turns out "needed")
@@ -343,6 +314,40 @@ pub(crate) fn dedup_path(pts: &mut Vec<Pt>, arcs: &mut Vec<Option<Arc>>) {
             arcs.remove(k - 1);
         } else {
             k += 1;
+        }
+    }
+}
+
+/// Neighboring nodes on opposite sides of the path whose circles touch or overlap have no inner tangent (or
+/// it degenerates and the arc becomes a full turn): shrink them, leaving a gap; first toward their radii for
+/// the narrow wire (as little as needed, and only across a cut where the wire may narrow), below them only if
+/// those overlap too.
+fn shrink_opposite(nodes: &mut [Nd]) {
+    for _ in 0..3 {
+        for k in 0..nodes.len().saturating_sub(1) {
+            let (a, b) = (nodes[k], nodes[k + 1]);
+            if a.s * b.s >= 0.0 {
+                continue;
+            }
+            let d = dist(a.c, b.c);
+            let (sa, sb) = (a.s.abs(), b.s.abs());
+            // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
+            let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
+            let lim = (d - 1e-3).max(0.0);
+            if sa + sb <= lim {
+                continue;
+            }
+            let (ra, rb) = if na + nb <= lim {
+                let t = (sa + sb - lim) / (sa + sb - na - nb);
+                (sa - t * (sa - na), sb - t * (sb - nb))
+            } else {
+                let q = lim / (na + nb).max(1e-12);
+                (na * q, nb * q)
+            };
+            nodes[k].s = ra * a.s.signum();
+            nodes[k + 1].s = rb * b.s.signum();
+            nodes[k].n = nodes[k].n.min(ra);
+            nodes[k + 1].n = nodes[k + 1].n.min(rb);
         }
     }
 }
@@ -1421,6 +1426,35 @@ mod tests {
             }
             // counterclockwise round the centre (s > 0) going right: below it
             assert!(pts.iter().all(|p| p[1] * s <= 1e-9));
+        }
+    }
+
+    #[test]
+    fn neighbours_left_by_a_dropped_node_are_shrunk() {
+        // from a local board: zones of a wire (above) and of a pad's corner (below) overlap by 23 um, with a
+        // third zone between them in the list that the path drops as only touched; once it goes, the two are
+        // neighbours and shrink to leave the path a gap
+        let o = [115.0, 96.0];
+        let at = |x: f64, y: f64| [x - o[0], y - o[1]];
+        let nodes = [
+            nd(at(116.696, 93.022), 0.0, 0),
+            nd(at(114.995, 95.375), 0.819, 1),
+            nd(at(114.939, 95.499), 0.819, 2),
+            nd(at(114.815, 95.555), 0.819, 3),
+            nd(at(115.215, 96.785), -0.519, 4),
+            nd(at(115.091, 96.841), -0.519, 5),
+            nd(at(115.035, 96.965), -0.519, 6),
+            nd(at(115.035, 97.405), -0.519, 7),
+            nd(at(115.269, 98.638), 0.0, 8),
+        ];
+        let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
+        assert!(kept.iter().all(|k| k.id != 3), "{:?}", kept.iter().map(|k| k.id).collect::<Vec<_>>());
+        for w in kept.windows(2).filter(|w| w[0].s * w[1].s < 0.0) {
+            assert!(w[0].s.abs() + w[1].s.abs() <= dist(w[0].c, w[1].c), "{} {}", w[0].s, w[1].s);
+        }
+        // the path keeps out of every circle as shrunk
+        for k in &kept[1..kept.len() - 1] {
+            assert!(pts.windows(2).all(|w| seg_dist(k.c, w[0], w[1]) >= k.s.abs() - EPS - 1e-9), "{}", k.id);
         }
     }
 
