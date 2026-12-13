@@ -414,6 +414,28 @@ fn a_pad_centre_in_a_keepout() {
 
 /// A part flipped in place to the other side keeps the points of its pads but not their layer: the warm start
 /// carries no path of the old routing to them, and the wire runs on the new side.
+/// A pin as thin as the wire, its neighbours as close as the clearance allows (10 um to spare): only the
+/// pin's middle line holds the whole wire, and the wire leaves the pin's end along it, not from its centre
+/// past the neighbours.
+#[test]
+fn out_of_a_pin_as_thin_as_the_wire() {
+    // corners cut as on rounded pins
+    let pin = |x: f64| {
+        let (a, b, c) = (x - TRACK / 2.0, x + TRACK / 2.0, 0.05);
+        vec![[a + c, 3.0], [b - c, 3.0], [b, 3.0 + c], [b, 4.5 - c], [b - c, 4.5], [a + c, 4.5], [a, 4.5 - c], [a, 3.0 + c]]
+    };
+    let pitch = TRACK + CLR + 0.01;
+    let b = board(vec![vec![rect(0.0, 0.0, 12.0, 10.0)]], &["F.Cu"], vec![
+        p("U1", "", [5.0 - pitch, 3.75], pin(5.0 - pitch)),
+        p("U1", "A", [5.0, 3.75], pin(5.0)),
+        p("U1", "", [5.0 + pitch, 3.75], pin(5.0 + pitch)),
+        p("A2", "A", [8.0, 8.0], rect(7.5, 7.5, 8.5, 8.5)),
+    ], json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
 #[test]
 fn warm_start_after_a_flip() {
     let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![

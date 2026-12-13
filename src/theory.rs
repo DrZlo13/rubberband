@@ -260,17 +260,37 @@ fn copper_depth(r: &Router, v: usize, l: usize, p: Pt) -> f64 {
     }
 }
 
-/// A point of v's copper at least `depth` inside its edge, on the way from q to the vertex (the vertex
-/// itself if the copper is thinner): a wire end there keeps its copper within the pad.
+/// A point of v's copper at least `depth` inside its edge, on the way from q to the vertex: a wire end there
+/// keeps its copper within the pad. Where that way reaches the depth only at the vertex (copper about as
+/// thin as the wire: only its middle is deep enough), the deep point closest to q; the vertex if none.
 fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
-    let c = r.m.xy[v];
-    for k in 0..=40 {
+    let m = &r.m;
+    let c = m.xy[v];
+    for k in 0..40 {
         let x = crate::geom::lerp(q, c, k as f64 / 40.0);
         if copper_depth(r, v, l, x) >= depth {
             return x;
         }
     }
-    c
+    let b = match m.kind[v] {
+        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().filter(|&&i| m.pads[i].on(l)).map(|&i| m.pads[i].bbox).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+        _ => return c,
+    };
+    let step = ((b[2] - b[0]).min(b[3] - b[1]) / 40.0).max(1e-4);
+    let mut best: Option<(f64, Pt)> = None;
+    let mut y = b[1];
+    while y <= b[3] {
+        let mut x = b[0];
+        while x <= b[2] {
+            let p = [x, y];
+            if best.is_none_or(|e| dist(p, q) < e.0) && copper_depth(r, v, l, p) >= depth - 1e-9 {
+                best = Some((dist(p, q), p));
+            }
+            x += step;
+        }
+        y += step;
+    }
+    best.map_or(c, |e| e.1)
 }
 
 /// Where the end of a wire of net `net`, width w, stands in the copper at vertex v: q (the exit's axis, w/2
