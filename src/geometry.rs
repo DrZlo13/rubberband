@@ -251,10 +251,12 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
                 if keep(orig[k - 1], orig[k], orig[k + 1], a, b) {
                     return None;
                 }
-                (margin >= -tol && (side * nd.s > 0.0 || small)).then_some((margin, k))
+                (margin >= -tol && (side * nd.s > 0.0 || small)).then_some((pin.contains(&nd.id), margin, sw, k))
             })
-            .max_by(|x, y| x.0.total_cmp(&y.0))
-            .map(|x| x.1);
+            // a pinned node (one the path failed to hold) goes last, and of pinned ones the one turned back the
+            // most: the others that go may be what turned it back
+            .max_by(|x, y| y.0.cmp(&x.0).then(if x.0 { y.2.total_cmp(&x.2) } else { x.1.total_cmp(&y.1) }))
+            .map(|x| x.3);
         match bad {
             Some(k) => {
                 if dbg_flags().rm {
