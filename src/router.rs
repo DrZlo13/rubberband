@@ -2182,7 +2182,8 @@ impl Router {
         log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
     }
 
-    /// PathFinder negotiation of `nets` starting with `todo`; the best state of the phase is kept.
+    /// PathFinder negotiation of the phase's `nets` starting with `todo`, then of every net in a conflict (the
+    /// phase's or not) and the phase's failed ones; the best state of the phase is kept.
     /// False: aborted (cost bound exceeded).
     fn negotiate(&mut self, phase: &str, nets: &[usize], mut todo: Vec<usize>, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) -> bool {
         self.p_cross = 4.0;
@@ -2213,7 +2214,9 @@ impl Router {
             if best.as_ref().is_none_or(|b| score < b.0) {
                 best = Some((score, self.snapshot(), failed.clone()));
             }
-            todo = nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect();
+            // every net in a conflict yields, not only the phase's: a pour net that crosses a signal no detour
+            // of its own avoids would go round the same conflict until the iterations run out
+            todo = self.nets.iter().copied().filter(|n| c.nets.contains(n) || nets.contains(n) && failed.contains(n)).collect();
             if todo.is_empty() {
                 best = None;
                 break;
