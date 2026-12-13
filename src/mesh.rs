@@ -235,7 +235,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         spot.push(Some(p.pos));
     }
     // keepout areas where tracks may not go: a pad of no net on the area's layers, each contour of
-    // it whole (its holes barred too)
+    // it whole (its holes barred too); after all the board's pads (`theory::copper_depth` reads them so)
     for (k, mask, parts) in &keep {
         for part in parts {
             let ring = simplify_ring(part, 0.04);

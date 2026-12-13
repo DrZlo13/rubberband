@@ -399,6 +399,19 @@ fn not_between_a_hole_and_a_long_edge() {
     assert!(top > 1.6 + 1.25 + TRACK / 2.0 - 1e-6, "{top}");
 }
 
+/// A pad whose centre lies in a keepout barring tracks: the wire ends on the pad's free part, not at its centre.
+#[test]
+fn a_pad_centre_in_a_keepout() {
+    let k = rect(0.5, 3.0, 2.2, 7.0);
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.4, 4.4, 2.6, 5.6)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+    ], json!([{"name": "K", "layers": ["F.Cu"], "poly": [[k]], "no_tracks": true, "no_vias": true, "no_pour": true}]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
 /// A part flipped in place to the other side keeps the points of its pads but not their layer: the warm start
 /// carries no path of the old routing to them, and the wire runs on the new side.
 #[test]

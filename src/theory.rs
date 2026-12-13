@@ -241,14 +241,20 @@ fn toward_edge(r: &Router, v: usize, l: usize, p: Pt, or: Pt) -> Pt {
     crate::geom::lerp(c, p, lo)
 }
 
-/// Distance from p to the edge of the copper at vertex v on layer l (0 outside it).
+/// Distance from p to the edge of the copper at vertex v on layer l a wire may run on (0 outside it): a pad
+/// less the keepouts barring tracks over it.
 fn copper_depth(r: &Router, v: usize, l: usize, p: Pt) -> f64 {
     let m = &r.m;
     if !in_copper(r, v, l, p) {
         return 0.0;
     }
     match m.kind[v] {
-        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().filter(|&&i| m.pads[i].on(l) && in_ring(p, &m.pads[i].ring)).map(|&i| crate::geom::ring_dist(p, &m.pads[i].ring)).fold(0.0, f64::max),
+        Kind::Pad | Kind::Center => {
+            let pad = m.groups[m.group_on(v, l)].iter().filter(|&&i| m.pads[i].on(l) && in_ring(p, &m.pads[i].ring)).map(|&i| crate::geom::ring_dist(p, &m.pads[i].ring)).fold(0.0, f64::max);
+            // the keepouts follow the board's pads in the mesh; only those nearer than the pad's edge count
+            let near = |k: &&crate::mesh::Pad| k.on(l) && p[0] > k.bbox[0] - pad && p[0] < k.bbox[2] + pad && p[1] > k.bbox[1] - pad && p[1] < k.bbox[3] + pad;
+            m.pads.iter().rev().take_while(|k| k.src == crate::mesh::KEEPOUT).filter(near).map(|k| if in_ring(p, &k.ring) { 0.0 } else { k.out_dist(p) }).fold(pad, f64::min)
+        }
         Kind::Site => r.vias[v].map_or(0.0, |n| r.via_d[n as usize] / 2.0 - dist(p, m.xy[v])),
         Kind::Outline => 0.0,
     }
