@@ -36,3 +36,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-12 | b625cf5 | narrowing between zones only where a neck-down zone allows it | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-12 | 295362d | board cutouts and every outline read | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-12 | 0bee2a5 | keepout areas, full run | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-13 | fe210c3 | edges as walls, mesh edges min, full run | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |

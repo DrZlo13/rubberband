@@ -7,7 +7,7 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 0bee2a5 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+Full run fe210c3 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
 1). No board edge, cutout or keepout violations either.
@@ -46,43 +46,33 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Pad and board edges as walls between vertices**: zones are disks at ring vertices and cuts end at
-   vertices, so a wire squeezed against an edge between two of them (by a zone on its other side) lies
-   between their disks closer to the edge than they hold. Long straight edges the same, deeper. Seen on a
-   local board once mesh edges take a wire's width as `min` over their ends (as cuts do): 3 um in the
-   notch between two corner disks of a pad. Needs edges as features in the cut test and the
-   construction. Tried and dropped: a zone inserted lazily at the edge point nearest the path (the
-   construction then dropped the neighbouring vertex zones and cut the pad's corner, 109 um).
-2. **One width rule for neck-down**, the rest: a mesh edge still takes `max` over its ends (`overflow`),
-   stricter than a cut (`min`, the rule everywhere else: a wire may narrow across a cut with an end in a
-   neck-down zone of its net; construction narrows between zones only there, drawing keeps the working
-   width wherever it fits). Switch edges to `min` after item 1.
-3. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
+1. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
    construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
    `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-4. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
+2. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
    fewer segments; needs the writer and the clearance check); a pad whose center lies in a keepout
    barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
    part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
-   start keeps a path on the old layer after a pad flip; the board edge as a wall only at vertices
-   (item 1). Smaller (take when touching that code): placement gradient of nested parts, `set_fp`
-   orientation, `core_min` of a pad without a net, key precision after ~40 bisections, via–via clearance
-   from layer 0 only.
-5. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+   start keeps a path on the old layer after a pad flip; the cut test sees a pad or board edge through
+   its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
+   (the construction holds whole edges). Smaller (take when touching that code): placement gradient of
+   nested parts, `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40
+   bisections, via–via clearance from layer 0 only.
+3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-7. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-8. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-9. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -91,6 +81,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Pad and board edges as walls between vertices in the construction, and one width rule everywhere: zones
+  were disks at ring vertices, so a wire pressed against an edge by a zone on its other side dipped into
+  the notch between two vertex disks (3 um at a pad corner on a local board once mesh edges took a
+  wire's width as `min` over their ends, as cuts do). Two zones at the ends of an edge of a pad or the
+  board now hold the hull of their disks: a segment of the path deeper into the hull than into either
+  disk makes the path wrap the first end again next to the second (a second wrap of the same circle),
+  once no zone is cut. Mesh edges now take `min`. Full set unchanged (fe210c3: 13 / 0 / 0 / 0, local 0 / 0 /
+  0 / 0; three local boards route a little differently).
 - Keepout areas (KiCad rule areas): `no_tracks` is a pad of no net on the area's layers (nothing enters,
   clearance 0; it never joins a group of pads, an overlap is the pad's), `no_vias` drops the via sites
   in it, `no_pour` comes off the pour model; the clearance check counts copper in an area that bars it.
