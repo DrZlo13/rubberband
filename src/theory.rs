@@ -260,6 +260,13 @@ fn copper_depth(r: &Router, v: usize, l: usize, p: Pt) -> f64 {
     }
 }
 
+/// A terminal whose end disk lies in its via's copper: that copper is the terminal (the via's own vertex is
+/// the feature others see; a disk of its own beside the via's centre could fall on the other side of a wire
+/// passing the via).
+fn in_via(r: &Router, t: &Term) -> bool {
+    r.m.kind[t.v] == Kind::Site && copper_depth(r, t.v, t.l, t.e) >= t.w / 2.0 - 1e-9
+}
+
 /// A point of v's copper at least `depth` inside its edge, on the way from q to the vertex: a wire end there
 /// keeps its copper within the pad. Where that way reaches the depth only at the vertex (copper about as
 /// thin as the wire: only its middle is deep enough), the deep point closest to q; the vertex if none.
@@ -441,7 +448,23 @@ impl Sketch {
             for (i, (v, x, next)) in [(run.v0, band.clip[0], band.clip[1]), (run.v1, band.clip[k - 1], band.clip[k - 2])].into_iter().enumerate() {
                 // the wire's width at this end (a neck-down at the other end does not reach here)
                 let w = r.w_at(run.net, v);
-                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, next, x), w / 2.0));
+                // the wire heads for the corner the band wraps first, and passes it by its clearance on the
+                // band's side: toward that side of the corner (aimed at the corner itself, an end next to a
+                // wide corner faces it and would have to wrap it by more than half a turn)
+                let first = if i == 0 { band.nodes.iter().find(|nd| nd.v != usize::MAX) } else { band.nodes.iter().rev().find(|nd| nd.v != usize::MAX) };
+                let aim = first.filter(|nd| dist(nd.c, next) < 2.0 * crate::geometry::HAIR && crate::geometry::vertex_core(r, nd.v, band.l, run.net) > 0.0).map_or(next, |nd| {
+                    let (c, p) = (nd.c, m.xy[v]);
+                    let rr = crate::geometry::vertex_core(r, nd.v, band.l, run.net) + r.w_at(run.net, nd.v) / 2.0;
+                    let d = dist(p, c);
+                    if d <= rr + 1e-9 {
+                        return next;
+                    }
+                    let s = if i == 0 { nd.s } else { -nd.s };
+                    let u = [(p[0] - c[0]) / d, (p[1] - c[1]) / d];
+                    let a = (rr / d).acos();
+                    [a, -a].into_iter().map(|a| [c[0] + rr * (u[0] * a.cos() - u[1] * a.sin()), c[1] + rr * (u[0] * a.sin() + u[1] * a.cos())]).find(|&t| orient(p, t, c) * s > 0.0).unwrap_or(next)
+                });
+                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, aim, x), w / 2.0));
                 ends[b][i] = Some(terms.len());
                 terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
             }
@@ -765,7 +788,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     // e: the copper a wire cannot avoid (where it leaves is the construction's choice)
     let cell = |p: Pt| ((p[0] / CUT_R).floor() as i64, (p[1] / CUT_R).floor() as i64);
     let mut tgrid: HashMap<(usize, i64, i64), Vec<usize>> = HashMap::new();
-    for (i, t) in sk.terms.iter().enumerate() {
+    for (i, t) in sk.terms.iter().enumerate().filter(|(_, t)| !in_via(r, t)) {
         let c = cell(t.e);
         tgrid.entry((t.l, c.0, c.1)).or_default().push(i);
     }
@@ -918,7 +941,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
             let (own, mine) = (tfeat(t), tpads(t));
             let mut tested = 0;
             let mut bad = Vec::new();
-            {
+            if !in_via(r, t) {
                 let pa = t.e;
                 for (f, rep) in feats_near(l, pa, Some(own)) {
                     let q = closest(r, sk, l, f, rep, pa);
@@ -1325,7 +1348,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 _ => Vec::new(),
             };
             let skip: Vec<usize> = end_pads.iter().chain(&tpads).copied().collect();
-            {
+            if !in_via(r, t) {
                 let c = t.e;
                 if c[0] < x0 - REACH || c[0] > x1 + REACH || c[1] < y0 - REACH || c[1] > y1 + REACH {
                     continue;
