@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 60dca33 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+Full run 1b739ec (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 15
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
-1). No board edge, cutout or keepout violations either.
+left crossing or across unsafe cuts are dropped rather than shorted (astable 6, s8 5, ftdi 2, s5 1, s10
+1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,11 +46,7 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Functional holes**: found by KiCad's DRC on the dev boards: a hole without copper (an NPTH
-   mounting hole) is no obstacle (rp2040-minimal runs GND through MH1; needs the hole clearance), rule
-   areas inside footprints are not exported (only the board's), copper graphics are no obstacle
-   (short_squeeze_through_under_bends), points closer than KiCad's 1 nm make a zero-length track
-   (dedup at 1e-9 mm; triangle_problem). Then: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
+1. **Functional holes**: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
    part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
    start keeps a path on the old layer after a pad flip; the cut test sees a pad or board edge through
    its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
@@ -80,6 +76,27 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Holes, footprint rule areas, copper graphics (found by KiCad's DRC on the dev boards, invisible to our
+  check): a hole where its pad has no copper (a mounting hole) was no obstacle (rp2040-minimal ran GND
+  through MH1, 0.69 mm into it; four public boards had copper in holes); it is now a keepout round the
+  hole at the hole clearance, on the layers without its copper. Rule areas inside footprints are
+  exported (rp2040's mounting holes). Copper graphics and text are pads of their net or none, one per
+  outline (a text the area round it), never a wire's end (short_squeeze shorted to a drawn line, a
+  pic-programmer track ran over copper text). Pad outlines are exported outside their arcs at the board's
+  arc error: inscribed, plus a fixed 5 um, they missed 8 um of a round pad on a board with a 10 um arc
+  error (complex_hierarchy 0.2967 of 0.3). The 5 um stays round pad zones as `GRAZE`, the depth a path
+  may pass into a node it drops as only touched (without it trellis-core had six places 4 um short).
+  Points closer than KiCad's 1 nm merge (a zero-length track on triangle_problem). The clearance check
+  counts copper near holes. Found on the way: `disk_path_keep` shrank overlapping zones on opposite sides
+  once, before dropping nodes; a node dropped from between two such zones left them overlapping and the
+  wire ran 3.5 um into a pad's clearance (a local board): the shrink now runs before every tangent pass.
+  KiCad's DRC on the 16 dev boards with a source: only the board's own items left (a pad too near the
+  edge on 5x5, a pour sliver on trellis) and astable's failed nets. Full set (1b739ec): 15 / 0 / 0 / 0
+  (astable 6 failed nets instead of 4), local 0 / 0 / 0 / 0. Slower: 1941 s of routing instead of 1506,
+  939 -> 1268 s wall (ftdi, now with its mounting and USB holes as obstacles); three local boards take
+  2-25 times longer (up to 150 s), ender3 102 -> 6 s. The outlines change the mesh a little and the
+  negotiation on dense boards follows: pads exported inscribed give the old times (checked on a local
+  board), outlines at 1 um are slower still (more vertices). Open: why the negotiation is so sensitive.
 - KiCad arcs: tracks were written as polylines, every bend tens of chords, tight circles circumscribed
   (bulging up to EPS toward the next wire). The path marks each chord of an arc with its circle; the
   marks follow it through end stubs, dedup and the width split, and the chords of one circle are drawn as
