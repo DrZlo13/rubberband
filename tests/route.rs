@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
 //! End-to-end cases on tiny synthetic boards: route, build the tracks, check them with an exact clearance
-//! check of their own (tracks against foreign tracks, pads and vias, the board edge and keepouts).
+//! check of their own by the board's rule tables (tracks against foreign tracks, pads and vias, vias
+//! against foreign copper, the board edge, keepouts) and that every routed net is connected.
 
 use rubberband::board::{Board, Pt};
 use rubberband::geom::{dist, in_poly, in_ring, seg_dist, seg_seg_dist};
-use rubberband::{mesh, router, rules, theory};
+use rubberband::rules::{Clr, It};
+use rubberband::{mesh, pour, router, rules, theory};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -24,34 +26,64 @@ fn circle(c: Pt, r: f64, n: usize) -> Vec<Pt> {
     }).collect()
 }
 
-/// A pad: (ref, net, center, outline), on the given layers.
-struct P(&'static str, &'static str, Pt, Vec<Pt>);
+/// A pad: reference, net, centre, outline, and its layer (None: every layer of the board).
+struct P(&'static str, &'static str, Pt, Vec<Pt>, Option<&'static str>);
 
-/// A board of the given outline (polygons with holes), one clearance everywhere, pads on `layers`.
-fn board(outline: Vec<Vec<Vec<Pt>>>, layers: &[&str], pads: Vec<P>, keepouts: Value) -> Board {
+fn p(r: &'static str, net: &'static str, pos: Pt, outline: Vec<Pt>) -> P {
+    P(r, net, pos, outline, None)
+}
+
+impl P {
+    fn on(self, l: &'static str) -> P {
+        P(self.0, self.1, self.2, self.3, Some(l))
+    }
+}
+
+/// JSON of a board: the outline (polygons with holes), one clearance everywhere, the pads, keepouts.
+fn js(outline: Vec<Vec<Vec<Pt>>>, layers: &[&str], pads: Vec<P>, keepouts: Value) -> Value {
     let mut nets: Vec<&str> = pads.iter().map(|p| p.1).filter(|n| !n.is_empty()).collect();
     nets.sort();
     nets.dedup();
     let nb = nets.len() + 1;
     let row = |n: usize| -> Value { json!(vec![json!([CLR, {}]); n]) };
-    let js = json!({
+    json!({
         "layers": layers.iter().map(|l| json!({"name": l, "type": "signal"})).collect::<Vec<_>>(),
         "outline": outline,
         "rules": {"min_clearance": CLR, "min_track": TRACK, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": EDGE, "hole_clearance": 0.25},
         "classes": {"Default": {"clearance": CLR, "track_width": TRACK, "via_diameter": 0.6, "via_drill": 0.3}},
         "nets": nets.iter().map(|n| (n.to_string(), json!({"class": "Default"}))).collect::<serde_json::Map<_, _>>(),
-        "pads": pads.iter().enumerate().map(|(i, p)| json!({
-            "ref": p.0, "num": format!("{i}"), "net": p.1, "pos": p.2, "layers": layers,
-            "shapes": layers.iter().map(|l| (l.to_string(), json!([[p.3]]))).collect::<serde_json::Map<_, _>>(),
-            "drill": 0.0})).collect::<Vec<_>>(),
+        "pads": pads.iter().enumerate().map(|(i, p)| {
+            let on: Vec<&str> = p.4.map_or(layers.to_vec(), |l| vec![l]);
+            json!({"ref": p.0, "num": format!("{i}"), "net": p.1, "pos": p.2, "layers": on,
+                "shapes": on.iter().map(|l| (l.to_string(), json!([[p.3]]))).collect::<serde_json::Map<_, _>>(),
+                "drill": 0.0})
+        }).collect::<Vec<_>>(),
         "zones": [],
         "keepouts": keepouts,
         "clr": {"nets": nets, "layers": ["*"],
             "ww": {"*": {"TT": row(nb), "TV": row(nb), "VV": row(nb)}},
             "pw": {"*": {"T": row(pads.len()), "V": row(pads.len())}},
             "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
-    });
-    serde_json::from_value(js).expect("board")
+    })
+}
+
+fn load(v: Value) -> Board {
+    serde_json::from_value(v).expect("board")
+}
+
+fn board(outline: Vec<Vec<Vec<Pt>>>, layers: &[&str], pads: Vec<P>, keepouts: Value) -> Board {
+    load(js(outline, layers, pads, keepouts))
+}
+
+/// Clearance `c` between the traces of nets a and b (both ways, tracks and vias).
+fn pair_clr(v: &mut Value, a: &str, b: &str, c: f64) {
+    let nets: Vec<String> = serde_json::from_value(v["clr"]["nets"].clone()).unwrap();
+    let col = |n: &str| nets.iter().position(|x| x == n).unwrap();
+    for t in ["TT", "TV", "VV"] {
+        for (x, y) in [(a, b), (b, a)] {
+            v["clr"]["ww"]["*"][t][col(x)][1][col(y).to_string()] = json!(c);
+        }
+    }
 }
 
 struct Routed {
@@ -73,55 +105,79 @@ fn route(b: &Board) -> Routed {
 }
 
 fn ring_seg_dist(ring: &[Pt], a: Pt, b: Pt) -> f64 {
-    let n = ring.len();
-    let d = (0..n).map(|k| seg_seg_dist(a, b, ring[k], ring[(k + 1) % n])).fold(f64::INFINITY, f64::min);
-    if in_ring(a, ring) { 0.0 } else { d }
+    if in_ring(a, ring) { 0.0 } else { ring_seg_dist_open(ring, a, b) }
 }
 
-/// Worst shortfall of the routing against the rules (0 if every rule holds), in mm.
+/// Distance from a segment to the sides of a ring (not its inside).
+fn ring_seg_dist_open(ring: &[Pt], a: Pt, b: Pt) -> f64 {
+    let n = ring.len();
+    (0..n).map(|k| seg_seg_dist(a, b, ring[k], ring[(k + 1) % n])).fold(f64::INFINITY, f64::min)
+}
+
+fn segs(pts: &[Pt]) -> Vec<(Pt, Pt)> {
+    if pts.len() == 1 { vec![(pts[0], pts[0])] } else { pts.windows(2).map(|w| (w[0], w[1])).collect() }
+}
+
+/// Worst shortfall of the routing against the board's rules (0 if every rule holds), in mm.
 fn shortfall(b: &Board, r: &Routed) -> f64 {
+    let c = Clr::from_board(b);
+    let li = |l: &str| b.layers.iter().position(|x| x.name == l).unwrap();
     let mut worst: f64 = 0.0;
     let mut need = |d: f64, want: f64| worst = worst.max(want - d);
-    let segs = |pts: &Vec<Pt>| pts.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>();
     for (i, (n1, l1, w1, p1)) in r.tracks.iter().enumerate() {
+        let l = li(l1);
         for (n2, l2, w2, p2) in &r.tracks[i + 1..] {
             if n1 != n2 && l1 == l2 {
-                for (a, c) in segs(p1) {
+                let want = c.ww(l, (It::Track, c.net(n1)), (It::Track, c.net(n2)));
+                for (a, e) in segs(p1) {
                     for (bb, d) in segs(p2) {
-                        need(seg_seg_dist(a, c, bb, d) - w1 / 2.0 - w2 / 2.0, CLR);
+                        need(seg_seg_dist(a, e, bb, d) - w1 / 2.0 - w2 / 2.0, want);
                     }
                 }
             }
         }
         for (vn, pos, vd) in &r.vias {
             if vn != n1 {
-                for (a, c) in segs(p1) {
-                    need(seg_dist(*pos, a, c) - w1 / 2.0 - vd / 2.0, CLR);
+                let want = c.ww(l, (It::Track, c.net(n1)), (It::Via, c.net(vn)));
+                for (a, e) in segs(p1) {
+                    need(seg_dist(*pos, a, e) - w1 / 2.0 - vd / 2.0, want);
                 }
             }
         }
-        for p in &b.pads {
-            if p.net != *n1 {
-                if let Some(sh) = p.shapes.get(l1) {
-                    for (a, c) in segs(p1) {
-                        need(ring_seg_dist(&sh[0][0], a, c) - w1 / 2.0, CLR);
+        for (pi, pd) in b.pads.iter().enumerate() {
+            if pd.net != *n1 {
+                if let Some(sh) = pd.shapes.get(l1) {
+                    for (a, e) in segs(p1) {
+                        need(ring_seg_dist(&sh[0][0], a, e) - w1 / 2.0, c.pad(l, pi, It::Track, c.net(n1)));
                     }
                 }
             }
         }
-        for (a, c) in segs(p1) {
-            let on = b.on_board(a) && b.on_board(c);
-            let d = b.edge_rings().iter().map(|e| ring_seg_dist_open(e, a, c)).fold(f64::INFINITY, f64::min);
+        for (a, e) in segs(p1) {
+            let on = b.on_board(a) && b.on_board(e);
+            let d = b.edge_rings().iter().map(|g| ring_seg_dist_open(g, a, e)).fold(f64::INFINITY, f64::min);
             need(if on { d - w1 / 2.0 } else { -1.0 }, EDGE);
             for k in b.keepouts.iter().filter(|k| k.no_tracks && k.layers.contains(l1)) {
                 for poly in &k.poly {
-                    let inside = in_poly(a, poly) || in_poly(c, poly);
-                    need(if inside { -1.0 } else { ring_seg_dist(&poly[0], a, c) - w1 / 2.0 }, 0.0);
+                    let inside = in_poly(a, poly) || in_poly(e, poly);
+                    need(if inside { -1.0 } else { ring_seg_dist(&poly[0], a, e) - w1 / 2.0 }, 0.0);
                 }
             }
         }
     }
-    for (_, pos, vd) in &r.vias {
+    for (i, (n1, pos, vd)) in r.vias.iter().enumerate() {
+        for (n2, q, qd) in &r.vias[i + 1..] {
+            if n1 != n2 {
+                need(dist(*pos, *q) - vd / 2.0 - qd / 2.0, c.ww(0, (It::Via, c.net(n1)), (It::Via, c.net(n2))));
+            }
+        }
+        for (pi, pd) in b.pads.iter().enumerate() {
+            if pd.net != *n1 {
+                for (l, sh) in &pd.shapes {
+                    need(ring_seg_dist(&sh[0][0], *pos, *pos) - vd / 2.0, c.pad(li(l), pi, It::Via, c.net(n1)));
+                }
+            }
+        }
         for k in b.keepouts.iter().filter(|k| k.no_vias) {
             for poly in &k.poly {
                 need(if in_poly(*pos, poly) { -1.0 } else { ring_seg_dist(&poly[0], *pos, *pos) - vd / 2.0 }, 0.0);
@@ -131,10 +187,58 @@ fn shortfall(b: &Board, r: &Routed) -> f64 {
     worst
 }
 
-/// Distance from a segment to the sides of a ring (not its inside).
-fn ring_seg_dist_open(ring: &[Pt], a: Pt, b: Pt) -> f64 {
-    let n = ring.len();
-    (0..n).map(|k| seg_seg_dist(a, b, ring[k], ring[(k + 1) % n])).fold(f64::INFINITY, f64::min)
+/// Nets with pads that are routed but not connected: pads, tracks and vias of a net joined where they
+/// touch (a track end in a pad, track ends or points meeting, a track end at a via).
+fn broken(b: &Board, r: &Routed) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut nets: Vec<&str> = b.pads.iter().map(|p| p.net.as_str()).filter(|n| !n.is_empty()).collect();
+    nets.sort();
+    nets.dedup();
+    for net in nets {
+        let pads: Vec<&rubberband::board::Pad> = b.pads.iter().filter(|p| p.net == net).collect();
+        let tr: Vec<_> = r.tracks.iter().filter(|t| t.0 == net).collect();
+        let vs: Vec<Pt> = r.vias.iter().filter(|v| v.0 == net).map(|v| v.1).collect();
+        if pads.len() < 2 || tr.is_empty() {
+            continue;
+        }
+        // items: pads, then tracks, then vias
+        let n = pads.len() + tr.len() + vs.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn root(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                i = p[i];
+            }
+            i
+        }
+        let join = |p: &mut Vec<usize>, a: usize, c: usize| {
+            let (x, y) = (root(p, a), root(p, c));
+            p[x] = y;
+        };
+        let near = |q: Pt, pts: &[Pt]| segs(pts).iter().any(|&(a, c)| seg_dist(q, a, c) < 1e-6);
+        for (ti, t) in tr.iter().enumerate() {
+            let ends = [t.3[0], t.3[t.3.len() - 1]];
+            for (pi, pd) in pads.iter().enumerate() {
+                if pd.shapes.get(&t.1).is_some_and(|sh| ends.iter().any(|&e| in_ring(e, &sh[0][0]) || ring_seg_dist_open(&sh[0][0], e, e) < 1e-6)) {
+                    join(&mut parent, pi, pads.len() + ti);
+                }
+            }
+            for (tj, u) in tr.iter().enumerate().skip(ti + 1) {
+                if t.1 == u.1 && (ends.iter().any(|&e| near(e, &u.3)) || near(u.3[0], &t.3) || near(u.3[u.3.len() - 1], &t.3)) {
+                    join(&mut parent, pads.len() + ti, pads.len() + tj);
+                }
+            }
+            for (vi, &v) in vs.iter().enumerate() {
+                if ends.iter().any(|&e| dist(e, v) < 1e-6) {
+                    join(&mut parent, pads.len() + ti, pads.len() + tr.len() + vi);
+                }
+            }
+        }
+        let r0 = root(&mut parent, 0);
+        if (1..pads.len()).any(|i| root(&mut parent, i) != r0) {
+            out.push(net.to_string());
+        }
+    }
+    out
 }
 
 fn length(r: &Routed, net: &str) -> f64 {
@@ -143,15 +247,23 @@ fn length(r: &Routed, net: &str) -> f64 {
 
 const TOL: f64 = 1e-6;
 
+/// Every rule holds and every routed net is connected.
+fn clean(b: &Board, r: &Routed) {
+    let s = shortfall(b, r);
+    assert!(s <= TOL, "short by {s}");
+    let x = broken(b, r);
+    assert!(x.is_empty(), "not connected: {x:?}");
+}
+
 #[test]
 fn straight_wire() {
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
-        P("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
     ], json!([]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     // from pad centre to pad centre, straight
     assert!((length(&r, "A") - 16.0).abs() < 1e-6, "{}", length(&r, "A"));
 }
@@ -159,13 +271,13 @@ fn straight_wire() {
 #[test]
 fn around_a_foreign_pad() {
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
-        P("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
-        P("B1", "B", [10.0, 5.0], rect(9.0, 3.0, 11.0, 7.0)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("B1", "B", [10.0, 5.0], rect(9.0, 3.0, 11.0, 7.0)),
     ], json!([]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     assert!(length(&r, "A") > 16.0 + 0.5);
 }
 
@@ -177,18 +289,17 @@ fn squeezed_between_round_pads() {
         let r0 = 1.0;
         let g = r0 + gap / 2.0;
         let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-            P("A1", "A", [2.0, 7.5], rect(1.5, 7.0, 2.5, 8.0)),
-            P("A2", "A", [18.0, 2.5], rect(17.5, 2.0, 18.5, 3.0)),
-            P("B1", "B", [9.3, 5.0 + g], circle([9.3, 5.0 + g], r0, 48)),
-            P("C1", "C", [10.7, 5.0 - g], circle([10.7, 5.0 - g], r0, 48)),
+            p("A1", "A", [2.0, 7.5], rect(1.5, 7.0, 2.5, 8.0)),
+            p("A2", "A", [18.0, 2.5], rect(17.5, 2.0, 18.5, 3.0)),
+            p("B1", "B", [9.3, 5.0 + g], circle([9.3, 5.0 + g], r0, 48)),
+            p("C1", "C", [10.7, 5.0 - g], circle([10.7, 5.0 - g], r0, 48)),
             // walls that keep the wire from going round the round pads
-            P("D1", "D", [10.0, 8.9], rect(8.0, 7.0 + gap / 2.0 + 0.3, 12.0, 10.0 - EDGE - 0.01)),
-            P("E1", "E", [10.0, 1.1], rect(8.0, EDGE + 0.01, 12.0, 3.0 - gap / 2.0 - 0.3)),
+            p("D1", "D", [10.0, 8.9], rect(8.0, 7.0 + gap / 2.0 + 0.3, 12.0, 10.0 - EDGE - 0.01)),
+            p("E1", "E", [10.0, 1.1], rect(8.0, EDGE + 0.01, 12.0, 3.0 - gap / 2.0 - 0.3)),
         ], json!([]));
         let r = route(&b);
-        let s = shortfall(&b, &r);
         assert!(r.failed == 0 || r.tracks.iter().all(|t| t.0 != "A"), "gap {gap}");
-        assert!(s <= TOL, "gap {gap}: short by {s}");
+        clean(&b, &r);
     }
 }
 
@@ -196,12 +307,12 @@ fn squeezed_between_round_pads() {
 fn round_a_cutout() {
     let hole = rect(8.0, 2.0, 12.0, 8.0);
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0), hole.clone()]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
-        P("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
     ], json!([]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     assert!(length(&r, "A") > 16.0 + 1.0);
 }
 
@@ -209,12 +320,12 @@ fn round_a_cutout() {
 fn round_a_keepout() {
     let k = rect(8.0, 2.0, 12.0, 8.0);
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
-        P("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
     ], json!([{"name": "K", "layers": ["F.Cu"], "poly": [[k]], "no_tracks": true, "no_vias": true, "no_pour": true}]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     assert!(length(&r, "A") > 16.0 + 1.0);
 }
 
@@ -223,12 +334,12 @@ fn keepout_on_one_layer_takes_the_other() {
     // a keepout across the whole board on the top: the wire has to go through vias on the bottom
     let k = rect(9.0, -1.0, 11.0, 11.0);
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
-        P("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
     ], json!([{"name": "K", "layers": ["F.Cu"], "poly": [[k]], "no_tracks": true, "no_vias": false, "no_pour": false}]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     assert!(r.tracks.iter().any(|t| t.1 == "B.Cu"));
 }
 
@@ -236,7 +347,7 @@ fn keepout_on_one_layer_takes_the_other() {
 fn no_via_sites_in_a_keepout_barring_vias() {
     let k = rect(5.0, 2.0, 15.0, 8.0);
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
-        P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
     ], json!([{"name": "K", "layers": ["F.Cu", "B.Cu"], "poly": [[k.clone()]], "no_tracks": false, "no_vias": true, "no_pour": false}]));
     let m = mesh::build(&b, &mesh::MeshOptions::default()).unwrap();
     let sites: Vec<Pt> = (0..m.xy.len()).filter(|&v| m.kind[v] == mesh::Kind::Site).map(|v| m.xy[v]).collect();
@@ -247,7 +358,7 @@ fn no_via_sites_in_a_keepout_barring_vias() {
 #[test]
 fn a_keepout_holds_no_clearance() {
     // keepout pads come after the board's pads: no copper, clearance 0
-    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![P("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5))], json!([]));
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5))], json!([]));
     let c = rules::Clr::from_board(&b);
     assert_eq!(c.pad(0, 0, rules::It::Track, c.net("A")), CLR);
     assert_eq!(c.pad(0, mesh::KEEPOUT, rules::It::Via, c.net("A")), 0.0);
@@ -257,7 +368,7 @@ fn a_keepout_holds_no_clearance() {
 fn a_keepout_over_the_board_edge_is_clipped() {
     // drawn past the edge on three sides: the mesh builds, the area keeps its barred part
     let k = rect(-5.0, -5.0, 10.0, 15.0);
-    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![P("A1", "A", [15.0, 5.0], rect(14.5, 4.5, 15.5, 5.5))],
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![p("A1", "A", [15.0, 5.0], rect(14.5, 4.5, 15.5, 5.5))],
         json!([{"name": "K", "layers": ["F.Cu"], "poly": [[k]], "no_tracks": true, "no_vias": false, "no_pour": false}]));
     let m = mesh::build(&b, &mesh::MeshOptions::default()).expect("mesh");
     let ko: Vec<_> = m.pads.iter().filter(|p| p.src == mesh::KEEPOUT).collect();
@@ -274,26 +385,219 @@ fn a_keepout_over_the_board_edge_is_clipped() {
 fn a_gap_for_one_wire() {
     // gap 0.7: one track (0.25 + 2 x 0.2 = 0.65) fits, two (1.1) do not
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 6.0], rect(1.5, 5.5, 2.5, 6.5)),
-        P("A2", "A", [18.0, 6.0], rect(17.5, 5.5, 18.5, 6.5)),
-        P("B1", "B", [2.0, 4.0], rect(1.5, 3.5, 2.5, 4.5)),
-        P("B2", "B", [18.0, 4.0], rect(17.5, 3.5, 18.5, 4.5)),
-        P("W1", "W", [10.0, 7.7], rect(9.0, 5.35, 11.0, 10.0 - EDGE - 0.05)),
-        P("W2", "X", [10.0, 2.3], rect(9.0, EDGE + 0.05, 11.0, 4.65)),
+        p("A1", "A", [2.0, 6.0], rect(1.5, 5.5, 2.5, 6.5)),
+        p("A2", "A", [18.0, 6.0], rect(17.5, 5.5, 18.5, 6.5)),
+        p("B1", "B", [2.0, 4.0], rect(1.5, 3.5, 2.5, 4.5)),
+        p("B2", "B", [18.0, 4.0], rect(17.5, 3.5, 18.5, 4.5)),
+        p("W1", "W", [10.0, 7.7], rect(9.0, 5.35, 11.0, 10.0 - EDGE - 0.05)),
+        p("W2", "X", [10.0, 2.3], rect(9.0, EDGE + 0.05, 11.0, 4.65)),
     ], json!([]));
     let r = route(&b);
     assert_eq!(r.failed, 1);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
     // with a gap for two, both go through
     let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
-        P("A1", "A", [2.0, 6.0], rect(1.5, 5.5, 2.5, 6.5)),
-        P("A2", "A", [18.0, 6.0], rect(17.5, 5.5, 18.5, 6.5)),
-        P("B1", "B", [2.0, 4.0], rect(1.5, 3.5, 2.5, 4.5)),
-        P("B2", "B", [18.0, 4.0], rect(17.5, 3.5, 18.5, 4.5)),
-        P("W1", "W", [10.0, 7.7], rect(9.0, 5.6, 11.0, 10.0 - EDGE - 0.05)),
-        P("W2", "X", [10.0, 2.3], rect(9.0, EDGE + 0.05, 11.0, 4.4)),
+        p("A1", "A", [2.0, 6.0], rect(1.5, 5.5, 2.5, 6.5)),
+        p("A2", "A", [18.0, 6.0], rect(17.5, 5.5, 18.5, 6.5)),
+        p("B1", "B", [2.0, 4.0], rect(1.5, 3.5, 2.5, 4.5)),
+        p("B2", "B", [18.0, 4.0], rect(17.5, 3.5, 18.5, 4.5)),
+        p("W1", "W", [10.0, 7.7], rect(9.0, 5.6, 11.0, 10.0 - EDGE - 0.05)),
+        p("W2", "X", [10.0, 2.3], rect(9.0, EDGE + 0.05, 11.0, 4.4)),
     ], json!([]));
     let r = route(&b);
     assert_eq!(r.failed, 0);
-    assert!(shortfall(&b, &r) <= TOL, "{}", shortfall(&b, &r));
+    clean(&b, &r);
+}
+
+fn pads_ab(ya: f64, yb: f64) -> Vec<P> {
+    vec![
+        p("A1", "A", [2.0, ya], rect(1.5, ya - 0.5, 2.5, ya + 0.5)),
+        p("A2", "A", [18.0, ya], rect(17.5, ya - 0.5, 18.5, ya + 0.5)),
+        p("B1", "B", [2.0, yb], rect(1.5, yb - 0.5, 2.5, yb + 0.5)),
+        p("B2", "B", [18.0, yb], rect(17.5, yb - 0.5, 18.5, yb + 0.5)),
+    ]
+}
+
+/// A fine-pitch pin between two others: a 0.4 track cannot leave it within clearance, a 0.2 one can. With
+/// a neck-down rule on the part's courtyard the wire narrows there and only there.
+#[test]
+fn neck_down_inside_a_courtyard() {
+    let mk = |rule: bool| {
+        let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+            p("U1", "A", [10.0, 5.0], rect(9.6, 4.875, 10.4, 5.125)),
+            p("U1", "B", [10.0, 5.5], rect(9.6, 5.375, 10.4, 5.625)),
+            p("U1", "C", [10.0, 4.5], rect(9.6, 4.375, 10.4, 4.625)),
+            p("J1", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        ], json!([]));
+        v["classes"]["Default"]["track_width"] = json!(0.4);
+        v["rules"]["min_track"] = json!(0.2);
+        v["footprints"] = json!([{"ref": "U1", "lib": "x", "pos": [10.0, 5.0], "orientation": 0.0, "side": "F", "locked": true,
+            "courtyard": [[rect(9.3, 4.0, 10.7, 6.0)]], "pads": [0, 1, 2]}]);
+        if rule {
+            v["width_rules"] = json!([{"name": "neck", "courtyard": "U*", "min": 0.2, "opt": 0.4}]);
+        }
+        load(v)
+    };
+    let b = mk(false);
+    assert_eq!(route(&b).failed, 1);
+    let b = mk(true);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    let w: Vec<f64> = r.tracks.iter().filter(|t| t.0 == "A").map(|t| t.2).collect();
+    assert!(w.iter().all(|&x| x >= 0.2 - 1e-9));
+    assert!(w.iter().any(|&x| x < 0.4 - 1e-9), "{w:?}");
+    // outside the courtyard the working width
+    for t in r.tracks.iter().filter(|t| t.0 == "A") {
+        if t.3.iter().all(|q| q[0] > 10.7 + 0.2) {
+            assert!((t.2 - 0.4).abs() < 1e-9, "{:?}", t);
+        }
+    }
+}
+
+/// Walls leave a channel 1.5 wide: two wires fit at the default clearance (2 x 0.25 + 3 x 0.2), not
+/// with 1.2 between these two nets.
+#[test]
+fn a_rule_between_two_nets() {
+    let mk = |pair: bool| {
+        let mut pads = pads_ab(3.0, 7.0);
+        pads.push(p("W1", "W", [10.0, 8.0], rect(9.0, 5.75, 11.0, 10.0 - EDGE - 0.05)));
+        pads.push(p("W2", "X", [10.0, 2.0], rect(9.0, EDGE + 0.05, 11.0, 4.25)));
+        let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], pads, json!([]));
+        if pair {
+            pair_clr(&mut v, "A", "B", 1.2);
+        }
+        load(v)
+    };
+    let b = mk(false);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    let b = mk(true);
+    let r = route(&b);
+    assert_eq!(r.failed, 1);
+    clean(&b, &r);
+}
+
+/// A net of five pads: a tree, connected, clear of a foreign pad in its middle.
+#[test]
+fn a_net_of_five_pads() {
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [3.0, 2.0], rect(2.5, 1.5, 3.5, 2.5)),
+        p("A2", "A", [3.0, 8.0], rect(2.5, 7.5, 3.5, 8.5)),
+        p("A3", "A", [17.0, 2.0], rect(16.5, 1.5, 17.5, 2.5)),
+        p("A4", "A", [17.0, 8.0], rect(16.5, 7.5, 17.5, 8.5)),
+        p("A5", "A", [10.0, 7.0], rect(9.5, 6.5, 10.5, 7.5)),
+        p("B1", "B", [10.0, 4.0], rect(9.0, 3.0, 11.0, 5.0)),
+    ], json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    // a tree of five pads takes at least four wires
+    assert!(r.tracks.iter().filter(|t| t.0 == "A").count() >= 4);
+}
+
+/// Pads on different layers: the wire changes layer through a via, clear of a through pad.
+#[test]
+fn from_top_to_bottom_through_a_via() {
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)).on("F.Cu"),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)).on("B.Cu"),
+        p("B1", "B", [10.0, 5.0], rect(9.0, 3.0, 11.0, 7.0)),
+    ], json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    assert!(r.vias.iter().any(|v| v.0 == "A"));
+    assert!(r.tracks.iter().any(|t| t.1 == "F.Cu") && r.tracks.iter().any(|t| t.1 == "B.Cu"));
+    clean(&b, &r);
+}
+
+/// A large pad on the top over two small ones on the bottom (an IC over parts on the other side): the rings
+/// overlap in plan; wires on the bottom leave the small pads, a wire on the top passes the large one.
+#[test]
+fn pads_over_each_other_on_two_layers() {
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("U1", "U", [10.0, 5.0], rect(7.0, 3.5, 13.0, 6.5)).on("F.Cu"),
+        p("R1", "A", [9.0, 5.0], rect(8.5, 4.5, 9.5, 5.5)).on("B.Cu"),
+        p("R2", "B", [11.0, 5.0], rect(10.5, 4.5, 11.5, 5.5)).on("B.Cu"),
+        p("A2", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)).on("B.Cu"),
+        p("B2", "B", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)).on("B.Cu"),
+        p("C1", "C", [2.0, 8.0], rect(1.5, 7.5, 2.5, 8.5)).on("F.Cu"),
+        p("C2", "C", [18.0, 2.0], rect(17.5, 1.5, 18.5, 2.5)).on("F.Cu"),
+    ], json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
+/// The same board routes to the same tracks, bit for bit (threads included).
+#[test]
+fn routes_repeat_exactly() {
+    let mk = || board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [2.0, 2.0], rect(1.5, 1.5, 2.5, 2.5)),
+        p("A2", "A", [18.0, 8.0], rect(17.5, 7.5, 18.5, 8.5)),
+        p("B1", "B", [2.0, 8.0], rect(1.5, 7.5, 2.5, 8.5)),
+        p("B2", "B", [18.0, 2.0], rect(17.5, 1.5, 18.5, 2.5)),
+        p("C1", "C", [10.0, 1.0], rect(9.5, 0.5, 10.5, 1.5)),
+        p("C2", "C", [10.0, 9.0], rect(9.5, 8.5, 10.5, 9.5)),
+        p("D1", "D", [10.0, 5.0], circle([10.0, 5.0], 1.0, 32)),
+    ], json!([]));
+    let (b1, b2) = (mk(), mk());
+    let (r1, r2) = (route(&b1), route(&b2));
+    clean(&b1, &r1);
+    assert_eq!(r1.tracks, r2.tracks);
+    assert_eq!(r1.vias, r2.vias);
+}
+
+/// The pour model: a thermal pad with spokes blocked on three sides by foreign tracks, or by keepouts
+/// barring the pour, has one spoke left (starved); with all four free it is not.
+#[test]
+fn pour_spokes_and_keepouts() {
+    let mk = |keep: Value| {
+        let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![p("G1", "GND", [10.0, 5.0], rect(9.5, 4.5, 10.5, 5.5))], keep);
+        v["zones"] = json!([{"name": "Z", "net": "GND", "layers": ["F.Cu"], "poly": [[rect(0.5, 0.5, 19.5, 9.5)]],
+            "clearance": CLR, "min_thickness": 0.2, "thermal_gap": 0.3, "spoke_width": 0.3, "pad_connection": 1}]);
+        v["clr"]["zw"]["*"] = json!({"T": [[CLR, {}]], "V": [[CLR, {}]]});
+        v["clr"]["zp"]["*"] = json!([[CLR, {}]]);
+        load(v)
+    };
+    let none = pour::Copper { wires: vec![], vias: vec![] };
+    let b = mk(json!([]));
+    assert_eq!(pour::check(&b, &none, 0.05, false).starved.len(), 0);
+    // foreign tracks across the right, left and top spokes
+    let cu = pour::Copper { wires: vec![
+        ("X", "F.Cu", 0.2, vec![[10.65, 3.0], [10.65, 7.0]]),
+        ("X", "F.Cu", 0.2, vec![[9.35, 3.0], [9.35, 7.0]]),
+        ("X", "F.Cu", 0.2, vec![[8.0, 5.65], [12.0, 5.65]]),
+    ], vias: vec![] };
+    assert_eq!(pour::check(&b, &cu, 0.05, false).starved.len(), 1);
+    // the same sides barred by keepouts
+    let k = |r: Vec<Pt>| json!({"name": "K", "layers": ["F.Cu"], "poly": [[r]], "no_tracks": false, "no_vias": false, "no_pour": true});
+    let b = mk(json!([k(rect(10.5, 3.0, 12.0, 7.0)), k(rect(8.0, 3.0, 9.5, 7.0)), k(rect(8.0, 5.5, 12.0, 7.0))]));
+    assert_eq!(pour::check(&b, &none, 0.05, false).starved.len(), 1);
+    // keepouts that do not bar the pour change nothing
+    let b = mk(json!([{"name": "K", "layers": ["F.Cu"], "poly": [[rect(10.5, 3.0, 12.0, 7.0)]], "no_tracks": true, "no_vias": true, "no_pour": false}]));
+    assert_eq!(pour::check(&b, &none, 0.05, false).starved.len(), 0);
+}
+
+/// The checks of this file see what they are for: a wire taken out leaves its net broken, a foreign track
+/// across it is short.
+#[test]
+fn the_checks_see_a_gap_and_a_short() {
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [10.0, 5.0], rect(9.5, 4.5, 10.5, 5.5)),
+        p("A3", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+    ], json!([]));
+    let mut r = route(&b);
+    clean(&b, &r);
+    let t = r.tracks.pop().unwrap();
+    assert_eq!(broken(&b, &r), vec!["A".to_string()]);
+    r.tracks.push(t);
+    r.tracks.push(("B".into(), "F.Cu".into(), TRACK, vec![[6.0, 2.0], [6.0, 8.0]]));
+    assert!(shortfall(&b, &r) > 0.1);
+    // a foreign via on the wire
+    r.tracks.pop();
+    r.vias.push(("B".into(), [6.0, 5.3], 0.6));
+    assert!(shortfall(&b, &r) > 0.1);
 }

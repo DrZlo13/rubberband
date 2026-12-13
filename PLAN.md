@@ -54,7 +54,7 @@ end not counted, Maley pp. 310, 319).
    its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
    (the construction holds whole edges). Smaller (take when touching that code): placement gradient of
    nested parts, `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40
-   bisections, via–via clearance from layer 0 only, unit tests of `walk_cut` and `chords_cross`.
+   bisections, via–via clearance from layer 0 only.
 2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
@@ -78,14 +78,18 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
-- Unit tests, 28 (were 10): end to end on tiny boards built in the test (`tests/route.rs`: route, build
-  the tracks, an exact clearance check of their own) for a straight wire, round a foreign pad, squeezed
-  between round pads, round a cutout, round a keepout, a keepout across one layer (the wire takes the
-  other), via sites out of a keepout barring vias, a gap for one wire of two (one fails, none squeezes
-  in); `tangent`, `disk_path` (one disk, a dropped disk, a second wrap of a circle), the wall's hull
-  depth and the notch at a pressed corner (numbers from the local board), `inner_pt`, segment
-  distances, keepout clearance in the rules. Found on the way: a keepout drawn over the board edge
-  broke the mesh (crossing constraints); areas are clipped to the board less half the edge clearance.
+- Unit tests, 38 (were 10): end to end on tiny boards built in the test (`tests/route.rs`: route, build
+  the tracks, an exact check of their own by the board's rule tables, and that every routed net is
+  connected) for a straight wire, round a foreign pad, squeezed between round pads, round a cutout and a
+  keepout, a keepout across one layer, via sites out of a keepout barring vias, a gap for one wire of
+  two (one fails, none squeezes in), neck-down inside a courtyard (and none without the rule), a rule
+  between two nets in a channel, a net of five pads, top to bottom through a via, pads over each other on
+  two layers, the same board twice bit for bit, pour spokes blocked by tracks or keepouts, and the checks
+  themselves; `tangent`, `disk_path` (one disk, a dropped disk, a second wrap of a circle), the wall's
+  hull depth and the notch at a pressed corner (numbers from a local board), `chords_cross`, `walk_cut`,
+  `inner_pt`, segment distances, keepout clearance in the rules. Found on the way: a keepout drawn over
+  the board edge broke the mesh (crossing constraints); areas are clipped to the board less half the
+  edge clearance.
 - Pad and board edges as walls between vertices in the construction, and one width rule everywhere: zones
   were disks at ring vertices, so a wire pressed against an edge by a zone on its other side dipped into
   the notch between two vertex disks (3 um at a pad corner on a local board once mesh edges took a

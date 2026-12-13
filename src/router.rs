@@ -2741,6 +2741,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chords_on_a_triangle() {
+        // places on the boundary: edge index + fraction (0..3, round)
+        assert!(chords_cross(0.5, 1.5, 1.2, 2.5));
+        assert!(!chords_cross(0.5, 1.5, 1.6, 2.5));
+        // nested chords do not cross
+        assert!(!chords_cross(0.2, 2.8, 0.5, 1.5));
+        // across the wrap of the boundary
+        assert!(chords_cross(2.5, 0.5, 0.2, 1.0));
+        assert!(!chords_cross(2.5, 0.5, 2.7, 2.9));
+        // chords with a common end touch, they do not cross
+        assert!(!chords_cross(0.5, 1.5, 1.5, 2.5));
+        assert!(!chords_cross(0.5, 1.5, 0.5, 2.5));
+        // the same place as 0 and 3
+        assert!(!chords_cross(0.0, 1.5, 3.0, 2.5));
+    }
+
+    /// A board 20 x 10 with no pads: its mesh is the outline and the via sites.
+    fn empty_mesh() -> Mesh {
+        let row = || serde_json::json!([[0.2, {}]]);
+        let b: crate::board::Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.2, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {}, "nets": {}, "pads": [], "zones": [],
+            "clr": {"nets": [], "layers": ["*"], "ww": {"*": {"TT": row(), "TV": row(), "VV": row()}},
+                "pw": {"*": {"T": [], "V": []}}, "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn a_cut_walks_its_corridor() {
+        let m = empty_mesh();
+        let corner = |p: Pt| (0..m.xy.len()).find(|&v| dist(m.xy[v], p) < 1e-9).unwrap();
+        let (u, v) = (corner([0.0, 0.0]), corner([20.0, 10.0]));
+        let free = |_: usize| false;
+        let steps = walk_cut(&m, u, v, 10_000, &free, &free).expect("corridor");
+        // from a triangle at u to one at v, each next sharing an edge with the one before
+        assert!(m.tris[steps[0].0 as usize].contains(&u));
+        assert!(m.tris[steps[steps.len() - 1].0 as usize].contains(&v));
+        for w in steps.windows(2) {
+            let (a, b) = (w[0].0 as usize, w[1].0 as usize);
+            assert!(m.tri_edges[a].iter().any(|e| m.tri_edges[b].contains(e)), "{a} {b}");
+        }
+        // every crossing point lies on the segment
+        for &(t, x, y) in &steps {
+            for k in [x, y] {
+                let (i, f) = (k.floor() as usize % 3, k.fract());
+                let tr = m.tris[t as usize];
+                let q = crate::geom::lerp(m.xy[tr[i]], m.xy[tr[(i + 1) % 3]], f);
+                assert!(crate::geom::seg_dist(q, m.xy[u], m.xy[v]) < 1e-5, "{q:?}");
+            }
+        }
+        // too long for the limit, or through a blocked triangle: no corridor
+        assert!(walk_cut(&m, u, v, 1, &free, &free).is_none());
+        let all = |_: usize| true;
+        assert!(walk_cut(&m, u, v, 10_000, &all, &free).is_none());
+    }
+
+    #[test]
     fn gap_keys_skip_a_doubly_taken_place() {
         let mut out = Vec::new();
         gap_keys(vec![0.5], &mut out);
