@@ -33,6 +33,15 @@ def polyset(ps):
     return out
 
 
+def outline_of(item, layer, err):
+    """Copper of a shape on a layer as polygons round it: arcs by chords at most `err` (the board's arc
+    error) outside them (ERROR_OUTSIDE), so the outline holds all the copper."""
+    ps = pcbnew.SHAPE_POLY_SET()
+    item.TransformShapeToPolygon(ps, layer, 0, err, pcbnew.ERROR_OUTSIDE)
+    ps.Simplify()
+    return polyset(ps)
+
+
 def opt_mm(v):
     """KiCad local clearance (optional or a number, 0 = not set) -> mm or None."""
     if hasattr(v, 'has_value'):
@@ -88,7 +97,8 @@ def main(src, dst):
             shapes = {}
             for l in copper:
                 if p.IsOnLayer(l) and p.FlashLayer(l):
-                    shapes[lname(l)] = polyset(p.GetEffectivePolygon(l, pcbnew.ERROR_INSIDE))
+                    # arcs by chords outside them: the outline holds all the copper
+                    shapes[lname(l)] = polyset(p.GetEffectivePolygon(l, pcbnew.ERROR_OUTSIDE))
             pads.append({
                 'ref': fp.GetReference(), 'num': p.GetNumber(), 'net': p.GetNetname(),
                 'pos': pt(p.GetPosition()), 'layers': layers, 'shapes': shapes,
@@ -96,6 +106,31 @@ def main(src, dst):
                 'clearance': p.GetOwnClearance(copper[0]) * MM,
                 'local_clearance': opt_mm(p.GetLocalClearance()),
                 'orientation': p.GetOrientationDegrees(), 'spoke_angle': p.GetThermalSpokeAngleDegrees(),
+            })
+
+    # copper graphics (lines, circles, polygons, text drawn on a copper layer; a logo in a footprint) are copper of
+    # their net, or of none: pads without a hole for the router, one per outline, never a wire's end
+    # (`graphic`; a net tie's are part of its pads). A text is the area round its strokes.
+    gfx_clr = max([c['clearance'] for c in classes.values()] or [ds.m_MinClearance * MM])
+    gfx = [(None, d) for d in b.GetDrawings()]
+    gfx += [(fp, d) for fp in b.GetFootprints() if not fp.IsNetTie() for d in fp.GraphicalItems()]
+    for fp, d in gfx:
+        if d.Type() not in (pcbnew.PCB_SHAPE_T, pcbnew.PCB_TEXT_T, pcbnew.PCB_TEXTBOX_T) or d.GetLayer() not in copper:
+            continue
+        l = d.GetLayer()
+        shp = outline_of(d, l, ds.m_MaxError)
+        if not shp:
+            continue
+        net = d.GetNetname() if hasattr(d, 'GetNetname') else ''
+        clr = d.GetOwnClearance(l) * MM if hasattr(d, 'GetOwnClearance') else gfx_clr
+        for poly in shp:
+            xs, ys = [q[0] for q in poly[0]], [q[1] for q in poly[0]]
+            pads.append({
+                'ref': fp.GetReference() if fp else '', 'num': '', 'net': net,
+                'pos': [round((min(xs) + max(xs)) / 2, 5), round((min(ys) + max(ys)) / 2, 5)],
+                'layers': [lname(l)], 'shapes': {lname(l): [poly]},
+                'drill': 0, 'clearance': clr, 'local_clearance': None,
+                'orientation': 0.0, 'spoke_angle': 90.0, 'graphic': True,
             })
 
     tracks, vias = [], []
@@ -112,7 +147,9 @@ def main(src, dst):
             tracks.append(d)
 
     zones, keepouts = [], []
-    for z in b.Zones():
+    # the board's zones, and rule areas inside footprints (a mounting hole's keepout)
+    fp_areas = [z for fp in b.GetFootprints() for z in fp.Zones() if z.GetIsRuleArea()]
+    for z in list(b.Zones()) + fp_areas:
         layers = [lname(l) for l in copper if z.IsOnLayer(l)]
         poly = polyset(z.Outline())
         if z.GetIsRuleArea():

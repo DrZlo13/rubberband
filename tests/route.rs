@@ -176,7 +176,7 @@ fn shortfall(b: &Board, r: &Routed) -> f64 {
             let on = b.on_board(a) && b.on_board(e);
             let d = b.edge_rings().iter().map(|g| ring_seg_dist_open(g, a, e)).fold(f64::INFINITY, f64::min);
             need(if on { d - w1 / 2.0 } else { -1.0 }, EDGE);
-            for k in b.keepouts.iter().filter(|k| k.no_tracks && k.layers.contains(l1)) {
+            for k in b.keepout_areas().iter().filter(|k| k.no_tracks && k.layers.contains(l1)) {
                 for poly in &k.poly {
                     let inside = in_poly(a, poly) || in_poly(e, poly);
                     need(if inside { -1.0 } else { ring_seg_dist(&poly[0], a, e) - w1 / 2.0 }, 0.0);
@@ -214,7 +214,8 @@ fn broken(b: &Board, r: &Routed) -> Vec<String> {
     nets.sort();
     nets.dedup();
     for net in nets {
-        let pads: Vec<&rubberband::board::Pad> = b.pads.iter().filter(|p| p.net == net).collect();
+        // copper graphics of the net are not ends to connect
+        let pads: Vec<&rubberband::board::Pad> = b.pads.iter().filter(|p| p.net == net && !p.graphic).collect();
         let tr: Vec<_> = r.tracks.iter().filter(|t| t.0 == net).collect();
         let vs: Vec<Pt> = r.vias.iter().filter(|v| v.0 == net).map(|v| v.1).collect();
         if pads.len() < 2 || tr.is_empty() {
@@ -348,6 +349,56 @@ fn round_a_keepout() {
     assert_eq!(r.failed, 0);
     clean(&b, &r);
     assert!(length(&r, "A") > 16.0 + 1.0);
+}
+
+/// A mounting hole (a drilled pad with no copper, no net) between the ends: the wire keeps the hole
+/// clearance from its wall on both layers, no via goes into it.
+#[test]
+fn round_a_mounting_hole() {
+    let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+    ], json!([]));
+    v["pads"].as_array_mut().unwrap().push(json!({"ref": "H1", "num": "", "net": "", "pos": [10.0, 5.0],
+        "layers": [], "shapes": {}, "drill": 3.0}));
+    for t in ["T", "V"] {
+        v["clr"]["pw"]["*"][t].as_array_mut().unwrap().push(json!([CLR, {}]));
+    }
+    let b = load(v);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    let need = 1.5 + 0.25 + TRACK / 2.0;
+    for t in &r.tracks {
+        assert!(segs(&t.3).iter().all(|&(a, c)| seg_dist([10.0, 5.0], a, c) >= need - 1e-6), "{:?}", t.3);
+    }
+    assert!(r.vias.iter().all(|v| dist(v.1, [10.0, 5.0]) >= 1.5 + 0.25 + v.2 / 2.0));
+    // round a circle of radius `need`: two tangents and the arc between them, 16.44 mm
+    assert!(length(&r, "A") > 16.4);
+}
+
+/// Copper graphics: one of no net across the way is an obstacle like a foreign pad, one of the wire's own
+/// net off to the side is not an end it has to reach.
+#[test]
+fn copper_graphics() {
+    let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+    ], json!([]));
+    for (net, r) in [("", rect(9.0, 3.0, 11.0, 7.0)), ("A", rect(9.0, 8.5, 11.0, 9.5))] {
+        v["pads"].as_array_mut().unwrap().push(json!({"ref": "", "num": "", "net": net, "pos": [10.0, (r[0][1] + r[2][1]) / 2.0],
+            "layers": ["F.Cu"], "shapes": {"F.Cu": [[r]]}, "drill": 0.0, "graphic": true}));
+        for t in ["T", "V"] {
+            v["clr"]["pw"]["*"][t].as_array_mut().unwrap().push(json!([CLR, {}]));
+        }
+    }
+    let b = load(v);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    assert!(length(&r, "A") > 16.0 + 0.5);
+    // one wire from pad to pad, none to the graphic of its net
+    assert!(r.tracks.iter().all(|t| t.3.iter().all(|q| q[1] < 8.5 - TRACK / 2.0)), "{:?}", r.tracks);
 }
 
 #[test]

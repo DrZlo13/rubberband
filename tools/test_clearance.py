@@ -32,7 +32,8 @@ def check(b, tracks, vias=()):
         json.dump({'tracks': tracks, 'vias': list(vias)}, open(rp, 'w'))
         out = subprocess.run([sys.executable, os.path.join(HERE, 'clearance.py'), bp, rp], capture_output=True, text=True, check=True).stdout
     f = out.split()
-    return {'places': int(f[1].rstrip(',')), 'edge': int(f[f.index('edge') + 1].rstrip(',')), 'keepout': int(f[f.index('keepout') + 1])}
+    return {'places': int(f[1].rstrip(',')), 'edge': int(f[f.index('edge') + 1].rstrip(',')),
+            'keepout': int(f[f.index('keepout') + 1].rstrip(',')), 'hole': int(f[f.index('hole') + 1])}
 
 
 def track(net, pts, w=0.2):
@@ -50,7 +51,7 @@ def test_large_rule():
 
 def test_rule_met():
     r = check(board(0.2, RECT), [track('A', [[2, 4], [18, 4]]), track('B', [[2, 5], [18, 5]])])
-    assert r == {'places': 0, 'edge': 0, 'keepout': 0}, r
+    assert r == {'places': 0, 'edge': 0, 'keepout': 0, 'hole': 0}, r
 
 
 def test_arc():
@@ -60,6 +61,17 @@ def test_arc():
     b = track('B', [[2, 6.3], [18, 6.3]])
     assert check(board(0.2, RECT), [straight, b])['places'] == 0
     assert check(board(0.2, RECT), [arc, b])['places'] == 1
+
+
+def test_hole():
+    # a mounting hole of 3 mm at (10, 5), hole clearance 0.25: a track of 0.2 mm 1.8 mm from its centre is
+    # 0.2 mm from the wall, too close; 1.9 mm away it is 0.3 mm from it
+    b = board(0.2, RECT)
+    b['rules']['hole_clearance'] = 0.25
+    b['pads'] = [{'ref': 'H1', 'net': '', 'pos': [10, 5], 'shapes': {}, 'drill': 3.0}]
+    near = check(b, [track('A', [[2, 6.8], [18, 6.8]])])
+    far = check(b, [track('A', [[2, 6.9], [18, 6.9]])])
+    assert near['hole'] == 1 and far['hole'] == 0, (near, far)
 
 
 def test_cutout():

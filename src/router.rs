@@ -323,7 +323,8 @@ impl Router {
         let nn = m.net_names.len();
         let nl = m.layers.len();
         let mut net_pads = vec![Vec::new(); nn];
-        for pad in &m.pads {
+        // copper graphics are copper of their net, never a wire's end
+        for pad in m.pads.iter().filter(|p| p.src == crate::mesh::KEEPOUT || !b.pads[p.src].graphic) {
             if let Some(n) = pad.net {
                 net_pads[n].push(pad.id);
             }

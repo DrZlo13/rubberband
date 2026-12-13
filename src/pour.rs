@@ -184,7 +184,7 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
         }
     }
     // keepout areas the pour may not enter: like foreign copper, spokes do not cross them either
-    for k in b.keepouts.iter().filter(|k| k.no_pour && k.layers.iter().any(|l| l == ln)) {
+    for k in b.keepout_areas().iter().filter(|k| k.no_pour && k.layers.iter().any(|l| l == ln)) {
         for poly in &k.poly {
             g.paint_poly(&mut foreign, poly, true);
         }

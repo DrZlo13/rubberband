@@ -263,7 +263,7 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
                 // small reverse turn: the node is not really wrapped (near touch), its detour
                 // may graze the circle by microns
                 let small = tau - sw < 0.6;
-                let tol = if small { 0.005 } else { 1e-6 };
+                let tol = if small { GRAZE } else { 1e-6 };
                 if keep(orig[k - 1], orig[k], orig[k + 1], a, b) {
                     return None;
                 }
@@ -332,11 +332,12 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
     (pts, own, nodes, arcs)
 }
 
-/// Drops points closer than 1e-9 to the one before, with the segments between.
+/// Drops points closer than KiCad's resolution (1 nm) to the one before, with the segments between: such
+/// a segment is written as a track of zero length.
 pub(crate) fn dedup_path(pts: &mut Vec<Pt>, arcs: &mut Vec<Option<Arc>>) {
     let mut k = 1;
     while k < pts.len() {
-        if dist(pts[k - 1], pts[k]) < 1e-9 {
+        if dist(pts[k - 1], pts[k]) < 1e-6 {
             pts.remove(k);
             // the merged point is the earlier one: the segment after it goes on from there
             arcs.remove(k - 1);
@@ -435,6 +436,9 @@ fn disk_funnel(np: &[(Nd, Nd)]) -> Vec<(usize, u8)> {
 
 /// Largest reverse turn on a pinned node, rad (kink instead of detour).
 const PIN_REV: f64 = 0.15;
+/// How far a path may pass inside the circle of a node it drops as only touched (a small reverse turn), mm.
+/// Pad zones are this much larger (`mesh::edge_sags`), so the dropped node's copper keeps its clearance.
+pub(crate) const GRAZE: f64 = 0.005;
 
 struct DbgFlags {
     df: bool,

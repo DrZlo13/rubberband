@@ -184,8 +184,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 
     let pad_clear = rules::pad_clearances(b);
     // keepout areas where tracks may not go, by layer mask, within the board
-    let keep: Vec<(&crate::board::Keepout, LayerMask, Vec<Vec<Pt>>)> = b
-        .keepouts
+    let areas = b.keepout_areas();
+    let keep: Vec<(&crate::board::Keepout, LayerMask, Vec<Vec<Pt>>)> = areas
         .iter()
         .filter(|k| k.no_tracks)
         .map(|k| (k, k.layers.iter().filter_map(|l| lidx(l)).fold(0, |m, l| m | 1 << l), clip_to_board(b, &k.poly)))
@@ -202,7 +202,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         // sagitta of a rounding arc over its chord. Added to the pad clearance, so a track tangent to the
         // vertex circles keeps at least the clearance from the arc
         let esag = edge_sags(&ring, p.shapes.values().flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied()));
-        let sag = esag.iter().copied().fold(ARC_ERR, f64::max);
+        let sag = esag.iter().copied().fold(crate::geometry::GRAZE, f64::max);
         let mut mask = 0;
         for l in p.shapes.keys() {
             if let Some(k) = lidx(l) {
@@ -306,7 +306,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let edge_keep = via_r + b.rules.edge_clearance;
     let margin = |p: &Pad| if p.src == KEEPOUT { via_r } else { (via_r + p.clearance).max(drill_r + b.rules.hole_clearance) };
     // keepout areas where vias may not go (a via goes through every layer)
-    let no_via: Vec<&Vec<Vec<Pt>>> = b.keepouts.iter().filter(|k| k.no_vias).flat_map(|k| k.poly.iter()).collect();
+    let no_via: Vec<&Vec<Vec<Pt>>> = areas.iter().filter(|k| k.no_vias).flat_map(|k| k.poly.iter()).collect();
     let m_max = pads.iter().map(margin).fold(0.0, f64::max);
     let reach = m_max.max(opt.site_near);
     let cell = 2.0;
@@ -633,8 +633,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 }
 
 /// How far the points `pts` of a true outline stick out past each edge of `ring` (edge k: ring[k] to
-/// ring[k + 1]; a point counts for its nearest edge), plus ARC_ERR: the exported outline is inscribed in
-/// the arcs (ERROR_INSIDE), and KiCad measures to the arcs, which lie farther out.
+/// ring[k + 1]; a point counts for its nearest edge), plus GRAZE: a path may pass that far inside a zone
+/// it drops as only touched (`geometry::GRAZE`). The exported outline holds the copper (its arcs by
+/// chords outside them).
 fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
     let n = ring.len();
     let mut es = vec![0.0f64; n];
@@ -645,13 +646,11 @@ fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
         let (k, d) = (0..n).map(|k| (k, seg_dist(q, ring[k], ring[(k + 1) % n]))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
         es[k] = es[k].max(d);
     }
-    es.iter().map(|&s| s + ARC_ERR).collect()
+    es.iter().map(|&s| s + crate::geometry::GRAZE).collect()
 }
 
 /// Union of rings (a connected group): the outer outline.
 const EDGE_FEET: f64 = 10.0;
-/// largest arc error in KiCad polygons (default m_MaxError), mm
-const ARC_ERR: f64 = 0.005;
 /// feet on pad sides are cast from neighbor vertices closer than this, mm
 const PAD_FEET: f64 = 2.0;
 

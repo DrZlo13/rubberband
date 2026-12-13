@@ -54,6 +54,9 @@ pub struct Pad {
     pub orientation: f64,
     #[serde(default = "default_spoke_angle")]
     pub spoke_angle: f64,
+    /// copper graphics (a line, a logo) on a copper layer: copper of its net, but no wire ends at it
+    #[serde(default)]
+    pub graphic: bool,
 }
 
 fn default_spoke_angle() -> f64 {
@@ -188,6 +191,30 @@ impl Board {
     pub fn bbox(&self) -> [f64; 4] {
         let pts: Vec<Pt> = self.outline.iter().flat_map(|poly| poly[0].iter().copied()).collect();
         crate::geom::bbox(&pts)
+    }
+
+    /// Areas copper may not enter: the board's keepouts, and every hole on the layers its pad has no copper
+    /// on (a mounting hole, an unflashed layer), as a polygon round it at the hole clearance from its wall
+    /// (circumscribed, so the clearance holds between the vertices too). Nothing of any net, no via and no
+    /// pour goes in.
+    pub fn keepout_areas(&self) -> Vec<Keepout> {
+        const SIDES: usize = 32;
+        let mut out = self.keepouts.clone();
+        for p in self.pads.iter().filter(|p| p.drill > 0.0) {
+            let layers: Vec<String> = self.layers.iter().map(|l| l.name.clone()).filter(|l| !p.shapes.contains_key(l)).collect();
+            if layers.is_empty() {
+                continue;
+            }
+            let r = (p.drill / 2.0 + self.rules.hole_clearance) / (std::f64::consts::PI / SIDES as f64).cos();
+            let ring: Vec<Pt> = (0..=SIDES)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * (k % SIDES) as f64 / SIDES as f64;
+                    [p.pos[0] + r * a.cos(), p.pos[1] + r * a.sin()]
+                })
+                .collect();
+            out.push(Keepout { name: format!("hole {} {}", p.reference, p.num), layers, poly: vec![vec![ring]], no_tracks: true, no_vias: true, no_pour: true });
+        }
+        out
     }
 
     pub fn load(path: &str) -> anyhow::Result<Board> {
