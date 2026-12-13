@@ -1366,7 +1366,9 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             let tb = t.band;
             let ei = usize::from(sk.ends[tb][0] != Some(ti));
             if let Some((z, tin, body)) = &prev[tb][ei] {
-                if tin.contains(&(bi as u32)) || dist(z.c, t.e) < 1e-9 || z.v != TERM && in_copper(r, t.v, l, z.c) {
+                // nor a zone round this wire's own end (t's wire wraps it: this wire is inside, not beyond)
+                let at_end = |p: Pt| dist(p, s0) < 1e-9 || dist(p, e0) < 1e-9 || in_copper(r, run.v0, l, p) || in_copper(r, run.v1, l, p);
+                if tin.contains(&(bi as u32)) || dist(z.c, t.e) < 1e-9 || z.v != TERM && in_copper(r, t.v, l, z.c) || at_end(z.c) {
                     continue;
                 }
                 let (f, rb) = (z.c, z.s.abs());
