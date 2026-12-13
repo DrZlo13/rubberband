@@ -526,7 +526,8 @@ impl Router {
     }
 
     /// Can a via of net `net` be placed at site v: no closer than the rule clearance to foreign pads (on all
-    /// their layers) and to vias of foreign nets at neighbouring sites.
+    /// their layers), to the ends of their wires (on a pad narrower than its wire the end at its centre sticks
+    /// out), and to vias of foreign nets at neighbouring sites.
     fn site_ok(&self, v: usize, net: usize) -> bool {
         if self.site_pads.is_empty() {
             return true;
@@ -542,6 +543,12 @@ impl Router {
             for l in 0..self.nl {
                 if p.on(l) && (d as f64) < r + p.sag + self.clr.pad(l, p.src, It::Via, self.cn[net]) - 1e-6 {
                     return false;
+                }
+                if let Some(pn) = p.net.filter(|_| p.on(l)) {
+                    let end = self.w_at(pn, p.center) / 2.0 + self.clr.ww(l, (It::Track, self.cn[pn]), (It::Via, self.cn[net]));
+                    if dist(self.m.xy[v], self.m.xy[p.center]) < r + end - 1e-6 {
+                        return false;
+                    }
                 }
             }
         }
