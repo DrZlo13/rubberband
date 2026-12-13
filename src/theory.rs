@@ -749,16 +749,62 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     };
     let tfeat = |t: &Term| feat(r, t.v, t.l);
     // features with copper near p on layer l, but `own`: one vertex of each
+    // pads and board edges by the CUT_R cells their sides pass, with an obstacle vertex of each: a feature is
+    // near a point by its sides, not by its vertices (a long pad side or board edge may have none near)
+    let mut rep: HashMap<(usize, Feat), usize> = HashMap::new();
+    for v in 0..m.xy.len() {
+        if !matches!(m.kind[v], Kind::Pad | Kind::Outline) {
+            continue;
+        }
+        for l in 0..nl {
+            if is_obstacle(r, v, l) {
+                rep.entry((l, feat(r, v, l))).or_insert(v);
+            }
+        }
+    }
+    let mut sides: HashMap<(usize, i64, i64), Vec<(Feat, usize)>> = HashMap::new();
+    let mut side = |l: usize, f: Feat, a: Pt, b: Pt| {
+        let Some(&w) = rep.get(&(l, f)) else { return };
+        let ((x0, y0), (x1, y1)) = (cell([a[0].min(b[0]), a[1].min(b[1])]), cell([a[0].max(b[0]), a[1].max(b[1])]));
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let v = sides.entry((l, x, y)).or_default();
+                if !v.iter().any(|x| x.0 == f) {
+                    v.push((f, w));
+                }
+            }
+        }
+    };
+    for (i, pad) in m.pads.iter().enumerate() {
+        let ring = &pad.ring;
+        for l in (0..nl).filter(|&l| pad.on(l)) {
+            for k in 0..ring.len() {
+                side(l, Feat::Group(m.group_of[i]), ring[k], ring[(k + 1) % ring.len()]);
+            }
+        }
+    }
+    for &(a, b, k) in &sk.outline {
+        for l in 0..nl {
+            side(l, Feat::Edge(k), a, b);
+        }
+    }
     let feats_near = |l: usize, p: Pt, own: Option<Feat>| -> HashMap<Feat, usize> {
         let mut seen: HashMap<Feat, usize> = HashMap::new();
         for w in m.verts_near(p[0] - CUT_R, p[1] - CUT_R, p[0] + CUT_R, p[1] + CUT_R) {
-            if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
-                continue;
+            if m.kind[w] == Kind::Site && is_obstacle(r, w, l) {
+                seen.insert(Feat::Via(w), w);
             }
-            let f = feat(r, w, l);
-            if Some(f) != own {
-                seen.entry(f).or_insert(w);
+        }
+        let (cx, cy) = cell(p);
+        for x in cx - 1..=cx + 1 {
+            for y in cy - 1..=cy + 1 {
+                for &(f, w) in sides.get(&(l, x, y)).into_iter().flatten() {
+                    seen.entry(f).or_insert(w);
+                }
             }
+        }
+        if let Some(f) = own {
+            seen.remove(&f);
         }
         seen
     };

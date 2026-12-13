@@ -377,6 +377,28 @@ fn round_a_mounting_hole() {
     assert!(length(&r, "A") > 16.4);
 }
 
+/// A mounting hole next to a long board edge, with no pad near: the gap between them is too narrow for the
+/// wire, and the edge has no vertex near the hole for a cut to start from; the wire goes round the far side.
+#[test]
+fn not_between_a_hole_and_a_long_edge() {
+    let mut v = js(vec![vec![rect(0.0, 0.0, 30.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [5.0, 1.0], rect(4.5, 0.5, 5.5, 1.5)),
+        p("A2", "A", [25.0, 1.0], rect(24.5, 0.5, 25.5, 1.5)),
+    ], json!([]));
+    v["pads"].as_array_mut().unwrap().push(json!({"ref": "H1", "num": "", "net": "", "pos": [15.0, 1.6],
+        "layers": [], "shapes": {}, "drill": 2.0}));
+    for t in ["T", "V"] {
+        v["clr"]["pw"]["*"][t].as_array_mut().unwrap().push(json!([CLR, {}]));
+    }
+    let b = load(v);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    // above the hole: past its keepout (radius 1 + 0.25) and the wire's clearance to it
+    let top = r.tracks.iter().flat_map(|t| t.3.iter()).map(|p| p[1]).fold(f64::MIN, f64::max);
+    assert!(top > 1.6 + 1.25 + TRACK / 2.0 - 1e-6, "{top}");
+}
+
 /// Copper graphics: one of no net across the way is an obstacle like a foreign pad, one of the wire's own
 /// net off to the side is not an end it has to reach.
 #[test]

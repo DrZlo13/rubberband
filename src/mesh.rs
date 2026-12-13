@@ -171,18 +171,6 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         xy.len() - 1
     };
 
-    // the edge is not just outline corners: also perpendicular feet from pad vertices onto its
-    // sides (up to EDGE_FEET mm). Otherwise the shortest "pad to edge" cut is missing among
-    // vertex-to-vertex cuts, and the topology cannot see that a trace does not fit by the edge
-    // every outline and cutout of the board
-    let edge = b.edge_rings();
-    for ring in &edge {
-        let ring = with_edge_feet(ring, b);
-        rings.push(ring.iter().map(|&p| add(&mut xy, p, Kind::Outline, None)).collect());
-    }
-    let edge_dist = |q: Pt| edge.iter().map(|r| ring_dist(q, r)).fold(f64::INFINITY, f64::min);
-
-    let pad_clear = rules::pad_clearances(b);
     // keepout areas where tracks may not go, by layer mask, within the board
     let areas = b.keepout_areas();
     let keep: Vec<(&crate::board::Keepout, LayerMask, Vec<Vec<Pt>>)> = areas
@@ -191,6 +179,26 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         .map(|k| (k, k.layers.iter().filter_map(|l| lidx(l)).fold(0, |m, l| m | 1 << l), clip_to_board(b, &k.poly)))
         .filter(|k| k.1 != 0)
         .collect();
+    // the edge is not just outline corners: also perpendicular feet from the vertices of pads and keepout
+    // areas (holes) onto its sides (up to EDGE_FEET mm). Otherwise the shortest "pad to edge" cut is missing
+    // among vertex-to-vertex cuts, and the topology cannot see that a trace does not fit by the edge
+    // every outline and cutout of the board
+    let edge = b.edge_rings();
+    let feet_from: Vec<Pt> = b
+        .pads
+        .iter()
+        .flat_map(|p| p.shapes.values())
+        .flat_map(|polys| polys.iter())
+        .flat_map(|poly| poly[0].iter().copied())
+        .chain(keep.iter().flat_map(|k| k.2.iter()).flat_map(|part| part.iter().copied()))
+        .collect();
+    for ring in &edge {
+        let ring = with_feet(ring, &feet_from, EDGE_FEET);
+        rings.push(ring.iter().map(|&p| add(&mut xy, p, Kind::Outline, None)).collect());
+    }
+    let edge_dist = |q: Pt| edge.iter().map(|r| ring_dist(q, r)).fold(f64::INFINITY, f64::min);
+
+    let pad_clear = rules::pad_clearances(b);
     let mut pads: Vec<Pad> = Vec::new();
     // per pad: its true outlines on all layers, and the point to put its center at
     let mut outl: Vec<Vec<&Vec<Pt>>> = Vec::new();
@@ -649,17 +657,10 @@ fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
     es.iter().map(|&s| s + crate::geometry::GRAZE).collect()
 }
 
-/// Union of rings (a connected group): the outer outline.
+/// feet on the board edge are cast from pad and keepout vertices closer than this, mm
 const EDGE_FEET: f64 = 10.0;
 /// feet on pad sides are cast from neighbor vertices closer than this, mm
 const PAD_FEET: f64 = 2.0;
-
-/// Outline with added perpendicular feet from pad vertices (closer than EDGE_FEET to a side);
-/// nearby feet (< 0.2 mm from each other or from the side ends) merge into one.
-fn with_edge_feet(ring: &[Pt], b: &Board) -> Vec<Pt> {
-    let pts: Vec<Pt> = b.pads.iter().flat_map(|p| p.shapes.values()).flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied()).collect();
-    with_feet(ring, &pts, EDGE_FEET)
-}
 
 /// Perpendicular feet onto the ring sides from points closer than maxd (no closer than 0.2 mm
 /// to corners or to each other).
