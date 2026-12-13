@@ -206,7 +206,7 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         let n = nodes.len();
         let inside = |k: usize, j: usize| {
             let (a, b) = (nodes[k], nodes[j]);
-            j != k && a.s * b.s > 0.0 && dist(a.c, b.c) + a.s.abs() <= b.s.abs() + 1e-9
+            j != k && a.id & !DUP != b.id & !DUP && a.s * b.s > 0.0 && dist(a.c, b.c) + a.s.abs() <= b.s.abs() + 1e-9
         };
         let Some(k) = (1..n.saturating_sub(1)).find(|&k| !pin.contains(&nodes[k].id) && (1..n - 1).any(|j| inside(k, j))) else { break };
         nodes.remove(k);
@@ -651,6 +651,8 @@ pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: 
 /// the vertex at radius HAIR * (k + 1). Bands are zero-width rubber bands; the ranks only keep their order
 /// at shared corners so that cut contents can be read off the geometry.
 pub(crate) const HAIR: f64 = 1e-3;
+/// Flag on a node id: a second wrap of the same zone (the path holds a wall's end again, `theory`).
+pub(crate) const DUP: usize = 1 << 62;
 
 /// Hairline rubber bands of the runs, pulled taut over the obstacle triangulation: zero-width paths round
 /// circles of radius HAIR * (rank + 1) at the portal vertices, in the topology's order. Per run the band

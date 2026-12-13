@@ -32,7 +32,7 @@ use rayon::prelude::*;
 
 use crate::board::Pt;
 use crate::geom::{dist, in_ring};
-use crate::geometry::{disk_path_keep, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
+use crate::geometry::{disk_path_keep, DUP, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
 use crate::router::{Router, CUT_R, EPS};
 
@@ -971,6 +971,23 @@ fn point_at(pl: &[Pt], t: f64) -> Pt {
 /// (by where its points fall on the band). Path segments are given to passages by the places of their
 /// nodes, and a segment ending past a passage's start (a via the wire turns round) would otherwise count
 /// for that passage over its whole length, the wire's own start included.
+/// How deep segment p–q goes into the hull of the disks (a, ra) and (b, rb), and where (0 at a, 1 at b): the
+/// hull is the union of the disks along a–b with the radius in between, and the depth is concave along it.
+fn hull_pen(a: Pt, ra: f64, b: Pt, rb: f64, p: Pt, q: Pt) -> (f64, f64) {
+    let f = |t: f64| ra + t * (rb - ra) - crate::geometry::seg_dist(crate::geom::lerp(a, b, t), p, q);
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..60 {
+        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if f(m1) < f(m2) {
+            lo = m1;
+        } else {
+            hi = m2;
+        }
+    }
+    let t = (lo + hi) / 2.0;
+    (f(t), t)
+}
+
 fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> f64 {
     if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
         return crate::geometry::seg_dist(c, a, b);
@@ -1333,6 +1350,52 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 }
             }
         }
+        // pad and board edges are walls between their vertices too: two feature zones at the ends of a mesh edge
+        // between blocked ground (copper on this layer, off the board) and free ground hold the hull of their
+        // disks, not only the disks (a path squeezed between them dips into the notch; Maley's features are
+        // whole polygons)
+        let blocked = |t: Option<usize>| t.is_none_or(|t| m.pad_at(t, l).is_some());
+        let mut walls: Vec<(usize, usize)> = Vec::new();
+        let mut at_v: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, z) in cand.iter().enumerate() {
+            if z.0.v < nv && z.0.id < nv * 1000 {
+                at_v.entry(z.0.v).or_default().push(i);
+            }
+        }
+        for (i, z) in cand.iter().enumerate() {
+            let v = z.0.v;
+            if v >= nv || z.0.id >= nv * 1000 || !matches!(m.kind[v], Kind::Pad | Kind::Outline) {
+                continue;
+            }
+            for &t in &m.vert_tris[v] {
+                for &e in &m.tri_edges[t] {
+                    let [a, b] = m.edges[e];
+                    let u = if a == v { b } else if b == v { a } else { continue };
+                    let [t1, t2] = m.edge_tris[e];
+                    if u < v || blocked(t1) == blocked(t2) {
+                        continue;
+                    }
+                    // an edge of one ring: of one group of pads (its copper on the blocked side), or of the board edge
+                    let ring = match (m.kind[v], m.kind[u]) {
+                        (Kind::Pad, Kind::Pad) => {
+                            let g = m.group_on(v, l);
+                            m.in_group(u, g) && [t1, t2].into_iter().flatten().filter_map(|t| m.pad_at(t, l)).all(|p| m.group_of[p] == g)
+                        }
+                        (Kind::Outline, Kind::Outline) => m.edge_ring[v] == m.edge_ring[u] && [t1, t2].iter().any(|t| t.is_none()),
+                        _ => false,
+                    };
+                    if !ring {
+                        continue;
+                    }
+                    for &j in at_v.get(&u).into_iter().flatten() {
+                        let y = &cand[j];
+                        if y.0.s * z.0.s > 0.0 && y.2 < z.3 && z.2 < y.3 && !walls.contains(&(i, j)) {
+                            walls.push((i, j));
+                        }
+                    }
+                }
+            }
+        }
         // a corner of the band takes the zone of the passage it lies in
         let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
         // start from the corners of the band, with their zones, on the sides the band wraps them
@@ -1404,8 +1467,97 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                     worst = Some((pen, i));
                 }
             }
+            // a path segment into the hull of a wall's two disks deeper than into a disk it does not hold: the
+            // notch between them, or a held disk cut again (once no zone is cut: on the path that holds them
+            // all). Where the segment runs from one end of the wall, past other nodes, to the other end, the path
+            // wraps the first end again next to the second (a second wrap of the same circle); a wall whose ends
+            // the path does not hold takes the nearer end
+            let mut notch: Option<(f64, usize, Option<(usize, f64)>)> = None;
+            if worst.is_none() {
+                let base = |x: usize| nodes[x].id & !DUP;
+                let held = |id: usize| nodes.iter().position(|x| x.id == id);
+                for &(i, j) in &walls {
+                    let (za, zb) = (cand[i].0, cand[j].0);
+                    let (lo, hi) = (cand[i].2.max(cand[j].2), cand[i].3.min(cand[j].3));
+                    // as the path holds them (a pair of zones across it may have shrunk: that misfit is counted apart)
+                    let held_r = |z: &Nd| kept.iter().find(|x| x.id == z.id).map_or(z.s.abs(), |x| x.s.abs());
+                    let (ra, rb) = (held_r(&za), held_r(&zb));
+                    for k in 0..path.len().saturating_sub(1) {
+                        let (s0, s1) = (owner[k], owner[k + 1]);
+                        // a segment from one end of the wall to the other is the side of the hull
+                        if [base(s0), base(s1)].iter().all(|&x| x == za.id || x == zb.id) {
+                            continue;
+                        }
+                        let (a, b) = (ranks[s0], ranks[s1]);
+                        let on = if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 };
+                        if !on {
+                            continue;
+                        }
+                        let (p, q) = (path[k], path[k + 1]);
+                        if crate::geom::seg_seg_dist(p, q, za.c, zb.c) >= ra.max(rb) {
+                            continue;
+                        }
+                        let (hull, t) = hull_pen(za.c, ra, zb.c, rb, p, q);
+                        // into a disk the path does not hold: that zone goes in by itself (a held one cut again here
+                        // is the same case as the notch: the path wraps it again)
+                        let cut = |z: &Nd, r: f64| if held(z.id).is_some() { 0.0 } else { r - crate::geometry::seg_dist(z.c, p, q) };
+                        let disks = cut(&za, ra).max(cut(&zb, rb)).max(0.0);
+                        let pen = hull - disks;
+                        if hull <= 1e-4 || pen <= 1e-4 || notch.is_some_and(|w| pen <= w.0) {
+                            continue;
+                        }
+                        let mut act = None;
+                        for (x, y) in [(i, j), (j, i)] {
+                            let (ix, iy) = (cand[x].0.id, cand[y].0.id);
+                            // ... x … → y: x again just before y
+                            if base(s1) == iy && held(ix).is_some_and(|h| h < s0) {
+                                act = Some((x, Some((s1, ranks[s1 - 1].max(ranks[s0])))));
+                            // x → … y …: y again just after x
+                            } else if base(s0) == ix && held(iy).is_some_and(|h| h > s1) {
+                                act = Some((y, Some((s0 + 1, ranks[s0]))));
+                            }
+                            if act.is_some() {
+                                break;
+                            }
+                        }
+                        if act.is_none() {
+                            let e = if t > 0.5 { j } else { i };
+                            if held(cand[e].0.id).is_none() {
+                                act = Some((e, None));
+                            }
+                        }
+                        let Some((e, at)) = act else { continue };
+                        // a zone or second wrap that the path could not hold even pinned stays out
+                        let id = cand[e].0.id;
+                        if lost.contains(&if at.is_some() { id | DUP } else { id }) {
+                            continue;
+                        }
+                        notch = Some((pen, e, at));
+                    }
+                }
+                if let Some((pen, e, _)) = notch {
+                    worst = Some((pen, e));
+                }
+            }
             let Some((pen, i)) = worst else { break };
             let (nd, a, _, _) = cand[i];
+            if let Some((_, _, Some((at, rank)))) = notch {
+                let dup = Nd { id: nd.id | DUP, ..nodes.iter().find(|x| x.id == nd.id).copied().unwrap() };
+                if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
+                    eprintln!("  round {rounds}: wall v{} again at {at} pen {pen:.5}", nd.v);
+                }
+                if nodes.iter().any(|x| x.id == dup.id) {
+                    if pin.contains(&dup.id) {
+                        lost.push(dup.id);
+                    } else {
+                        pin.push(dup.id);
+                    }
+                    continue;
+                }
+                nodes.insert(at, dup);
+                ranks.insert(at, rank);
+                continue;
+            }
             if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
                 eprintln!("  round {rounds}: insert v{} pen {pen:.5} nodes {:?}", nd.v, nodes.iter().map(|x| (x.v as i64, format!("{:.3?} {:.3}", x.c, x.s))).collect::<Vec<_>>());
             }
@@ -1465,7 +1617,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         // the zones next to the ends, as the path wraps them
         let held_at = |k: usize, rev: bool| -> Option<(Nd, Vec<u32>, Vec<Pt>)> {
             let nd = kept.get(k).filter(|nd| nd.v != usize::MAX)?;
-            let i = cand.iter().position(|z| z.0.id == nd.id)?;
+            let i = cand.iter().position(|z| z.0.id == nd.id & !DUP)?;
             // from the end to where the path leaves the node's circle (the arc is a circumscribed polygon)
             let on = |p: &Pt| dist(*p, nd.c) <= nd.s.abs() + ARC_TOL;
             let pts: Vec<Pt> = if rev { path.iter().rev().copied().collect() } else { path.clone() };

@@ -1464,7 +1464,8 @@ impl Router {
             return 0.0;
         }
         let free = self.m.elen[e] - self.vclr_for(a, l, v[0].1) - self.vclr_for(b, l, v[v.len() - 1].1);
-        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).max(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS;
+        // a wire narrows across the edge where one of its ends lies in a neck-down zone, as across a cut
+        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).min(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS;
         (need - free).max(0.0)
     }
 
