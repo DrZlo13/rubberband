@@ -644,11 +644,12 @@ fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> f64 {
 }
 
 /// Room needed by the nets crossing a cut in order from end `a` to end `b`: clearance of each end to its
-/// neighbour, widths, spacings between neighbours, a band EPS per wire.
+/// neighbour, widths, spacings between neighbours, a band EPS per wire. With the additions, neck-down as the
+/// construction lays it: a wire's zone from each end holds the wires between it and that end at their width
+/// there, and the wire narrows itself where either end allows; the cut needs the most of these over its wires.
 fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: bool) -> f64 {
     let mut list: Vec<usize> = nets.to_vec();
     let (va, vb) = (a.vertex(sk), b.vertex(sk));
-    let w = |n: usize| if add { r.w_at(n, va).min(r.w_at(n, vb)) } else { r.width[n] };
     if add {
         list.dedup();
         let (na, nb) = (a.net(r, sk, l), b.net(r, sk, l));
@@ -661,12 +662,26 @@ fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: 
     let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return need_empty(r, sk, l, a, b) };
     let mut s = a.clr(r, sk, l, first) + b.clr(r, sk, l, last) + list.len() as f64 * EPS;
     for (k, &n) in list.iter().enumerate() {
-        s += w(n);
         if k > 0 {
             s += r.cw(l, list[k - 1], n);
         }
+        if !add {
+            s += r.width[n];
+        }
     }
-    s
+    if !add {
+        return s;
+    }
+    // wire i laid between its zones from a and from b
+    let w = |k: usize, i: usize| {
+        let n = list[k];
+        match k.cmp(&i) {
+            std::cmp::Ordering::Less => r.w_at(n, va),
+            std::cmp::Ordering::Greater => r.w_at(n, vb),
+            std::cmp::Ordering::Equal => r.w_at(n, va).min(r.w_at(n, vb)),
+        }
+    };
+    (0..list.len()).map(|i| s + (0..list.len()).map(|k| w(k, i)).sum::<f64>()).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// Closest point of feature `f` (represented by its vertex `rep`) to p on layer l.
