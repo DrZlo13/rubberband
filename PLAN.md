@@ -7,7 +7,7 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run fe210c3 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
+Full run 60dca33 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 13
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 4, s8 5, ftdi 2, s5 1, s10
 1). No board edge, cutout or keepout violations either.
@@ -46,9 +46,11 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
-   fewer segments; needs the writer and the clearance check); a pad whose center lies in a keepout
-   barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
+1. **Functional holes**: found by KiCad's DRC on the dev boards: a hole without copper (an NPTH
+   mounting hole) is no obstacle (rp2040-minimal runs GND through MH1; needs the hole clearance), rule
+   areas inside footprints are not exported (only the board's), copper graphics are no obstacle
+   (short_squeeze_through_under_bends), points closer than KiCad's 1 nm make a zero-length track
+   (dedup at 1e-9 mm; triangle_problem). Then: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
    part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
    start keeps a path on the old layer after a pad flip; the cut test sees a pad or board edge through
    its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
@@ -78,6 +80,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- KiCad arcs: tracks were written as polylines, every bend tens of chords, tight circles circumscribed
+  (bulging up to EPS toward the next wire). The path marks each chord of an arc with its circle; the
+  marks follow it through end stubs, dedup and the width split, and the chords of one circle are drawn as
+  one arc on the circle itself (at most half a turn; ends projected on the circle, where a tight polygon's
+  vertex lies off it). route.json carries them per track (`arcs`: from, to, start, mid, end); the KiCad
+  writer makes `PCB_ARC`s, the clearance check and the end-to-end tests measure the arcs, the width split
+  allows for an arc's bulge over its chord. KiCad's DRC on the 16 dev boards with a KiCad source is the
+  same with arcs as with the chords (ecc83: 79 segments and 19 arcs). Full set unchanged (60dca33: 13 / 0 / 0 / 0, local 0 / 0 / 0 / 0).
 - Unit tests, 38 (were 10): end to end on tiny boards built in the test (`tests/route.rs`: route, build
   the tracks, an exact check of their own by the board's rule tables, and that every routed net is
   connected) for a straight wire, round a foreign pad, squeezed between round pads, round a cutout and a
@@ -122,8 +132,8 @@ Core and its integration:
   neighbour's end disk on s10). Full set 13 / 5 / 0 / 0 -> 13 / 0 / 0 / 0, local 0 / 0 / 0 / 0, time
   unchanged. Tried before and dropped: the wire ends' disks as half-cut content (s9 3 deep, 2 shorts);
   zones round the centre of a rounded pad corner (bands wrap the ring's vertices, so passages, sides and
-  end caps stopped matching: loops and shorts on through-hole and 1206 boards). Tight arcs bulge up to
-  EPS toward the next wire, below KiCad's DRC tolerance; exact with KiCad arcs (item 4).
+  end caps stopped matching: loops and shorts on through-hole and 1206 boards). Tight arcs bulged up to
+  EPS toward the next wire, below KiCad's DRC tolerance; exact since KiCad arcs.
 - Repeatability checked (the s9 note of 16 vs 21 places dated from before the core): the dev set run
   twice gives byte-identical output, s9 the same with 1, 3 and all threads. macOS and Windows differ only
   in the last bits of some coordinates (up to 6e-14 mm, the system libm's sin/atan2), never in topology,
