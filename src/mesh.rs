@@ -183,6 +183,14 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let edge_dist = |q: Pt| edge.iter().map(|r| ring_dist(q, r)).fold(f64::INFINITY, f64::min);
 
     let pad_clear = rules::pad_clearances(b);
+    // keepout areas where tracks may not go, by layer mask, within the board
+    let keep: Vec<(&crate::board::Keepout, LayerMask, Vec<Vec<Pt>>)> = b
+        .keepouts
+        .iter()
+        .filter(|k| k.no_tracks)
+        .map(|k| (k, k.layers.iter().filter_map(|l| lidx(l)).fold(0, |m, l| m | 1 << l), clip_to_board(b, &k.poly)))
+        .filter(|k| k.1 != 0)
+        .collect();
     let mut pads: Vec<Pad> = Vec::new();
     // per pad: its true outlines on all layers, and the point to put its center at
     let mut outl: Vec<Vec<&Vec<Pt>>> = Vec::new();
@@ -220,21 +228,17 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     }
     // keepout areas where tracks may not go: a pad of no net on the area's layers, each contour of
     // it whole (its holes barred too)
-    for k in b.keepouts.iter().filter(|k| k.no_tracks) {
-        let mask = k.layers.iter().filter_map(|l| lidx(l)).fold(0, |m, l| m | 1 << l);
-        if mask == 0 {
-            continue;
-        }
-        for poly in &k.poly {
-            let ring = simplify_ring(&poly[0], 0.04);
-            let esag = edge_sags(&ring, poly[0].iter().copied());
+    for (k, mask, parts) in &keep {
+        for part in parts {
+            let ring = simplify_ring(part, 0.04);
+            let esag = edge_sags(&ring, part.iter().copied());
             let sag = esag.iter().copied().fold(0.0, f64::max);
             pads.push(Pad {
                 id: pads.len(),
                 reference: String::new(),
                 num: k.name.clone(),
                 net: None,
-                layers: mask,
+                layers: *mask,
                 bbox: bbox(&ring),
                 ring,
                 center: 0,
@@ -243,7 +247,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
                 sag,
                 esag,
             });
-            outl.push(vec![&poly[0]]);
+            outl.push(vec![part]);
             spot.push(None);
         }
     }
@@ -773,6 +777,38 @@ fn split_crossing(rings: &mut [Vec<Pt>]) {
         }
         *r = out;
     }
+}
+
+/// The outer contours of a keepout area within the board, the board shrunk by half the edge clearance (at
+/// least 1 um): an area drawn over the board edge or a cutout would cross its rings, and no track fits
+/// between them there anyway.
+fn clip_to_board(b: &Board, area: &[crate::board::Poly]) -> Vec<Vec<Pt>> {
+    use geo::{Buffer, BooleanOps, Coord, LineString, MultiPolygon, Polygon};
+    use geo::algorithm::buffer::{BufferStyle, LineJoin};
+    let ls = |r: &Vec<Pt>| -> LineString<f64> { r.iter().map(|p| Coord { x: p[0], y: p[1] }).collect() };
+    let mp = |ps: &[crate::board::Poly]| MultiPolygon(ps.iter().map(|p| Polygon::new(ls(&p[0]), p[1..].iter().map(ls).collect())).collect());
+    let inset = (b.rules.edge_clearance / 2.0).max(1e-3);
+    let board = mp(&b.outline).buffer_with_style(BufferStyle::new(-inset).line_join(LineJoin::Miter(10.0)));
+    // the clipping rounds (about 1e-8): a point on the area's own outline goes back onto it (onto its vertex,
+    // else its side)
+    let sides: Vec<(Pt, Pt)> = area.iter().flatten().flat_map(|r| (0..r.len()).map(move |k| (r[k], r[(k + 1) % r.len()]))).collect();
+    let snap = |q: Pt| {
+        if let Some(&(o, _)) = sides.iter().find(|(o, _)| dist(*o, q) < 1e-6) {
+            return o;
+        }
+        sides.iter().find(|(a, c)| seg_dist(q, *a, *c) < 1e-6 && dist(*a, *c) > 1e-12).map_or(q, |&(a, c)| {
+            let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
+            let t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy);
+            [a[0] + t * dx, a[1] + t * dy]
+        })
+    };
+    mp(area)
+        .intersection(&board)
+        .0
+        .iter()
+        .map(|p| open_ring(&p.exterior().coords().map(|c| snap([c.x, c.y])).collect::<Vec<_>>()))
+        .filter(|r| r.len() >= 3)
+        .collect()
 }
 
 fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {

@@ -46,10 +46,7 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Unit tests**: 10 in the repo. Hand-made sketches with known answers for the core (cut test,
-   construction), the audit cases (clearance window, cutout, keepout, warm start across layers), and
-   `tangent`, `chords_cross`, `walk_cut`, `disk_path`.
-2. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
+1. **Functional holes**: tracks are written as polylines, not KiCad arcs (arcs: exact tight circles, far
    fewer segments; needs the writer and the clearance check); a pad whose center lies in a keepout
    barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
    part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
@@ -57,22 +54,22 @@ end not counted, Maley pp. 310, 319).
    its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
    (the construction holds whole edges). Smaller (take when touching that code): placement gradient of
    nested parts, `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40
-   bisections, via–via clearance from layer 0 only.
-3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+   bisections, via–via clearance from layer 0 only, unit tests of `walk_cut` and `chords_cross`.
+2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+4. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+5. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+6. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -81,6 +78,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Unit tests, 28 (were 10): end to end on tiny boards built in the test (`tests/route.rs`: route, build
+  the tracks, an exact clearance check of their own) for a straight wire, round a foreign pad, squeezed
+  between round pads, round a cutout, round a keepout, a keepout across one layer (the wire takes the
+  other), via sites out of a keepout barring vias, a gap for one wire of two (one fails, none squeezes
+  in); `tangent`, `disk_path` (one disk, a dropped disk, a second wrap of a circle), the wall's hull
+  depth and the notch at a pressed corner (numbers from the local board), `inner_pt`, segment
+  distances, keepout clearance in the rules. Found on the way: a keepout drawn over the board edge
+  broke the mesh (crossing constraints); areas are clipped to the board less half the edge clearance.
 - Pad and board edges as walls between vertices in the construction, and one width rule everywhere: zones
   were disks at ring vertices, so a wire pressed against an edge by a zone on its other side dipped into
   the notch between two vertex disks (3 um at a pad corner on a local board once mesh edges took a

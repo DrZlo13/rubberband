@@ -1761,3 +1761,53 @@ mod grid_tests {
         assert!(v.contains(&target), "{v:?}");
     }
 }
+
+#[cfg(test)]
+mod wall_tests {
+    use super::*;
+    use crate::geometry::disk_path_pin;
+
+    fn nd(c: Pt, s: f64, id: usize) -> Nd {
+        Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false }
+    }
+
+    #[test]
+    fn hull_depth() {
+        // two unit disks 1 apart: the hull is the stadium; a segment 0.9 from their axis is 0.1 deep in it
+        // midway, where neither disk reaches that far
+        let (a, b) = ([0.0, 0.0], [1.0, 0.0]);
+        let (d, t) = hull_pen(a, 1.0, b, 1.0, [-2.0, 0.9], [3.0, 0.9]);
+        assert!((d - 0.1).abs() < 1e-9 && (0.0..=1.0).contains(&t));
+        // radii 1 and 0.5: the depth runs linearly between them along a segment parallel to the axis
+        let (d, t) = hull_pen(a, 1.0, b, 0.5, [-2.0, 0.9], [3.0, 0.9]);
+        assert!((d - 0.1).abs() < 1e-9 && t < 1e-6);
+        // clear of the hull: negative
+        assert!(hull_pen(a, 1.0, b, 1.0, [-2.0, 1.5], [3.0, 1.5]).0 < 0.0);
+    }
+
+    /// A wire round the rounded corner of a pad (vertex disks A and B 0.15 apart), pressed at A by a disk X on
+    /// its other side (a local board, 3 um short): the tangent from X to B dips into the notch between A and
+    /// B; wrapping A again after X keeps the path out of their hull.
+    #[test]
+    fn notch_at_a_pressed_corner() {
+        let (s, e) = (nd([116.762, 93.022], 0.0, 0), nd([115.75, 98.639], 0.0, 9));
+        let a = nd([115.985, 97.385], 0.52, 1);
+        let b = nd([115.926, 97.526], 0.52, 3);
+        // X just touches A's disk where the path wraps it
+        let xc = [117.265, 97.700];
+        let x = nd(xc, -(dist(xc, a.c) - 0.52), 2);
+        // depth in the hull of A and B as the path holds them
+        let depth = |pts: &[Pt], kept: &[Nd]| {
+            let ra = kept.iter().filter(|n| n.id & !DUP == 1).map(|n| n.s.abs()).fold(0.52, f64::min);
+            pts.windows(2).map(|w| hull_pen(a.c, ra, b.c, 0.52, w[0], w[1]).0).fold(f64::NEG_INFINITY, f64::max)
+        };
+        // X pinned, as the construction pins a zone the path cut again
+        let (pts, _, kept) = disk_path_pin(&[s, a, x, b, e], &[2]);
+        assert!(kept.iter().any(|n| n.id == 2));
+        assert!(depth(&pts, &kept) > 2.0 * EPS, "{}", depth(&pts, &kept));
+        let (pts, _, kept) = disk_path_pin(&[s, a, x, Nd { id: 1 | DUP, ..a }, b, e], &[2]);
+        assert!(kept.iter().any(|n| n.id == 1 | DUP));
+        // within the band EPS of the arcs
+        assert!(depth(&pts, &kept) <= EPS, "{}", depth(&pts, &kept));
+    }
+}

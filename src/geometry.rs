@@ -1280,3 +1280,71 @@ pub(crate) fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nd(c: Pt, s: f64, id: usize) -> Nd {
+        Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false }
+    }
+
+    /// Distance from c to the line through a and b.
+    fn line_dist(c: Pt, a: Pt, b: Pt) -> f64 {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx).abs() / dx.hypot(dy)
+    }
+
+    #[test]
+    fn tangents_touch_both_circles() {
+        let (a, b) = ([0.0, 0.0], [5.0, 1.0]);
+        // same side (outer tangent) and opposite sides (inner tangent), radii unequal
+        for (sa, sb) in [(1.0, 0.5), (-1.0, -0.5), (1.0, -0.5), (-1.0, 0.5)] {
+            let (p, q) = tangent(nd(a, sa, 1), nd(b, sb, 2));
+            assert!((dist(p, a) - sa.abs()).abs() < 1e-12 && (dist(q, b) - sb.abs()).abs() < 1e-12);
+            assert!((line_dist(a, p, q) - sa.abs()).abs() < 1e-9 && (line_dist(b, p, q) - sb.abs()).abs() < 1e-9, "{sa} {sb}");
+            // inner tangents pass between the centres, outer ones keep both on one side
+            let side = |c: Pt| (q[0] - p[0]) * (c[1] - p[1]) - (q[1] - p[1]) * (c[0] - p[0]);
+            assert_eq!(side(a) * side(b) < 0.0, sa * sb < 0.0, "{sa} {sb}");
+        }
+    }
+
+    #[test]
+    fn path_round_one_disk() {
+        // from (-2, 0) round a unit disk at the origin to (2, 0): two tangents of √3 and an arc of 60°
+        for s in [1.0, -1.0] {
+            let nodes = [nd([-2.0, 0.0], 0.0, 0), nd([0.0, 0.0], s, 1), nd([2.0, 0.0], 0.0, 2)];
+            let (pts, _, kept) = disk_path_pin(&nodes, &[]);
+            assert_eq!(kept.len(), 3);
+            let len: f64 = pts.windows(2).map(|w| dist(w[0], w[1])).sum();
+            let exact = 2.0 * 3f64.sqrt() + std::f64::consts::PI / 3.0;
+            // the arc is a polygon in the band EPS inside the circle
+            assert!((len - exact).abs() < 1e-3, "{len} {exact}");
+            // chords stay within the band EPS inside the circle
+            for w in pts.windows(2) {
+                assert!(seg_dist([0.0, 0.0], w[0], w[1]) >= 1.0 - EPS - 1e-9);
+            }
+            // counterclockwise round the centre (s > 0) going right: below it
+            assert!(pts.iter().all(|p| p[1] * s <= 1e-9));
+        }
+    }
+
+    #[test]
+    fn a_disk_the_path_passes_by_is_dropped() {
+        // a disk below the straight line, to be kept on the right going right (clockwise, s < 0): the
+        // straight line does, the node is dropped
+        let nodes = [nd([-2.0, 0.0], 0.0, 0), nd([0.0, -3.0], -1.0, 1), nd([2.0, 0.0], 0.0, 2)];
+        let (pts, _, kept) = disk_path_pin(&nodes, &[]);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(pts.len(), 2);
+    }
+
+    #[test]
+    fn a_second_wrap_of_the_same_circle_stays() {
+        // [A, X, A again]: the copy of A is not dropped as a circle inside another
+        let a = nd([0.0, 0.0], 1.0, 1);
+        let nodes = [nd([-3.0, 1.0], 0.0, 0), a, nd([2.5, 0.5], -1.0, 2), Nd { id: 1 | DUP, ..a }, nd([-3.0, -1.5], 0.0, 3)];
+        let (_, _, kept) = disk_path_pin(&nodes, &[]);
+        assert!(kept.iter().any(|x| x.id == 1) && kept.iter().any(|x| x.id == 1 | DUP), "{:?}", kept.iter().map(|x| x.id).collect::<Vec<_>>());
+    }
+}

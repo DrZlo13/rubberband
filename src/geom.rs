@@ -176,3 +176,29 @@ pub fn rotate_kicad(p: Pt, c: Pt, deg: f64) -> Pt {
     let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
     [c[0] + dx * co + dy * s, c[1] - dx * s + dy * co]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inner_point_of_concave_rings() {
+        let l = [[0.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0], [1.0, 3.0], [0.0, 3.0]];
+        // a U open upwards: its centroid lies in the gap
+        let u = [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [2.0, 3.0], [2.0, 1.0], [1.0, 1.0], [1.0, 3.0], [0.0, 3.0]];
+        assert!(!in_ring(centroid(&u), &u));
+        // a ring whose leftmost vertex has a reflex neighbour cutting into its ear
+        let notch = [[0.0, 0.0], [4.0, -2.0], [0.5, 0.0], [4.0, 2.0]];
+        for r in [&l[..], &u[..], &notch[..]] {
+            let p = inner_pt(r);
+            assert!(in_ring(p, r) && ring_dist(p, r) > 1e-6, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn segment_distances() {
+        assert!((seg_seg_dist([0.0, 0.0], [2.0, 0.0], [1.0, 1.0], [1.0, 3.0]) - 1.0).abs() < 1e-12);
+        assert_eq!(seg_seg_dist([0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]), 0.0);
+        assert!((seg_dist([3.0, 4.0], [0.0, 0.0], [0.0, 0.0]) - 5.0).abs() < 1e-12);
+    }
+}
