@@ -1886,7 +1886,10 @@ impl Router {
         }
         let key = |p: Pt| (p[0].to_bits(), p[1].to_bits());
         let vnew: HashMap<(u64, u64), usize> = m.xy.iter().enumerate().map(|(i, &p)| (key(p), i)).collect();
-        let vmap: Vec<Option<usize>> = pm.xy.iter().map(|&p| vnew.get(&key(p)).copied()).collect();
+        // a vertex is the same only with the same copper: a part flipped in place keeps the points of its pads,
+        // not their layers
+        let copper = |mm: &crate::mesh::Mesh, v: usize| [mm.owner[v], mm.owner2[v]].map(|o| o.map(|o| mm.pads[o].layers));
+        let vmap: Vec<Option<usize>> = pm.xy.iter().enumerate().map(|(i, &p)| vnew.get(&key(p)).copied().filter(|&v| pm.kind[i] == m.kind[v] && copper(pm, i) == copper(&m, v))).collect();
         let enew: HashMap<(usize, usize), usize> = m.edges.iter().enumerate().map(|(i, e)| ((e[0].min(e[1]), e[0].max(e[1])), i)).collect();
         let tri_of = |t: usize| -> Option<usize> {
             let mut vs = [vmap[pm.tris[t][0]]?, vmap[pm.tris[t][1]]?, vmap[pm.tris[t][2]]?];

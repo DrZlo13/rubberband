@@ -399,6 +399,32 @@ fn not_between_a_hole_and_a_long_edge() {
     assert!(top > 1.6 + 1.25 + TRACK / 2.0 - 1e-6, "{top}");
 }
 
+/// A part flipped in place to the other side keeps the points of its pads but not their layer: the warm start
+/// carries no path of the old routing to them, and the wire runs on the new side.
+#[test]
+fn warm_start_after_a_flip() {
+    let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("U1", "A", [6.0, 5.0], rect(5.5, 4.5, 6.5, 5.5)).on("F.Cu"),
+        p("U1", "A", [14.0, 5.0], rect(13.5, 4.5, 14.5, 5.5)).on("F.Cu"),
+    ], json!([]));
+    v["footprints"] = json!([{"ref": "U1", "lib": "x", "pos": [10.0, 5.0], "orientation": 0.0, "side": "F", "locked": false,
+        "courtyard": [[rect(5.0, 4.0, 15.0, 6.0)]], "pads": [0, 1]}]);
+    let b = load(v);
+    let m = Arc::new(mesh::build(&b, &mesh::MeshOptions::default()).expect("mesh"));
+    let mut parent = router::Router::new(m, &b, router::Params::default());
+    parent.run(&mut |_| {});
+    assert!(parent.failed.is_empty());
+    let mut nb = b.clone();
+    rubberband::place::flip_fp(&mut nb, 0);
+    let m = Arc::new(mesh::build(&nb, &mesh::MeshOptions::default()).expect("mesh"));
+    let mut r = router::Router::new(m.clone(), &nb, router::Params::default());
+    assert_eq!(r.warm(&parent), 0);
+    r.run(&mut |_| {});
+    assert!(r.failed.is_empty());
+    let (tr, _) = theory::inflate_core(&r);
+    assert!(!tr.is_empty() && tr.iter().all(|t| m.layers[t.layer] == "B.Cu"));
+}
+
 /// Copper graphics: one of no net across the way is an obstacle like a foreign pad, one of the wire's own
 /// net off to the side is not an end it has to reach.
 #[test]
