@@ -48,9 +48,7 @@ end not counted, Maley pp. 310, 319).
 
 1. **Functional holes**: a pad whose center lies in a keepout barring tracks (the wire starts at the center, inside the area: needs the terminal on the pad's free
    part); a keepout barring only tracks bars vias in it too, and its holes are barred; warm
-   start keeps a path on the old layer after a pad flip; the cut test sees a pad or board edge through
-   its vertices and the feet dropped on it from vertices near it (`PAD_FEET`), not as a whole segment
-   (the construction holds whole edges). Smaller (take when touching that code): placement gradient of
+   start keeps a path on the old layer after a pad flip. Smaller (take when touching that code): placement gradient of
    nested parts, `set_fp` orientation, `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
 2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
@@ -76,6 +74,13 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Cut test by whole sides: it looked for the features near a point by their vertices in a CUT_R box, so
+  a pad or board edge whose side passes near with both ends farther was never cut to; pads and edges are
+  now binned by the cells their sides pass. The board edge gets feet from keepout areas (holes) too, not
+  only from pads: a mounting hole near a long edge had no edge vertex near it (rp2040-minimal, 0.88 mm),
+  and the mesh let a wire into a gap it does not fit (a test: the wire was 0.21 mm short there). On the
+  public boards 112 such cuts were missed, none carrying a wire in the final routes: full set (3d848ba)
+  unchanged, 15 / 0 / 0 / 0, local 0 / 1 / 0 / 0, 316 s.
 - Negotiation: a phase renegotiated only its own nets, so a conflict with a net of an earlier phase was
   settled by this phase's nets alone, detouring round and round; the outcome hung on small changes of the
   mesh. Now every net in a conflict yields, of any phase. With the new topologies a local board's GND
