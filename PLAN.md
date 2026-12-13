@@ -76,6 +76,15 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Negotiation: a phase renegotiated only its own nets, so a conflict with a net of an earlier phase was
+  settled by this phase's nets alone, detouring round and round; the outcome hung on small changes of the
+  mesh. Now every net in a conflict yields, of any phase. With the new topologies a local board's GND
+  wire ran away in the construction: a zone the path could not hold even pinned (squeezed against a pad
+  zone across the path) came back as a second wrap through a wall to its neighbour on the same pad, the
+  squeezed node was dropped, and the two wraps, shrunk apart, met as concentric circles whose tangent runs
+  through the centre. Walls with a lost end are skipped; adjacent wraps of one circle merge. Full set
+  (a04cfb8): 15 / 0 / 0 / 0, local 0 / 1 / 0 / 0 (a -12V pad 0.264 of 0.3 from GND where the content does
+  not fit); routing 1941 -> 318 s (ftdi 1268 -> 118 s, local boards 100-150 -> 5-20 s).
 - Holes, footprint rule areas, copper graphics (found by KiCad's DRC on the dev boards, invisible to our
   check): a hole where its pad has no copper (a mounting hole) was no obstacle (rp2040-minimal ran GND
   through MH1, 0.69 mm into it; four public boards had copper in holes); it is now a keepout round the
@@ -96,7 +105,7 @@ Core and its integration:
   939 -> 1268 s wall (ftdi, now with its mounting and USB holes as obstacles); three local boards take
   2-25 times longer (up to 150 s), ender3 102 -> 6 s. The outlines change the mesh a little and the
   negotiation on dense boards follows: pads exported inscribed give the old times (checked on a local
-  board), outlines at 1 um are slower still (more vertices). Open: why the negotiation is so sensitive.
+  board), outlines at 1 um are slower still (more vertices); the cause was the negotiation, below.
 - KiCad arcs: tracks were written as polylines, every bend tens of chords, tight circles circumscribed
   (bulging up to EPS toward the next wire). The path marks each chord of an arc with its circle; the
   marks follow it through end stubs, dedup and the width split, and the chords of one circle are drawn as

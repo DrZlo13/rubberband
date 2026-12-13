@@ -39,3 +39,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-13 | fe210c3 | edges as walls, mesh edges min, full run | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-13 | 60dca33 | KiCad arcs | 29 boards: failed nets 13, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-13 | 1b739ec | holes, footprint areas, copper graphics, outlines outside arcs | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-13 | a04cfb8 | negotiation yields every net in a conflict, lost zones hold no walls, full run | 29 boards: failed nets 15, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 0, shorts 0 |
