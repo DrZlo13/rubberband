@@ -7,7 +7,7 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 1b739ec (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 15
+Full run 805b4d1 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 15
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 6, s8 5, ftdi 2, s5 1, s10
 1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
@@ -75,6 +75,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Cut test, neck-down as the construction lays it: with the additions the test let every wire across a
+  cut narrow where either end allows it, the construction only the wire itself (a wire's zone from a
+  feature holds the wires between them at their width at that feature, so every construction agrees on
+  where they lie). A local board's ground wire passed a pad with a -12 V wire between it and a via: let
+  through by the test, drawn 0.04 mm short. Narrowing the stack in the construction instead only moved
+  the place (each wire assumed the others packed and narrow, they were not); the test now takes each
+  wire's neighbours at their width at their end of the cut and the wire at the narrower of the two.
+  Full set (805b4d1): 15 / 0 / 0 / 0, local 0 / 0 / 0 / 0, 328 s.
 - Cut test by whole sides: it looked for the features near a point by their vertices in a CUT_R box, so
   a pad or board edge whose side passes near with both ends farther was never cut to; pads and edges are
   now binned by the cells their sides pass. The board edge gets feet from keepout areas (holes) too, not
