@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 805b4d1 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 15
-failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 6, s8 5, ftdi 2, s5 1, s10
-1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+Full run c02ff21 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
+failed nets / 1 place / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
+left crossing or across unsafe cuts are dropped rather than shorted (astable 6, ftdi 2). The one place
+is open item 1. No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,26 +46,35 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+1. **A terminal's zone cut across the path** (s10, 0.148 of 0.19 mm between two tracks): the zone of
+   another wire's end holds the wire next to it in its stack (it crosses the half-cut from the end to the
+   band), but the path leaves the band round a pad corner on the other side, where that wire is not. The
+   cut from the corner to the end has room (the cut test passes), yet the two zones overlap across the
+   path; they are not neighbours in rank order, so `shrink_opposite` does not see them, and a third zone
+   goes in pinned and is lost (a silent misfit). Tried and dropped: inserting a cut zone at the path's
+   deepest cut instead of by rank (s10 clean, dev far worse); counting lost zones as misfits (honest, but
+   the router does not read the construction). Likely fix: the stack of a zone taken on the side the
+   path passes it, as the cut test counts it.
+2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-4. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-5. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-6. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -74,6 +83,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Failed nets on thin pads (s8, s5, s10): a via site by a pad whose wire ends at its centre left that
+  wire no room on a pad thinner than the wire, so the net was dropped; a site now keeps a via's clearance
+  off the end disk at a foreign netted pad's centre. A wire's own end wrapped by another wire's body got
+  a body zone from it and ran away round it (s10); a body zone round this wire's end copper is no zone of
+  it. Full set 15 / 0 / 0 / 0 -> 8 / 1 / 0 / 0 (the place: open item 1), local 0 / 0 / 0 / 0.
 - Functional holes closed. A pad whose centre lies in a keepout barring tracks had its wire drawn on into
   the centre through the keepout: the copper a wire may end in is now the pad less the keepouts over it
   (end inset, placement, stub to the centre). The warm start matched vertices by coordinates alone, so a
