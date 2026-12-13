@@ -1480,6 +1480,10 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
                 let held = |id: usize| nodes.iter().position(|x| x.id == id);
                 for &(i, j) in &walls {
                     let (za, zb) = (cand[i].0, cand[j].0);
+                    // a zone the path could not hold even pinned (a misfit) holds no wall either
+                    if lost.contains(&za.id) || lost.contains(&zb.id) {
+                        continue;
+                    }
                     let (lo, hi) = (cand[i].2.max(cand[j].2), cand[i].3.min(cand[j].3));
                     // as the path holds them (a pair of zones across it may have shrunk: that misfit is counted apart)
                     let held_r = |z: &Nd| kept.iter().find(|x| x.id == z.id).map_or(z.s.abs(), |x| x.s.abs());

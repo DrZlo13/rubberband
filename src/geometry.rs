@@ -215,6 +215,19 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
     }
     // nodes on opposite sides that overlap: shrunk again whenever a node between them goes
     let tans = loop {
+        // a second wrap of a circle next to the first (the node between them gone) is the same wrap: one node,
+        // the smaller of the two (each may have shrunk against its other neighbour); the tangent between
+        // concentric circles is degenerate
+        while let Some(k) = (2..nodes.len().saturating_sub(1)).find(|&k| nodes[k].id & !DUP == nodes[k - 1].id & !DUP && nodes[k].s * nodes[k - 1].s > 0.0) {
+            let j = if pin.contains(&nodes[k].id) && !pin.contains(&nodes[k - 1].id) { k - 1 } else { k };
+            let i = 2 * k - 1 - j;
+            if nodes[j].s.abs() < nodes[i].s.abs() {
+                nodes[i].s = nodes[j].s;
+            }
+            nodes[i].n = nodes[i].n.min(nodes[j].n);
+            nodes.remove(j);
+            orig.remove(j);
+        }
         shrink_opposite(&mut nodes);
         let tans: Vec<(Pt, Pt)> = nodes.windows(2).map(|w| tangent(w[0], w[1])).collect();
         // of such nodes remove the one the detour passes with the largest margin (greedily taking
@@ -1456,6 +1469,19 @@ mod tests {
         for k in &kept[1..kept.len() - 1] {
             assert!(pts.windows(2).all(|w| seg_dist(k.c, w[0], w[1]) >= k.s.abs() - EPS - 1e-9), "{}", k.id);
         }
+    }
+
+    #[test]
+    fn two_wraps_of_one_circle_side_by_side_are_one() {
+        // a circle wrapped twice, the node between the wraps gone (each wrap shrunk apart): one wrap, not a
+        // tangent between concentric circles through their centre
+        let mut b = nd([2.0, 0.3], -0.9, 1 | DUP);
+        b.n = 0.9;
+        let nodes = [nd([0.0, 0.0], 0.0, 0), nd([2.0, 0.3], -0.8, 1), b, nd([4.0, 0.0], 0.0, 2)];
+        let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
+        assert_eq!(kept.len(), 3, "{:?}", kept.iter().map(|k| k.id).collect::<Vec<_>>());
+        assert!((kept[1].s + 0.8).abs() < 1e-12);
+        assert!(pts.windows(2).all(|w| seg_dist([2.0, 0.3], w[0], w[1]) >= 0.8 - EPS - 1e-9), "{pts:?}");
     }
 
     #[test]
