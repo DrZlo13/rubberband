@@ -53,7 +53,12 @@ end not counted, Maley pp. 310, 319).
    wire wraps, so the path would sweep more than half a turn round it from the end; the node is dropped
    as unwrapped and the wire runs through the via). To look at: the end's place by the side the band
    wraps its first corner; exact fits against the EPS band. Tried and dropped: a body zone only where the
-   other wire crosses the half-cut out of its own end copper (ftdi 4 -> 3 places, s8 0 -> 3).
+   other wire crosses the half-cut out of its own end copper (ftdi 4 -> 3 places, s8 0 -> 3); the end
+   aimed at the tangent point of its first foreign corner, by its clearance, on the band's side (the local
+   short goes, a place of 0.203 of 0.30 mm stays where a via's zone at the narrow width and a pad's at the
+   full width are not neighbours on the path; on the dev set other wires then ran through the vias their
+   neighbours end on: s9 26 shorts, two small boards 2 each; the terminal's zone covers the end's disk,
+   not the via's copper the end moved away from).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
