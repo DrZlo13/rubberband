@@ -88,6 +88,8 @@ fn pair_clr(v: &mut Value, a: &str, b: &str, c: f64) {
 
 struct Routed {
     failed: usize,
+    /// arcs drawn on the tracks (`tracks` holds them as points on the arcs)
+    arcs: usize,
     tracks: Vec<(String, String, f64, Vec<Pt>)>,
     vias: Vec<(String, Pt, f64)>,
 }
@@ -99,9 +101,26 @@ fn route(b: &Board) -> Routed {
     let (tr, _) = theory::inflate_core(&r);
     Routed {
         failed: r.failed.len(),
-        tracks: tr.into_iter().map(|t| (m.net_names[t.net].clone(), m.layers[t.layer].clone(), t.width, t.pts)).collect(),
+        arcs: tr.iter().map(|t| t.drawn_arcs().len()).sum(),
+        tracks: tr.iter().map(|t| (m.net_names[t.net].clone(), m.layers[t.layer].clone(), t.width, axis(t))).collect(),
         vias: r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].clone(), m.xy[v], r.via_d[n as usize]))).collect(),
     }
+}
+
+/// Axis of a track as drawn: its points, the chords under each arc replaced by points on the arc (1 nm
+/// from it at most).
+fn axis(t: &rubberband::geometry::Track) -> Vec<Pt> {
+    let mut out = vec![t.pts[0]];
+    let mut k = 0;
+    for a in t.drawn_arcs() {
+        out.extend_from_slice(&t.pts[k + 1..=a.from]);
+        let step = 2.0 * (1.0 - 1e-6 / a.r).max(-1.0).acos();
+        let n = (a.sw.abs() / step).ceil().max(1.0) as usize;
+        out.extend((1..=n).map(|j| a.at(j as f64 / n as f64)));
+        k = a.to;
+    }
+    out.extend_from_slice(&t.pts[k + 1..]);
+    out
 }
 
 fn ring_seg_dist(ring: &[Pt], a: Pt, b: Pt) -> f64 {
@@ -279,6 +298,8 @@ fn around_a_foreign_pad() {
     assert_eq!(r.failed, 0);
     clean(&b, &r);
     assert!(length(&r, "A") > 16.0 + 0.5);
+    // round the pad's corners on arcs
+    assert!(r.arcs >= 2, "{}", r.arcs);
 }
 
 /// A wire pressed between two round pads (rings of many short edges): it must keep the clearance from the

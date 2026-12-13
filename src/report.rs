@@ -47,7 +47,7 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
         "nets": [&m.net_names[sk.net(a)], &m.net_names[sk.net(b)]]})).collect();
     let tracks_len: f64 = tr.iter().map(|t| t.pts.windows(2).map(|w| crate::geom::dist(w[0], w[1])).sum::<f64>()).sum();
     let tracks: Vec<_> = tr.into_iter().map(|t| json!({
-        "net": m.net_names[t.net], "layer": m.layers[t.layer], "width": t.width, "pts": t.pts})).collect();
+        "net": m.net_names[t.net], "layer": m.layers[t.layer], "width": t.width, "arcs": t.drawn_arcs().iter().map(|a| json!({"from": a.from, "to": a.to, "start": a.at(0.0), "mid": a.at(0.5), "end": a.at(1.0)})).collect::<Vec<_>>(), "pts": t.pts})).collect();
     let vias_j: Vec<_> = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| json!({
         "pos": m.xy[v], "diameter": r.via_d[n as usize], "net": m.net_names[n as usize]}))).collect();
     let bad_t: Vec<_> = c.tris.iter().map(|&(l, t)| json!({"layer": m.layers[l], "pos": m.tri_centroid(t)})).collect();
@@ -63,3 +63,4 @@ pub fn route_json(m: &Mesh, r: &Router, seconds: f64) -> Value {
         "mesh_edges": m.edges.iter().map(|&[a, b]| [m.xy[a], m.xy[b]]).collect::<Vec<_>>(),
     })
 }
+

@@ -32,7 +32,7 @@ use rayon::prelude::*;
 
 use crate::board::Pt;
 use crate::geom::{dist, in_ring};
-use crate::geometry::{disk_path_keep, DUP, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
+use crate::geometry::{dedup_path, disk_path_keep, Arc, DUP, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
 use crate::router::{Router, CUT_R, EPS};
 
@@ -1425,14 +1425,16 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         // zones the path cannot hold even pinned (the arc would turn back): left out, the others still go in
         let mut lost: Vec<usize> = Vec::new();
         let mut path: Vec<Pt>;
+        let mut arcs: Vec<Option<Arc>>;
         let mut kept: Vec<Nd>;
         let mut rounds = 0;
         loop {
             // removing a node may not change the homotopy: the band over the stretch between the
             // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
             let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| winds_round(nodes[ik].c, bpts, total, ranks[ia], ranks[ib], &[a, b]);
-            let (p, owner, k) = disk_path_keep(&nodes, &pin, &keep);
+            let (p, owner, k, a) = disk_path_keep(&nodes, &pin, &keep);
             path = p;
+            arcs = a;
             kept = k;
             rounds += 1;
             if rounds > 300 {
@@ -1604,15 +1606,18 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             let inside = |v: usize, a: Pt, b: Pt| (1..=10).all(|k| copper_depth(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)) >= r.w_at(net, v) / 2.0 - 1e-9);
             if path[0] != p0 && inside(run.v0, p0, path[0]) {
                 path.insert(0, p0);
+                arcs.insert(0, None);
             }
             let k = path.len();
             if path[k - 1] != p1 && inside(run.v1, path[k - 1], p1) {
                 path.push(p1);
+                arcs.push(None);
             }
         }
-        path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
+        dedup_path(&mut path, &mut arcs);
         if path.len() < 2 {
             path = vec![p0, p1];
+            arcs = vec![None];
         }
         // the zones next to the ends, as the path wraps them
         let held_at = |k: usize, rev: bool| -> Option<(Nd, Vec<u32>, Vec<Pt>)> {
@@ -1626,7 +1631,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             Some((*nd, inside[i].clone(), pts[..b].to_vec()))
         };
         let held = [held_at(1, false), kept.len().checked_sub(2).and_then(|k| held_at(k, true))];
-        (Track { net, layer: l, width: r.width[net], pts: path }, over, deficit, held)
+        (Track { net, layer: l, width: r.width[net], pts: path, arcs }, over, deficit, held)
     };
     // the zones of each wire take those of the others (bodies by their ends): again until they settle
     let n = sk.runs.len();
@@ -1802,10 +1807,10 @@ mod wall_tests {
             pts.windows(2).map(|w| hull_pen(a.c, ra, b.c, 0.52, w[0], w[1]).0).fold(f64::NEG_INFINITY, f64::max)
         };
         // X pinned, as the construction pins a zone the path cut again
-        let (pts, _, kept) = disk_path_pin(&[s, a, x, b, e], &[2]);
+        let (pts, _, kept, _) = disk_path_pin(&[s, a, x, b, e], &[2]);
         assert!(kept.iter().any(|n| n.id == 2));
         assert!(depth(&pts, &kept) > 2.0 * EPS, "{}", depth(&pts, &kept));
-        let (pts, _, kept) = disk_path_pin(&[s, a, x, Nd { id: 1 | DUP, ..a }, b, e], &[2]);
+        let (pts, _, kept, _) = disk_path_pin(&[s, a, x, Nd { id: 1 | DUP, ..a }, b, e], &[2]);
         assert!(kept.iter().any(|n| n.id == 1 | DUP));
         // within the band EPS of the arcs
         assert!(depth(&pts, &kept) <= EPS, "{}", depth(&pts, &kept));

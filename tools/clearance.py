@@ -12,6 +12,7 @@ Places are net pairs (as in the kicad/drc_route.sh summary). The clearance of a 
 """
 import argparse
 import json
+import math
 import os
 import sys
 from collections import defaultdict
@@ -27,6 +28,40 @@ from shapely.strtree import STRtree
 ARC_ERR = 0.005
 # KiCad's DRC tolerance (BOARD_DESIGN_SETTINGS::GetDRCEpsilon, 500 nm in KiCad 10): shortfalls below it pass, mm
 DRC_EPS = 0.0005
+
+
+def axis(t, sag=1e-6):
+    """Axis of a track: its points, with the chords under each of its `arcs` replaced by points on the arc
+    (chords bulging less than `sag` from it)."""
+    pts = t['pts']
+    arcs = {a['from']: a for a in t.get('arcs', [])}
+    out = [pts[0]]
+    k = 0
+    while k < len(pts) - 1:
+        a = arcs.get(k)
+        if not a:
+            out.append(pts[k + 1])
+            k += 1
+            continue
+        (x0, y0), (xm, ym), (x1, y1) = a['start'], a['mid'], a['end']
+        # circle through the three points
+        d = 2 * (x0 * (ym - y1) + xm * (y1 - y0) + x1 * (y0 - ym))
+        if abs(d) < 1e-15:
+            out += [a['mid'], a['end']]
+        else:
+            q0, qm, q1 = x0 * x0 + y0 * y0, xm * xm + ym * ym, x1 * x1 + y1 * y1
+            cx = (q0 * (ym - y1) + qm * (y1 - y0) + q1 * (y0 - ym)) / d
+            cy = (q0 * (x1 - xm) + qm * (x0 - x1) + q1 * (xm - x0)) / d
+            rad = math.hypot(x0 - cx, y0 - cy)
+            a0 = math.atan2(y0 - cy, x0 - cx)
+            turn = lambda p, q: (math.atan2(q[1] - cy, q[0] - cx) - math.atan2(p[1] - cy, p[0] - cx) + math.pi) % (2 * math.pi) - math.pi
+            sw = turn(a['start'], a['mid']) + turn(a['mid'], a['end'])
+            step = 2 * math.acos(max(0.0, 1 - sag / rad)) if rad > sag else math.pi
+            n = max(1, math.ceil(abs(sw) / step))
+            out += [[cx + rad * math.cos(a0 + sw * j / n), cy + rad * math.sin(a0 + sw * j / n)] for j in range(1, n)]
+            out.append(a['end'])
+        k = a['to']
+    return out
 
 
 def check(b, r):
@@ -59,7 +94,7 @@ def check(b, r):
     # (exact distance: between axes minus radii), a pad is a polygon
     items = []
     for t in r['tracks']:
-        g = LineString(t['pts']) if len(t['pts']) > 1 else Point(t['pts'][0])
+        g = LineString(axis(t)) if len(t['pts']) > 1 else Point(t['pts'][0])
         items.append((t['layer'], t['net'], g, t['width'] / 2, 'track', -1))
     for v in r['vias']:
         for l in layers:

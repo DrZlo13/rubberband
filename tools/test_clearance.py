@@ -53,6 +53,15 @@ def test_rule_met():
     assert r == {'places': 0, 'edge': 0, 'keepout': 0}, r
 
 
+def test_arc():
+    # one chord of A 1.3 mm from B, drawn as an arc bulging 1 mm toward it: 0.1 mm of gap against 0.2
+    straight = track('A', [[6, 5], [14, 5]])
+    arc = dict(straight, arcs=[{'from': 0, 'to': 1, 'start': [6, 5], 'mid': [10, 6], 'end': [14, 5]}])
+    b = track('B', [[2, 6.3], [18, 6.3]])
+    assert check(board(0.2, RECT), [straight, b])['places'] == 0
+    assert check(board(0.2, RECT), [arc, b])['places'] == 1
+
+
 def test_cutout():
     # a track straight through an inner cutout (8..12, 3..7)
     hole = [[8, 3], [12, 3], [12, 7], [8, 7]]

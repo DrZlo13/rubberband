@@ -189,13 +189,14 @@ fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
 /// circle so chords do not cut inside), with for each point the index of the node (in the input list) it
 /// belongs to, and the remaining nodes. Nodes `pin` are never removed (the path without them enters them):
 /// a reverse arc on such a node becomes a kink at the tangent points.
-pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
+pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>, Vec<Option<Arc>>) {
     disk_path_keep(nodes, pin, &|_, _, _, _, _| false)
 }
 
 /// As `disk_path_pin`; `keep(a, k, b, p, q)` (indices into `nodes`, the bypass tangent p→q from a to b) may veto
-/// removing node k: the bypass would change the wire's homotopy.
-pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, usize, usize, Pt, Pt) -> bool) -> (Vec<Pt>, Vec<usize>, Vec<Nd>) {
+/// removing node k: the bypass would change the wire's homotopy. Last: for each segment, the circle it is a
+/// chord of (the drawn wire follows the circle itself there).
+pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, usize, usize, Pt, Pt) -> bool) -> (Vec<Pt>, Vec<usize>, Vec<Nd>, Vec<Option<Arc>>) {
     // a node whose arc exceeds half a turn is not touched by the path (tangent to the neighboring
     // node passes by it): remove it and recompute
     let mut nodes = nodes.to_vec();
@@ -283,10 +284,12 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
     };
     let mut pts = vec![tans[0].0];
     let mut own = vec![orig[0]];
+    let mut arcs = Vec::new();
     for k in 1..nodes.len() {
         let t_in = tans[k - 1].1;
         pts.push(t_in);
         own.push(orig[k]);
+        arcs.push(None);
         if k + 1 == nodes.len() {
             break;
         }
@@ -307,6 +310,7 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         if sw.abs() < 1e-9 {
             pts.push(t_out);
             own.push(orig[k]);
+            arcs.push(None);
             continue;
         }
         // every trace keeps to a band EPS wide at its vertex (the circle radius is the top of it): the arc is a
@@ -319,11 +323,27 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             let a = a0 + sw * (j as f64 - 0.5) / steps as f64;
             pts.push([c[0] + rr * a.cos(), c[1] + rr * a.sin()]);
             own.push(orig[k]);
+            arcs.push(Some(Arc { c, r }));
         }
         pts.push(t_out);
         own.push(orig[k]);
+        arcs.push(Some(Arc { c, r }));
     }
-    (pts, own, nodes)
+    (pts, own, nodes, arcs)
+}
+
+/// Drops points closer than 1e-9 to the one before, with the segments between.
+pub(crate) fn dedup_path(pts: &mut Vec<Pt>, arcs: &mut Vec<Option<Arc>>) {
+    let mut k = 1;
+    while k < pts.len() {
+        if dist(pts[k - 1], pts[k]) < 1e-9 {
+            pts.remove(k);
+            // the merged point is the earlier one: the segment after it goes on from there
+            arcs.remove(k - 1);
+        } else {
+            k += 1;
+        }
+    }
 }
 
 /// Funnel over circles: portals `np` are pairs (left node, s >= 0; right, s <= 0), first and last are
@@ -430,12 +450,75 @@ fn dbg_flags() -> &'static DbgFlags {
 
 use crate::router::EPS;
 
-/// Track: net, layer, width, polyline.
+/// Circle a segment of a track is a chord of: the wire is drawn on the circle there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arc {
+    pub c: Pt,
+    pub r: f64,
+}
+
+impl Arc {
+    /// How far the arc over the chord a-b bulges out of it.
+    pub(crate) fn sag(&self, a: Pt, b: Pt) -> f64 {
+        (self.r - dist(self.c, crate::geom::lerp(a, b, 0.5))).max(0.0)
+    }
+}
+
+/// Track: net, layer, width, polyline, and for each segment the circle it is a chord of.
 pub struct Track {
     pub net: usize,
     pub layer: usize,
     pub width: f64,
     pub pts: Vec<Pt>,
+    pub arcs: Vec<Option<Arc>>,
+}
+
+/// An arc as drawn: the points `from..=to` of a track replaced by the arc of circle (c, r) from angle `a0`
+/// turning by `sw` (signed, at most half a turn).
+pub struct DrawnArc {
+    pub from: usize,
+    pub to: usize,
+    pub c: Pt,
+    pub r: f64,
+    pub a0: f64,
+    pub sw: f64,
+}
+
+impl DrawnArc {
+    /// Point at fraction t of the arc.
+    pub fn at(&self, t: f64) -> Pt {
+        let a = self.a0 + self.sw * t;
+        [self.c[0] + self.r * a.cos(), self.c[1] + self.r * a.sin()]
+    }
+}
+
+impl Track {
+    /// Runs of segments that are chords of one circle, each drawn as the circle's arc from the first point
+    /// of the run to the last (projected on the circle: a vertex of a tight circle's polygon lies off it).
+    /// An arc longer than half a turn is split.
+    pub fn drawn_arcs(&self) -> Vec<DrawnArc> {
+        let ang = |c: Pt, p: Pt| (p[1] - c[1]).atan2(p[0] - c[0]);
+        let turn = |c, a, b| {
+            let d = ang(c, b) - ang(c, a);
+            (d + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+        };
+        let mut out = Vec::new();
+        let mut k = 0;
+        while k < self.arcs.len() {
+            let Some(a) = self.arcs[k] else {
+                k += 1;
+                continue;
+            };
+            let (from, mut sw) = (k, 0.0);
+            // a chord turns by less than half a turn (a step of the polygon): every run takes at least one
+            while k < self.arcs.len() && self.arcs[k] == Some(a) && (k == from || (sw + turn(a.c, self.pts[k], self.pts[k + 1])).abs() <= std::f64::consts::PI) {
+                sw += turn(a.c, self.pts[k], self.pts[k + 1]);
+                k += 1;
+            }
+            out.push(DrawnArc { from, to: k, c: a.c, r: a.r, a0: ang(a.c, self.pts[from]), sw });
+        }
+        out
+    }
 }
 
 #[derive(Default, Debug)]
@@ -517,7 +600,8 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>) -> Vec<Track> {
             let (a, b) = (t.pts[k], t.pts[k + 1]);
             let (x0, y0) = (a[0].min(b[0]) - reach, a[1].min(b[1]) - reach);
             let (x1, y1) = (a[0].max(b[0]) + reach, a[1].max(b[1]) + reach);
-            let half = wo / 2.0;
+            // the drawn arc over a chord bulges out of it
+            let half = wo / 2.0 + t.arcs[k].map_or(0.0, |c| c.sag(a, b));
             let pads = m.pads.iter().filter(|p| {
                 p.net != Some(net) && p.on(l) && p.bbox[0] <= x1 && p.bbox[2] >= x0 && p.bbox[1] <= y1 && p.bbox[3] >= y0
             });
@@ -545,7 +629,8 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>) -> Vec<Track> {
                                 let o = &wires[j as usize];
                                 o.net == net || {
                                     let (c, d) = (o.pts[s as usize], o.pts[s as usize + 1]);
-                                    seg_seg_dist(a, b, c, d) >= r.cw(l, net, o.net) + half + ws[j as usize][s as usize] / 2.0
+                                    let sag = o.arcs[s as usize].map_or(0.0, |x| x.sag(c, d));
+                                    seg_seg_dist(a, b, c, d) >= r.cw(l, net, o.net) + half + ws[j as usize][s as usize] / 2.0 + sag
                                 }
                             })
                         })
@@ -562,12 +647,15 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>) -> Vec<Track> {
         let mut cur: Option<Track> = None;
         for k in 0..t.pts.len().saturating_sub(1) {
             match &mut cur {
-                Some(c) if (c.width - w[k]).abs() < 1e-9 => c.pts.push(t.pts[k + 1]),
+                Some(c) if (c.width - w[k]).abs() < 1e-9 => {
+                    c.pts.push(t.pts[k + 1]);
+                    c.arcs.push(t.arcs[k]);
+                }
                 _ => {
                     if let Some(c) = cur.take() {
                         tracks.push(c);
                     }
-                    cur = Some(Track { net: t.net, layer: t.layer, width: w[k], pts: vec![t.pts[k], t.pts[k + 1]] });
+                    cur = Some(Track { net: t.net, layer: t.layer, width: w[k], pts: vec![t.pts[k], t.pts[k + 1]], arcs: vec![t.arcs[k]] });
                 }
             }
         }
@@ -1116,14 +1204,16 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
             let mut ranks: Vec<f64> = idx.iter().map(|x| npr(x.0)).collect();
             let mut pin: Vec<usize> = Vec::new();
             let mut path: Vec<Pt>;
+            let mut arcs: Vec<Option<Arc>>;
             let mut rounds = 0;
             // obstacles off the corridor are looked for near the first taut path only: each circle moves the
             // path, and near the moved path there are always new vertices (a cascade around the board)
             let mut base: Vec<Pt> = Vec::new();
             let mut last: Vec<Nd>;
             loop {
-                let (p, owner, kept) = disk_path_pin(&nodes, &pin);
+                let (p, owner, kept, a) = disk_path_pin(&nodes, &pin);
                 path = p;
+                arcs = a;
                 last = kept.clone();
                 if base.is_empty() {
                     base = path.clone();
@@ -1217,11 +1307,12 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     eprintln!("  node {k} {:.3?} s {:.3} id {}", nd.c, nd.s, nd.id);
                 }
             }
-            path.dedup_by(|a, b| dist(*a, *b) < 1e-9);
+            dedup_path(&mut path, &mut arcs);
             if path.len() < 2 {
                 path = vec![p0, p1];
+                arcs = vec![None];
             }
-            (Track { net, layer: l, width: r.width[net], pts: path }, last)
+            (Track { net, layer: l, width: r.width[net], pts: path, arcs }, last)
         })
         .collect()
 }
@@ -1314,7 +1405,7 @@ mod tests {
         // from (-2, 0) round a unit disk at the origin to (2, 0): two tangents of √3 and an arc of 60°
         for s in [1.0, -1.0] {
             let nodes = [nd([-2.0, 0.0], 0.0, 0), nd([0.0, 0.0], s, 1), nd([2.0, 0.0], 0.0, 2)];
-            let (pts, _, kept) = disk_path_pin(&nodes, &[]);
+            let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
             assert_eq!(kept.len(), 3);
             let len: f64 = pts.windows(2).map(|w| dist(w[0], w[1])).sum();
             let exact = 2.0 * 3f64.sqrt() + std::f64::consts::PI / 3.0;
@@ -1330,11 +1421,47 @@ mod tests {
     }
 
     #[test]
+    fn the_arc_is_drawn_on_the_circle() {
+        // the chords round the disk are marked with it and drawn as one arc of 60° between the tangent
+        // points, through the bottom (s > 0) or the top of the circle, its middle on the circle itself
+        for s in [1.0, -1.0] {
+            let nodes = [nd([-2.0, 0.0], 0.0, 0), nd([0.0, 0.0], s, 1), nd([2.0, 0.0], 0.0, 2)];
+            let (pts, _, _, arcs) = disk_path_pin(&nodes, &[]);
+            assert_eq!(arcs.len(), pts.len() - 1);
+            assert!(arcs[0].is_none() && arcs[arcs.len() - 1].is_none());
+            assert!(arcs[1..arcs.len() - 1].iter().all(|a| *a == Some(Arc { c: [0.0, 0.0], r: 1.0 })));
+            let t = Track { net: 0, layer: 0, width: 0.1, pts: pts.clone(), arcs };
+            let d = t.drawn_arcs();
+            assert_eq!(d.len(), 1);
+            let a = &d[0];
+            assert_eq!((a.from, a.to), (1, pts.len() - 2));
+            assert!((a.sw - s * std::f64::consts::PI / 3.0).abs() < 1e-9, "{}", a.sw);
+            assert!(dist(a.at(0.0), pts[1]) < 1e-9 && dist(a.at(1.0), pts[pts.len() - 2]) < 1e-9);
+            assert!(dist(a.at(0.5), [0.0, -s]) < 1e-9);
+        }
+    }
+
+    #[test]
+    fn an_arc_over_half_a_turn_is_split() {
+        // a path doubling back round a disk (kept: the bypass would change its homotopy): chords of one
+        // circle over half a turn make two arcs meeting on it
+        let nodes = [nd([-2.0, 0.3], 0.0, 0), nd([0.0, 0.0], 1.0, 1), nd([-2.0, -0.3], 0.0, 2)];
+        let (pts, _, _, arcs) = disk_path_keep(&nodes, &[], &|_, _, _, _, _| true);
+        let t = Track { net: 0, layer: 0, width: 0.1, pts, arcs };
+        let d = t.drawn_arcs();
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].to, d[1].from);
+        assert!(dist(d[0].at(1.0), d[1].at(0.0)) < 1e-9);
+        let sw: f64 = d.iter().map(|a| a.sw).sum();
+        assert!(d.iter().all(|a| a.sw.abs() <= std::f64::consts::PI) && sw.abs() > 4.0, "{sw}");
+    }
+
+    #[test]
     fn a_disk_the_path_passes_by_is_dropped() {
         // a disk below the straight line, to be kept on the right going right (clockwise, s < 0): the
         // straight line does, the node is dropped
         let nodes = [nd([-2.0, 0.0], 0.0, 0), nd([0.0, -3.0], -1.0, 1), nd([2.0, 0.0], 0.0, 2)];
-        let (pts, _, kept) = disk_path_pin(&nodes, &[]);
+        let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
         assert_eq!(kept.len(), 2);
         assert_eq!(pts.len(), 2);
     }
@@ -1344,7 +1471,7 @@ mod tests {
         // [A, X, A again]: the copy of A is not dropped as a circle inside another
         let a = nd([0.0, 0.0], 1.0, 1);
         let nodes = [nd([-3.0, 1.0], 0.0, 0), a, nd([2.5, 0.5], -1.0, 2), Nd { id: 1 | DUP, ..a }, nd([-3.0, -1.5], 0.0, 3)];
-        let (_, _, kept) = disk_path_pin(&nodes, &[]);
+        let (_, _, kept, _) = disk_path_pin(&nodes, &[]);
         assert!(kept.iter().any(|x| x.id == 1) && kept.iter().any(|x| x.id == 1 | DUP), "{:?}", kept.iter().map(|x| x.id).collect::<Vec<_>>());
     }
 }
