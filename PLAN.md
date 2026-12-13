@@ -7,7 +7,7 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run f2b7884 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
+Full run ba8a457 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
 left crossing or across unsafe cuts are dropped rather than shorted (astable 6, ftdi 2; ftdi's two need
 neck-down at fine-pitch pins, open item 1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
@@ -46,11 +46,14 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Neck-down at fine-pitch pins under the core** (`RB_PIN_NECK`, wanted on ftdi): with it ftdi
-   routes every net (VPHY, VPLL), but VPHY's construction runs away by its QFN pin (11 places, 15 shorts).
-   Seen so far: the body zone of a neighbour's wire (GND) round a pad corner reaches the bottom of the
-   VPHY pin, where that wire runs only in its own pad's copper, and overlaps the zone of the pin's other
-   neighbour across the path.
+1. **Neck-down at fine-pitch pins under the core** (`RB_PIN_NECK`, wanted on ftdi). Full run with it
+   (ba8a457): public 6 / 4 / 0 / 0 (ftdi routes every net; four places of 1-6 um where a 0.3 mm wire leaves
+   a 0.3 mm pin with exactly the clearance to its neighbours, so the band's EPS has no room), local
+   0 / 1 / 2 / 2 (one board: a wire's fixed end on its own via faces the foreign via 1 mm off that the
+   wire wraps, so the path would sweep more than half a turn round it from the end; the node is dropped
+   as unwrapped and the wire runs through the via). To look at: the end's place by the side the band
+   wraps its first corner; exact fits against the EPS band. Tried and dropped: a body zone only where the
+   other wire crosses the half-cut out of its own end copper (ftdi 4 -> 3 places, s8 0 -> 3).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
@@ -79,6 +82,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Wire ends on copper as thin as the wire: only the copper's middle line holds the whole wire, and the
+  end was sought on the way from the exit to the pad's centre, which meets that line only at the centre;
+  the wire then ran to the centre between the neighbouring pins. The end is now the deep point nearest the
+  exit (test `out_of_a_pin_as_thin_as_the_wire`). Full set unchanged (8 / 0 / 0 / 0, local 0 / 0 / 0 /
+  0); ftdi with `RB_PIN_NECK` 11 places, 15 shorts -> 4 places of 1-6 um, 0 shorts.
 - The last s10 place (0.148 of 0.19 mm): of the nodes a path does not wrap (an arc over half a turn), the
   one passed with the largest margin went first, and that was a zone the path had failed to hold before
   (pinned) while the neighbours that turned it back stayed; it was then lost, a silent misfit. Pinned
