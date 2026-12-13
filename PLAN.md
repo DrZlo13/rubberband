@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run c02ff21 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
-failed nets / 1 place / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 6, ftdi 2). The one place
-is open item 1. No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+Full run f2b7884 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
+failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
+left crossing or across unsafe cuts are dropped rather than shorted (astable 6, ftdi 2; ftdi's two need
+neck-down at fine-pitch pins, open item 1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -46,15 +46,11 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **A terminal's zone cut across the path** (s10, 0.148 of 0.19 mm between two tracks): the zone of
-   another wire's end holds the wire next to it in its stack (it crosses the half-cut from the end to the
-   band), but the path leaves the band round a pad corner on the other side, where that wire is not. The
-   cut from the corner to the end has room (the cut test passes), yet the two zones overlap across the
-   path; they are not neighbours in rank order, so `shrink_opposite` does not see them, and a third zone
-   goes in pinned and is lost (a silent misfit). Tried and dropped: inserting a cut zone at the path's
-   deepest cut instead of by rank (s10 clean, dev far worse); counting lost zones as misfits (honest, but
-   the router does not read the construction). Likely fix: the stack of a zone taken on the side the
-   path passes it, as the cut test counts it.
+1. **Neck-down at fine-pitch pins under the core** (`RB_PIN_NECK`, wanted on ftdi): with it ftdi
+   routes every net (VPHY, VPLL), but VPHY's construction runs away by its QFN pin (11 places, 15 shorts).
+   Seen so far: the body zone of a neighbour's wire (GND) round a pad corner reaches the bottom of the
+   VPHY pin, where that wire runs only in its own pad's copper, and overlaps the zone of the pin's other
+   neighbour across the path.
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
@@ -83,11 +79,17 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- The last s10 place (0.148 of 0.19 mm): of the nodes a path does not wrap (an arc over half a turn), the
+  one passed with the largest margin went first, and that was a zone the path had failed to hold before
+  (pinned) while the neighbours that turned it back stayed; it was then lost, a silent misfit. Pinned
+  nodes now go last, the most turned back first. Full set 8 / 1 / 0 / 0 -> 8 / 0 / 0 / 0, local 0 / 0 / 0 /
+  0. Tried before and dropped: inserting a cut zone at the path's deepest cut instead of by rank (dev far
+  worse); counting lost zones as misfits (the router does not read the construction).
 - Failed nets on thin pads (s8, s5, s10): a via site by a pad whose wire ends at its centre left that
   wire no room on a pad thinner than the wire, so the net was dropped; a site now keeps a via's clearance
   off the end disk at a foreign netted pad's centre. A wire's own end wrapped by another wire's body got
   a body zone from it and ran away round it (s10); a body zone round this wire's end copper is no zone of
-  it. Full set 15 / 0 / 0 / 0 -> 8 / 1 / 0 / 0 (the place: open item 1), local 0 / 0 / 0 / 0.
+  it. Full set 15 / 0 / 0 / 0 -> 8 / 1 / 0 / 0 (the place: fixed next), local 0 / 0 / 0 / 0.
 - Functional holes closed. A pad whose centre lies in a keepout barring tracks had its wire drawn on into
   the centre through the keepout: the copper a wire may end in is now the pad less the keepouts over it
   (end inset, placement, stub to the centre). The warm start matched vertices by coordinates alone, so a
