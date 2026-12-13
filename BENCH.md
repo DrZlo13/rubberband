@@ -47,3 +47,5 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-13 | f2b7884 | pinned path nodes dropped last, full run | 29 boards: failed nets 8, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-13 | ba8a457 | wire ends on copper as thin as the wire, full run | 29 boards: failed nets 8, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-13 | ba8a457 | RB_PIN_NECK=1, full run | 29 boards: failed nets 6, places 4, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 2, shorts 2 |
+| 2026-12-13 | 74d58d3 | branch terminal-via: end in via copper is the via, ends aimed by the band side, full run | 29 boards: failed nets 6, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-13 | 74d58d3 | branch terminal-via, RB_PIN_NECK=1, full run | 29 boards: failed nets 4, places 4, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 2, shorts 2 |

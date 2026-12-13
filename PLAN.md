@@ -58,7 +58,13 @@ end not counted, Maley pp. 310, 319).
    short goes, a place of 0.203 of 0.30 mm stays where a via's zone at the narrow width and a pad's at the
    full width are not neighbours on the path; on the dev set other wires then ran through the vias their
    neighbours end on: s9 26 shorts, two small boards 2 each; the terminal's zone covers the end's disk,
-   not the via's copper the end moved away from).
+   not the via's copper the end moved away from). Branch `terminal-via` (74d58d3): an end whose disk lies
+   in its via's copper is that via, in the construction and in the cut test, and the end is aimed past
+   its first foreign corner on the band's side. Full run 6 / 0 / 0 / 0 (astable 6 -> 4), local 0 / 0 / 0 /
+   0; with `RB_PIN_NECK` 4 / 4 / 0 / 0, local 0 / 1 / 2 / 2: the local short now comes from a via's zone at
+   the narrow width and a pad's at the full width on the two sides of the wire with another zone between
+   them on the path, so the two are never shrunk against each other (shrinking every opposite pair, not
+   only neighbours, made that board 5 places, 9 shorts).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
