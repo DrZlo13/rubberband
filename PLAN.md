@@ -64,7 +64,11 @@ end not counted, Maley pp. 310, 319).
    0; with `RB_PIN_NECK` 4 / 4 / 0 / 0, local 0 / 1 / 2 / 2: the local short now comes from a via's zone at
    the narrow width and a pad's at the full width on the two sides of the wire with another zone between
    them on the path, so the two are never shrunk against each other (shrinking every opposite pair, not
-   only neighbours, made that board 5 places, 9 shorts).
+   only neighbours, made that board 5 places, 9 shorts; only pairs with zones of one side between them on
+   the path, 5 / 9 there and s9 6 shorts). The ftdi places are fits with no slack at all: a 0.3 mm wire
+   necked to its 0.3 mm pin leaves exactly the 0.2 mm clearance to both neighbours, and the zones of the
+   neighbours' rounded corners carry the ring's sag (up to 9 um, simplified at 0.01 mm) and the band EPS;
+   a neck to the pad's width cannot hold there, only one with room to spare.
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
