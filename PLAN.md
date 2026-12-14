@@ -57,9 +57,11 @@ end not counted, Maley pp. 310, 319).
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-   Spread variants (none on the default run): a short on a local board (`--growth 1.23`), 0.232/0.30
-   on another (same variant), 0.155/0.19 on s10 (NET_1031 by NET_6427, `--via-cost 3.9
-   --growth 1.22`). Construction under other via prices (`tools/spread.sh` variants): a
+   Spread variants (none on the default run): on s9 (`--via-cost 4.2`) a wire turning back round a
+   foreign pad (NET_3588 round a pad of NET_51) passes one pad corner twice with NET_179 and NET_51
+   between its legs, and the bands cross there (three shorts); on s10 (`--growth 1.17`) a short of
+   NET_6414 and NET_731 with no band crossing nor unsafe cut (construction); 0.156/0.2 on s9
+   (`--via-cost 3.8`). Construction under other via prices (`tools/spread.sh` variants): a
    channel where the inner wire is slack while the outer wire's zone assumes it pressed (s9
    NET_1056/1059, 0.14 mm); 4 µm on tht_db25.
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
@@ -133,6 +135,10 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Lassos counted as crossings: a wire out of its via and back round it with another net's wire in the gap
+  is no crossing on the mesh, but its band starts at that vertex and cannot hold the other wire inside its
+  wrap, so the bands crossed (a short on a local board in a spread variant). Counted at that edge's
+  triangle, negotiated away, and dropped like a crossing if left.
 - Detours undone (`undo_detours`): of the nets longest beyond their way alone on the empty board (30, by
   more than 1 mm), each laid first with the wires in that way lifted and routed after it; kept when all
   route, no conflict or unsafe cut is added and their copper (a via at `via_worth`) falls. Spread over

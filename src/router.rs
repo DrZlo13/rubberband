@@ -1912,6 +1912,8 @@ impl Router {
                 Some(((l, e), cs.iter().map(|c| c.1).collect()))
             })
             .collect();
+        let mut tris = tris;
+        tris.extend(self.lassos());
         let mut nets = HashSet::default();
         for (_, ns) in tris.iter().chain(edges.iter()) {
             nets.extend(ns.iter().map(|&n| n as usize));
@@ -1935,6 +1937,44 @@ impl Router {
             cuts.push(ci);
         }
         Conflicts { tris: tris.into_iter().map(|x| x.0).collect(), edges: edges.into_iter().map(|x| x.0).collect(), cuts, nets }
+    }
+
+    /// Wires that pass their own run's end vertex again with a foreign wire between them and it (out of a via
+    /// and back round it, another net's wire in the gap): such a lasso is no crossing on the mesh, but the
+    /// rubber band starts at that vertex and cannot hold the other wire inside its wrap there, so it is
+    /// counted as a crossing at the triangle by that edge, of both nets.
+    fn lassos(&self) -> Vec<((usize, usize), Vec<u32>)> {
+        let mut out = Vec::new();
+        for (net, paths) in self.paths.iter().enumerate() {
+            for st in paths {
+                let vs: Vec<usize> = (0..st.len()).filter(|&k| matches!(st[k], S::V { .. })).collect();
+                for w in vs.windows(2) {
+                    let (S::V { v: v0, .. }, S::V { v: v1, .. }) = (st[w[0]], st[w[1]]) else { continue };
+                    for s in &st[w[0] + 1..w[1]] {
+                        let S::E { l, e, key, .. } = *s else { continue };
+                        let [a, b] = self.m.edges[e as usize];
+                        let k = key_f(key);
+                        for end in [v0 as usize, v1 as usize] {
+                            if a != end && b != end {
+                                continue;
+                            }
+                            let between: Vec<u32> = self.crossings[self.ie(l as usize, e as usize)]
+                                .iter()
+                                .filter(|c| c.1 as usize != net && if a == end { c.0 < k } else { c.0 > k })
+                                .map(|c| c.1)
+                                .collect();
+                            if !between.is_empty() {
+                                let t = self.m.edge_tris[e as usize].iter().flatten().copied().next().unwrap();
+                                let mut ns = between;
+                                ns.push(net as u32);
+                                out.push(((l as usize, t), ns));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Warm start: carries over net paths from the routing of the parent placement (another mesh of the same
@@ -2070,7 +2110,7 @@ impl Router {
         failed
     }
 
-    /// Crossings the negotiation could not resolve: no geometry separates two crossing wires, so such a
+    /// Crossings (and lassos) the negotiation could not resolve: no geometry separates two crossing wires, so such a
     /// topology is not a routing. Of the nets still crossing, the one in most crossings (then the shorter)
     /// is ripped up and reported failed, until none cross (as Freerouting leaves a connection unrouted
     /// rather than shorting it).
@@ -2085,6 +2125,11 @@ impl Router {
                             *cnt.entry(cs[b].0 as usize).or_default() += 1;
                         }
                     }
+                }
+            }
+            for (_, ns) in self.lassos() {
+                for n in ns {
+                    *cnt.entry(n as usize).or_default() += 1;
                 }
             }
             let Some(net) = cnt
