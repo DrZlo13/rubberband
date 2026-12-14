@@ -46,6 +46,8 @@ for i in "${!vars[@]}"; do
   extra=""; for a in ${vars[$i]}; do extra="$extra, '$a'"; done
   pscmd="$pscmd New-Item -ItemType Directory -Force out\\v$i | Out-Null; \$ps += Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList (@('route', \$_.FullName, ('out\\v$i\\' + \$_.Name)$extra)) -RedirectStandardError ('out\\v$i\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\v$i\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru };"
 done
+# the machine is shared: its load before routing says whether the times mean anything
+echo "remote load before routing: $($SSH '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average' | tr -d '\r')%"
 echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}${VARIANTS:+ in $nv variants}"
 start=$(date +%s)
 $SSH "cd $DIR; $penv\$ps = @();$pscmd \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
