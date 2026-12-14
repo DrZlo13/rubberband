@@ -811,6 +811,10 @@ fn clip_to_board(b: &Board, area: &[crate::board::Poly]) -> Vec<Vec<Pt>> {
         .collect()
 }
 
+/// Tolerance of the pads' rings: the true outline lies up to this outside a ring's edges (the sag,
+/// `Mesh::vsag`).
+pub const RING_TOL: f64 = 0.01;
+
 fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
     use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
     let mut acc: Option<MultiPolygon<f64>> = None;
@@ -828,5 +832,5 @@ fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
         ar(a).total_cmp(&ar(c))
     }).unwrap();
     let ring: Vec<Pt> = best.exterior().coords().map(|c| [c.x, c.y]).collect();
-    simplify_ring(&open_ring(&ring), 0.01)
+    simplify_ring(&open_ring(&ring), RING_TOL)
 }

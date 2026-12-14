@@ -370,14 +370,16 @@ impl Router {
         }
         // neck-down at pins narrower than the trace (RB_PIN_NECK, our addition, off by default): a trace wider
         // than its pad cannot leave a fine-pitch pin within clearance; around such a pad the trace narrows to the
-        // pad's narrow side (KiCad-style neck-down without a rule on the board)
+        // pad's narrow side less a margin each side (KiCad-style neck-down without a rule on the board): the
+        // neighbours' rings may sag by RING_TOL and the band takes EPS, so a trace as wide as the pin would fit
+        // with no slack and miss its clearance by microns
         // RB_PIN_NECK=any goes below the board's minimum track width too: it breaks that rule, to be asked for
         // explicitly (what Freerouting does on fine pitch)
         if let Ok(mode) = std::env::var("RB_PIN_NECK") {
             let floor = if mode == "any" { 0.0 } else { b.rules.min_track };
             for pad in &m.pads {
                 let Some(n) = pad.net else { continue };
-                let narrow = (pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]).max(floor);
+                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (crate::mesh::RING_TOL + EPS)).max(floor);
                 if narrow >= width[n] - 1e-9 {
                     continue;
                 }
