@@ -52,9 +52,7 @@ end not counted, Maley pp. 310, 319).
    construction (`ZONE_PASSES`, never short of settling on the full set); the theory and geometry read
    the whole `Router` (an explicit problem and topology for them when a second search or editing needs
    it).
-2. **Smaller holes** (take when touching that code): a pinned node kept with a reverse arc (up to
-   `PIN_REV`) is a kink, and two such kinks facing each other came 0.6 µm inside the clearance on s9
-   in the spread's `--growth 1.17` variant (`rb build` of the kept route reproduces it in 14 s); placement gradient of nested parts, `set_fp`
+2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
@@ -120,6 +118,17 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Zones by pieces of the half-cut: a zone is a disk of the need along its half-cut, and one half-cut from
+  a feature to its nearest point of the wire held that need all round the feature. A wire turning on an
+  end beside the feature (NET_112 round another wire's end, counted twice on the half-cut) made the disk
+  0.06 mm wider than the copper away from the half-cut: on s9 that misplaced a zone and kinked the wire
+  (0.6 µm inside, spread `--growth 1.17`), or squeezed it against a via (22 µm, `--via-cost 4.2`).
+  Now a passage's stretch is cut where the half-cut sweeps over a corner or an end of a wire, each piece
+  its own disk; a piece only drops wires of the nearest half-cut (a wire across a farther one lies away
+  from the feature), keeps a wire turning on the feature's own copper (once), and keeps the whole when
+  its half-cut runs through a pad. The pieces of one passage, a wire's body round the end it wraps and
+  wires ending at one point are one node, the widest (concentric circles have no tangent between). Dev
+  spread: places 0 in every variant (0..1 before), the rest unchanged.
 - Spread and metrics: `tools/spread.sh` routes the dev set in six variants (via price 3.8 to 4.2,
   price growth 1.17 to 1.23, `--growth` new) and gives per board and in total the median and range;
   every route reports vias, copper and its detour (its nets' taut length against each routed alone on
