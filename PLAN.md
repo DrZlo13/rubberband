@@ -87,7 +87,7 @@ end not counted, Maley pp. 310, 319).
    proportional to the span of the net's pads (4 mm at 16 mm) gives a fifth fewer vias on the dev set
    (s9, s2) but a sixth more on the local boards with detour 1.10 → 1.15 (spread of both); long nets
    kept on one layer push short ones across, so even a price never under 4 mm moves the vias onto
-   short nets rather than removing them. A rising price had 3–4 times the violations. (d) vias tidied after routing:
+   short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. (d) vias tidied after routing:
    each connection through vias planned again with none, then one more, up to what it has, compared
    by the copper it adds with a via at its worth (the track width it bars on every layer, not the
    negotiation price), the cut test as the oracle; (e) detours undone: the longest first, the wires
