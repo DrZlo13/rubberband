@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 32f0c1e with pin neck-down (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
+Full run 6b809e0 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 4; pin neck-down on by default since
-32f0c1e, without it ftdi drops 2). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+left crossing or across unsafe cuts are dropped rather than shorted (astable 4; with pin neck-down off, ftdi drops
+2). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -74,6 +74,8 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Pin neck-down on by default (`Params::pin_neck`; `RB_PIN_NECK=off` turns it off, `=any` goes below the
+  board's minimum). Full set 6 / 0 / 0 / 0 -> 4 / 0 / 0 / 0 (ftdi routes every net), local 0 / 0 / 0 / 0.
 - Width rules by courtyard (KiCad's `intersectsCourtyard`) narrow every net of the rule inside the
   courtyard; we narrowed a net only in the courtyards of parts with a pad of it, so a power wire passing a
   resistor's pad kept its full width there, and with `RB_PIN_NECK` its zone there and a via's zone at the
