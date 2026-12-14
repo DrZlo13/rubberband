@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 74d58d3 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 6
+Full run 32f0c1e (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 6
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 4, ftdi 2; ftdi's two need
-neck-down at fine-pitch pins, open item 1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+left crossing or across unsafe cuts are dropped rather than shorted (astable 4, ftdi 2; ftdi's two route
+with `RB_PIN_NECK`: then 4 / 0 / 0 / 0, local 0 / 0 / 0 / 0). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -31,12 +31,12 @@ construction).
    (`geometry::tan_runs`), the full critical-cut test (`check`: `unsafe_cuts`, `band_crossings`),
    construction by forbidden zones with sliding ends (`inflate_core`). Euclidean metric, arcs inscribed
    with the EPS band.
-2. **Additions**, each with its model and a switch (`RB_CORE_OFF=share,own,neck`): spacing per pair of
+1. **Additions**, each with its model and a switch (`RB_CORE_OFF=share,own,neck`): spacing per pair of
    rules; wire ends anywhere in their own copper; neck-down (two widths along a wire); same-net pieces
    sharing copper; pours. Full set (c746fd4), all on 106/19/10: share off 112/26/14, own off 216/94/53,
    neck off 123/42/26: each pays for itself. `RB_PIN_NECK` (off by default): neck-down to the pad's
    width at fine-pitch pins, `=any` below the board minimum as Freerouting does.
-3. **Search** (`src/router.rs`, not in the theory): mesh with via sites by the board's rules
+2. **Search** (`src/router.rs`, not in the theory): mesh with via sites by the board's rules
    (`src/mesh.rs`), PathFinder negotiation, straightening, the core's cut test as the oracle
    (`ORACLE_ROUNDS`); nets still crossing afterwards are ripped up and reported failed.
 
@@ -46,15 +46,6 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Neck-down at fine-pitch pins under the core** (`RB_PIN_NECK`, wanted on ftdi). Full run with it
-   (a46b83a): public 4 / 0 / 0 / 0 (ftdi routes every net, clean), local 0 / 1 / 2 / 2. Left: on one local
-   board a via's zone (the wire narrowed there) and a pad corner's (full width) on the two sides of the
-   wire overlap, with another zone between them on the path, so they are never shrunk against each other
-   as neighbours are; the cut test, narrowing at either end of the cut, passes it. Tried and dropped:
-   shrinking every opposite pair (that board 5 places, 9 shorts); pairs with zones of one side between
-   them (5 / 9 there, s9 6 shorts); pairs the path's tangents run between (s9 clean, that board 5 / 7, the
-   wire runs away round other pads); a body zone only where the other wire crosses the half-cut out of
-   its own end copper (ftdi 4 -> 3 places, s8 0 -> 3).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
@@ -63,18 +54,18 @@ end not counted, Maley pp. 310, 319).
 3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+4. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+5. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+6. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -83,6 +74,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Width rules by courtyard (KiCad's `intersectsCourtyard`) narrow every net of the rule inside the
+  courtyard; we narrowed a net only in the courtyards of parts with a pad of it, so a power wire passing a
+  resistor's pad kept its full width there, and with `RB_PIN_NECK` its zone there and a via's zone at the
+  narrow width overlapped across the wire, never shrunk against each other (test
+  `neck_down_in_a_courtyard_of_another_part`). Full set 6 / 0 / 0 / 0 unchanged, local 0 / 0 / 0 / 0; with
+  `RB_PIN_NECK` public 4 / 0 / 0 / 0, local 0 / 1 / 2 / 2 -> 0 / 0 / 0 / 0.
 - Pin neck-down to the pin's width less a margin each side (the rings' sag, `RING_TOL`, and the band EPS):
   at the pin's own width a 0.3 mm wire on a 0.3 mm pin at 0.5 mm pitch had exactly its clearance to both
   neighbours, and their rounded corners' sag cost 1-6 um. With `RB_PIN_NECK`: public 4 / 4 / 0 / 0 ->

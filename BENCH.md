@@ -50,3 +50,5 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-13 | 74d58d3 | branch terminal-via: end in via copper is the via, ends aimed by the band side, full run | 29 boards: failed nets 6, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-13 | 74d58d3 | branch terminal-via, RB_PIN_NECK=1, full run | 29 boards: failed nets 4, places 4, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 2, shorts 2 |
 | 2026-12-14 | a46b83a | RB_PIN_NECK=1, pin width less sag and EPS, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 1, deep 2, shorts 2 |
+| 2026-12-14 | 32f0c1e | courtyard neck-down for every net of the rule, full run | 29 boards: failed nets 6, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-14 | 32f0c1e | same, RB_PIN_NECK=1, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
