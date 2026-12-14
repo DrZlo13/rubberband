@@ -88,8 +88,12 @@ end not counted, Maley pp. 310, 319).
    (s9, s2) but a sixth more on the local boards with detour 1.10 → 1.15 (spread of both); long nets
    kept on one layer push short ones across, so even a price never under 4 mm moves the vias onto
    short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. (d) tidying
-   vias (done, below), left: per connection rather than per net, a bound on the number of vias in the
-   search instead of a price ladder; (e) detours undone: the longest first, the wires
+   vias (done, below), left: per via rather than per net (Freerouting's optimisation pass rips up a via
+   with the traces at it and routes that connection again, kept if the cost falls), a bound on the
+   number of vias in the search instead of a price ladder; (d2) exact two-layer via minimisation on the
+   topology as it is (CVM: layers of the wire pieces between vias chosen afresh, a maximum cut on a
+   planar graph, Pinter 1983, Chang–Du), checked by the cut test; it drops vias the topology does not
+   need without copper or a worth; (e) detours undone: the longest first, the wires
    in its short way lifted, it laid that way, they put back, kept if better; (f) a table of variants
    on the lower hull of (length, vias) with restarts from stored ones, or settings raced on the cores.
    Exact two-layer via minimisation on a combined topology (domain graph, Polubasov 2001) belongs to
