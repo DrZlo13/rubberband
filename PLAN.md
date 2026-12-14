@@ -7,10 +7,12 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 6b809e0 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
-failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 4; with pin neck-down off, ftdi drops
-2). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+Full run cbc3acf (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
+failed nets / 0 places / 0 deep / 0 shorts, 905 vias, 31.8 m of copper, detour 1.066 (taut length
+against each net routed alone); 5 local boards 0 / 0 / 0 / 0, 260 vias, 7.3 m, detour 1.102. Failed nets
+are honest: nets left crossing or across unsafe cuts are dropped rather than shorted (astable 4; with pin
+neck-down off, ftdi drops 2). One run is one draw: judge a change to the search by `tools/spread.sh`.
+No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built

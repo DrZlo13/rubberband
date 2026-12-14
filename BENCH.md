@@ -55,3 +55,4 @@ violation (tools/clearance.py); deep: short by more than 0.05 mm or shorted.
 | 2026-12-14 | 6b809e0 | pin neck-down on by default, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-14 | 69ac31f | route finished once, no construction round limit, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
 | 2026-12-14 | 783e327 | topology in route.json, rb build, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0 | 5 boards: failed nets 0, places 0, deep 0, shorts 0 |
+| 2026-12-14 | cbc3acf | vias, copper, detour in the totals, full run | 29 boards: failed nets 4, places 0, deep 0, shorts 0, vias 905, copper 31799 mm, detour 1.066 | 5 boards: failed nets 0, places 0, deep 0, shorts 0, vias 260, copper 7262 mm, detour 1.102 |
