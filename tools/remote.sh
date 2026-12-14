@@ -52,7 +52,7 @@ echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}${VA
 start=$(date +%s)
 $SSH "cd $DIR; $penv\$ps = @();$pscmd \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
 echo "routed in $(( $(date +%s) - start )) s"
-rm -rf out/remote; mkdir -p out/remote
+mkdir -p out/remote; rm -f out/remote/${TAG}*
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
 tar -xzf "$tmp/out.tgz" -C "$tmp"
 # one variant: out/remote/<TAG><board>; several: out/remote/<TAG>s<i>_<board>
