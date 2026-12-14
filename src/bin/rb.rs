@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
 //! rb route board.json route.json [--via-cost 4] [--site-step 1.0] [--iters 30]
+//! rb build board.json route.json out.json — copper and cut test of route.json's topology, no search
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
 //!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
 //!   outdir/placement.json — new positions of moved parts (for kicad/apply_placement.py),
@@ -13,7 +14,7 @@ use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "usage: rb route board.json route.json [...] | rb place board.json outdir [...]";
+    let usage = "usage: rb route board.json route.json [...] | rb build board.json route.json out.json | rb place board.json outdir [...]";
     anyhow::ensure!(args.len() >= 4, usage);
     let opt = |name: &str, def: f64| -> f64 {
         args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(def)
@@ -23,6 +24,7 @@ fn main() -> anyhow::Result<()> {
     };
     let b = Board::load(&args[2])?;
     let mopt = mesh::MeshOptions { site_step: opt("--site-step", 1.0), ..Default::default() };
+    let site_step = mopt.site_step;
     match args[1].as_str() {
         "route" => {
             let t0 = Instant::now();
@@ -59,9 +61,31 @@ fn main() -> anyhow::Result<()> {
                     eprintln!("band crossing l{l} at {p:.3?}: {} {}", m.net_names[f.sk.net(*a)], m.net_names[f.sk.net(*b)]);
                 }
             }
-            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: search_s });
+            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: search_s }, report::run_json(mopt.site_step));
             eprintln!("{}", out["stats"]);
             std::fs::write(&args[3], serde_json::to_string(&out)?)?;
+        }
+        "build" => {
+            // rb build board.json route.json out.json: the copper and the cut test of the topology written
+            // in route.json, without the search (same board, mesh options and switches as it was made with)
+            anyhow::ensure!(args.len() >= 5, "usage: rb build board.json route.json out.json");
+            let rt: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&args[3])?)?;
+            let run = &rt["run"];
+            for k in report::SWITCHES {
+                let (was, now) = (run["env"][k].as_str().map(str::to_string), std::env::var(k).ok());
+                anyhow::ensure!(was == now, "{k} was {was:?} for this route, now {now:?}");
+            }
+            let mopt = mesh::MeshOptions { site_step: run["site_step"].as_f64().unwrap_or(site_step), ..Default::default() };
+            let t0 = Instant::now();
+            let m = Arc::new(mesh::build(&b, &mopt)?);
+            let mesh_s = t0.elapsed().as_secs_f64();
+            let mut r = router::Router::new(m.clone(), &b, router::Params::default());
+            r.set_topology(&serde_json::from_value(rt["topology"].clone())?)?;
+            let f = theory::Finished::new(&r);
+            debug_paths(&r);
+            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: 0.0 }, report::run_json(mopt.site_step));
+            eprintln!("{}", out["stats"]);
+            std::fs::write(&args[4], serde_json::to_string(&out)?)?;
         }
         "place" => {
             let outdir = &args[3];
@@ -225,7 +249,7 @@ fn main() -> anyhow::Result<()> {
             let (m, r) = ev.route(&out.board).ok_or_else(|| anyhow::anyhow!("the best placement does not route"))?;
             let t = report::Times { mesh: 0.0, search: t0.elapsed().as_secs_f64() };
             let f = theory::Finished::new(&r);
-            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &t))?)?;
+            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &t, report::run_json(site_step)))?)?;
         }
         "flip" => {
             // check flipping against KiCad: rb flip board.json out.json REF...

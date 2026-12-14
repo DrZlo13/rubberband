@@ -24,7 +24,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum S {
     /// at a vertex; `ready`: may leave along the layer (otherwise we just arrived along the layer)
     V { l: u8, v: u32, ready: bool },
@@ -299,6 +299,17 @@ pub struct Router {
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
     hist_c: Vec<f64>,
+}
+
+/// A route's topology as written to `route.json` (`Router::topology`, `Router::set_topology`).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Topology {
+    /// size of the mesh it lies on: the same board and mesh options give the same mesh
+    pub vertices: usize,
+    pub edges: usize,
+    /// net name, its paths, the triangle of each chord of each path
+    pub nets: Vec<(String, Vec<Vec<S>>, Vec<Vec<Option<u32>>>)>,
+    pub failed: Vec<String>,
 }
 
 pub struct Conflicts {
@@ -2395,26 +2406,61 @@ impl Router {
         None
     }
 
+    /// The topology the search found: per net its paths (states and the triangle of each chord) by net
+    /// name, and the failed nets. Everything else (crossings, chords, vias, cut contents) follows from it.
+    pub fn topology(&self) -> Topology {
+        let m = &self.m;
+        let mut failed: Vec<String> = self.failed.iter().map(|&n| m.net_names[n].clone()).collect();
+        failed.sort();
+        Topology {
+            vertices: m.xy.len(),
+            edges: m.edges.len(),
+            nets: (0..self.paths.len()).filter(|&n| !self.paths[n].is_empty()).map(|n| (m.net_names[n].clone(), self.paths[n].clone(), self.path_tris[n].clone())).collect(),
+            failed,
+        }
+    }
+
+    /// Lay a topology written by `topology` on this router (on the same mesh): its paths and what follows
+    /// from them, nothing searched.
+    pub fn set_topology(&mut self, t: &Topology) -> anyhow::Result<()> {
+        anyhow::ensure!(t.vertices == self.m.xy.len() && t.edges == self.m.edges.len(),
+            "the topology is of another mesh ({} vertices, {} edges; this one {}, {})", t.vertices, t.edges, self.m.xy.len(), self.m.edges.len());
+        let id = |name: &str| self.m.net_id(name).ok_or_else(|| anyhow::anyhow!("no net {name}"));
+        let mut paths = vec![Vec::new(); self.paths.len()];
+        let mut tris = vec![Vec::new(); self.paths.len()];
+        for (name, p, pt) in &t.nets {
+            let n = id(name)?;
+            paths[n] = p.clone();
+            tris[n] = pt.clone();
+        }
+        self.failed = t.failed.iter().map(|x| id(x)).collect::<anyhow::Result<_>>()?;
+        self.replay(&paths, &tris);
+        Ok(())
+    }
+
+    /// Clear the paths and the indexes, then commit `paths` (with the triangles of their chords) anew.
+    fn replay(&mut self, paths: &[Vec<Vec<S>>], tris: &[Vec<Vec<Option<u32>>>]) {
+        self.crossings.iter_mut().for_each(Vec::clear);
+        self.chords.iter_mut().for_each(Vec::clear);
+        self.vias.iter_mut().for_each(|v| *v = None);
+        self.paths.iter_mut().for_each(Vec::clear);
+        self.path_tris.iter_mut().for_each(Vec::clear);
+        for (net, (ps, ts)) in paths.iter().zip(tris).enumerate() {
+            for (p, t) in ps.iter().zip(ts) {
+                let path: Vec<(S, Option<usize>)> = p.iter().zip(t).map(|(s, t)| (*s, t.map(|t| t as usize))).collect();
+                self.commit(net, &path);
+            }
+        }
+        for ci in 0..self.cut_need.len() {
+            self.refresh_cut(ci);
+        }
+    }
+
     /// The derived indexes (edge crossings, chords, vias, cut contents) rebuilt from the paths alone, and
     /// where the incremental ones differ: what `commit`, `ripup`, `restore` and the flips must keep equal.
     pub fn index_drift(&self) -> Vec<String> {
         let mut f = self.clone();
-        f.crossings.iter_mut().for_each(Vec::clear);
-        f.chords.iter_mut().for_each(Vec::clear);
-        f.vias.iter_mut().for_each(|v| *v = None);
-        let paths = std::mem::take(&mut f.paths);
-        let tris = std::mem::take(&mut f.path_tris);
-        f.paths = vec![Vec::new(); paths.len()];
-        f.path_tris = vec![Vec::new(); tris.len()];
-        for (net, (ps, ts)) in paths.iter().zip(&tris).enumerate() {
-            for (p, t) in ps.iter().zip(ts) {
-                let path: Vec<(S, Option<usize>)> = p.iter().zip(t).map(|(s, t)| (*s, t.map(|t| t as usize))).collect();
-                f.commit(net, &path);
-            }
-        }
-        for ci in 0..f.cut_need.len() {
-            f.refresh_cut(ci);
-        }
+        f.replay(&self.paths, &self.path_tris);
         let mut out = Vec::new();
         let sorted = |v: &Vec<(f64, u32)>| {
             let mut v = v.clone();

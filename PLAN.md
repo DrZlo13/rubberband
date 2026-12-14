@@ -46,10 +46,10 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Structure** (so that later changes stay local): the topology (paths, vias) written to
-   `route.json` and a command that builds and checks a written topology without the search;
-   `route.json` carries the code version and the effective `RB_*` switches; a termination argument for
-   the zone passes of construction (`ZONE_PASSES`, never short of settling on the full set).
+1. **Structure** (so that later changes stay local): a termination argument for the zone passes of
+   construction (`ZONE_PASSES`, never short of settling on the full set); the theory and geometry read
+   the whole `Router` (an explicit problem and topology for them when a second search or editing needs
+   it).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
@@ -94,6 +94,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- The topology in `route.json` (`Router::topology`: per net its paths and chord triangles, failed nets,
+  mesh size) with how it was made (`run`: code version from `build.rs`, mesh step, `RB_CORE_OFF` and
+  `RB_PIN_NECK`); `rb build` lays it on a fresh router (`set_topology`, the same replay as
+  `index_drift`) and builds and checks it without the search, refusing other switches or another mesh.
+  Same copper, vias and cuts as the route on s2, s8, s9, astable and a local board (s9: 5 s instead of
+  45); every route test writes, reads and rebuilds its topology.
 - Structure: the route is finished once (`theory::Finished`: sketch, cut test, construction) and the report
   only writes it, with seconds per stage (`mesh_s`, `check_s`, `build_s`); construction's round limit gone
   (every round moves one zone a step on: in the path, pinned, lost), unsettled zone passes reported

@@ -30,6 +30,12 @@ clearance check is `tools/clearance.py` (Python 3.12, `shapely`).
 
 The source board is not modified: the result is written to a copy.
 
+`route.json` also holds the topology the search found and how it was made (code version, mesh step,
+result-changing `RB_*` switches). To build and check that topology again without the search (after a
+change to the core or construction, or to debug one wire):
+
+    ./target/release/rb build out/board.json out/route.json out/rebuilt.json
+
 ## Placement
 
     ./target/release/rb place out/board.json out/place --fix 'XS*' --rounds 80
