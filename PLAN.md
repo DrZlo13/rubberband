@@ -7,9 +7,9 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run cbc3acf (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
-failed nets / 0 places / 0 deep / 0 shorts, 905 vias, 31.8 m of copper, detour 1.066 (taut length
-against each net routed alone); 5 local boards 0 / 0 / 0 / 0, 260 vias, 7.3 m, detour 1.102. Failed nets
+Full run with vias tidied (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public
+boards 4 failed nets / 0 places / 0 deep / 0 shorts, 823 vias, 32.1 m of copper, detour 1.075 (taut
+length against each net routed alone); 5 local boards 0 / 0 / 0 / 0, 254 vias, 7.3 m, detour 1.101. Failed nets
 are honest: nets left crossing or across unsafe cuts are dropped rather than shorted (astable 4; with pin
 neck-down off, ftdi drops 2). One run is one draw: judge a change to the search by `tools/spread.sh`.
 No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
@@ -87,10 +87,9 @@ end not counted, Maley pp. 310, 319).
    proportional to the span of the net's pads (4 mm at 16 mm) gives a fifth fewer vias on the dev set
    (s9, s2) but a sixth more on the local boards with detour 1.10 → 1.15 (spread of both); long nets
    kept on one layer push short ones across, so even a price never under 4 mm moves the vias onto
-   short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. (d) vias tidied after routing:
-   each connection through vias planned again with none, then one more, up to what it has, compared
-   by the copper it adds with a via at its worth (the track width it bars on every layer, not the
-   negotiation price), the cut test as the oracle; (e) detours undone: the longest first, the wires
+   short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. (d) tidying
+   vias (done, below), left: per connection rather than per net, a bound on the number of vias in the
+   search instead of a price ladder; (e) detours undone: the longest first, the wires
    in its short way lifted, it laid that way, they put back, kept if better; (f) a table of variants
    on the lower hull of (length, vias) with restarts from stored ones, or settings raced on the cores.
    Exact two-layer via minimisation on a combined topology (domain graph, Polubasov 2001) belongs to
@@ -125,6 +124,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Vias tidied after routing (`tidy_vias`): each net through vias routed again at the via price doubled
+  one to four times, kept at the price that gains most when it has fewer vias, no new conflict or unsafe
+  cut, and the copper it adds under `--via-worth` (8 mm) a via dropped. The passage a via bars (1.6 mm on
+  two layers) is under the negotiation's 4 mm and drops none; a via all but barred trades vias for
+  crossings. Full run: public vias 905 → 823, copper +0.9%; local 260 → 254, copper unchanged; at 16 mm
+  782 and +1.9%.
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a

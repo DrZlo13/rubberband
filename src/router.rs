@@ -184,6 +184,8 @@ const HIST_UNIT: f64 = 1.0;
 pub(crate) const CUT_R: f64 = 5.0;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;
+/// `tidy_vias` routes a net again at the via price doubled up to this many times.
+const TIDY_STEPS: u32 = 4;
 
 fn dot2(o: Pt, p: Pt, q: Pt) -> f64 {
     (p[0] - o[0]) * (q[0] - o[0]) + (p[1] - o[1]) * (q[1] - o[1])
@@ -192,6 +194,8 @@ fn dot2(o: Pt, p: Pt, q: Pt) -> f64 {
 #[derive(Clone)]
 pub struct Params {
     pub via_cost: f64,
+    /// copper (mm) a via removed after routing may cost (`tidy_vias`)
+    pub via_worth: f64,
     pub pour_discount: f64,
     pub pour_via_factor: f64,
     pub iters: usize,
@@ -238,7 +242,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
+        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
     }
 }
 
@@ -283,6 +287,8 @@ pub struct Router {
     p_cross: f64,
     p_over: f64,
     pour_via_cost: f64,
+    /// the price of a via in the search (`via_cost`; `tidy_vias` raises it)
+    via_price: f64,
     /// nets the last `run` failed to route
     pub failed: HashSet<usize>,
     /// abort negotiation if the optimistic lower bound of the cost (no conflicts) is not better than
@@ -465,6 +471,7 @@ impl Router {
         let nt = m.tris.len();
         let nv = m.xy.len();
         let pour_via_cost = p.via_cost * p.pour_via_factor;
+        let via_price = p.via_cost;
         let mut r = Router {
             p,
             nl,
@@ -487,6 +494,7 @@ impl Router {
             p_cross: P_CROSS,
             p_over: P_OVER,
             pour_via_cost,
+            via_price,
             failed: HashSet::default(),
             abort_above: None,
             aborted: false,
@@ -1598,7 +1606,7 @@ impl Router {
                         if self.vias[vu].is_none_or(|x| x as usize != net) && !self.site_ok(vu, net) {
                             continue;
                         }
-                        let c = if self.pour[net] { self.pour_via_cost } else { self.p.via_cost };
+                        let c = if self.pour[net] { self.pour_via_cost } else { self.via_price };
                         let pen = self.via_penalty(vu, net);
                         out.push((S::V { l: l2 as u8, v, ready: true }, None, c + pen));
                     } else if k == Kind::Center && self.m.pads[self.m.owner[vu].unwrap()].on(l2) {
@@ -2047,6 +2055,7 @@ impl Router {
         }
         self.straighten(log);
         self.oracle(&mut failed, log);
+        self.tidy_vias(&failed, log);
         self.drop_crossing(&mut failed, log);
         self.drop_unsafe(&mut failed, log);
         self.failed = failed.clone();
@@ -2160,6 +2169,60 @@ impl Router {
             self.restore(snap);
             *failed = f;
         }
+    }
+
+    /// Vias tidied after routing: each net through vias routed again among the others at raised via prices,
+    /// kept at the price that gains most when it has fewer vias, no conflict or unsafe cut is added, and the
+    /// copper it adds is under `via_worth` per via it drops. (The passage a via bars on every layer, 1.6 mm on
+    /// two, is under the negotiation's price already and drops none; a via all but barred trades layer
+    /// changes for crossings: the prices step up instead.)
+    fn tidy_vias(&mut self, failed: &HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.need_add > 1e-6).count();
+        let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
+        let mut c0 = score(&self.conflicts());
+        let mut u0 = unsafe_cuts(self);
+        let vias_of = |r: &Router, n: usize| r.vias.iter().filter(|&&x| x == Some(n as u32)).count();
+        let mut nets: Vec<(usize, usize)> = self.nets.iter().copied().filter(|&n| !self.pour[n] && !failed.contains(&n)).map(|n| (vias_of(self, n), n)).filter(|x| x.0 > 0).collect();
+        nets.sort_unstable_by(|a, b| b.cmp(a));
+        let (mut kept, mut dropped, mut added) = (0usize, 0usize, 0.0f64);
+        for (v0, n) in nets {
+            let len0 = self.net_length(n);
+            let unit = self.p.via_worth;
+            // a net at a price: whether it routes, its vias and the copper it adds
+            let at = |r: &mut Router, price: f64| {
+                r.ripup(n);
+                r.via_price = price;
+                let ok = r.route_net(n);
+                r.via_price = r.p.via_cost;
+                (ok, vias_of(r, n), r.net_length(n) - len0, score(&r.conflicts()))
+            };
+            let mut cands: Vec<(f64, f64, usize, f64)> = Vec::new();
+            for k in 1..=TIDY_STEPS {
+                let price = self.p.via_cost * (1u32 << k) as f64;
+                let snap = self.snapshot();
+                let (ok, v1, more, c1) = at(self, price);
+                self.restore(snap);
+                let gain = (v0 as f64 - v1 as f64) * unit - more;
+                if ok && v1 < v0 && gain >= 0.0 && c1.0 <= c0.0 && c1.1 <= c0.1 {
+                    cands.push((gain, price, v1, more));
+                }
+            }
+            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, price, v1, more) in cands {
+                let snap = self.snapshot();
+                let (_, _, _, c1) = at(self, price);
+                let u1 = unsafe_cuts(self);
+                if u1 <= u0 {
+                    (c0, u0) = (c1, u1);
+                    kept += 1;
+                    dropped += v0 - v1;
+                    added += more;
+                    break;
+                }
+                self.restore(snap);
+            }
+        }
+        log(&format!("tidy vias: {kept} nets, {dropped} vias fewer, {added:.1} mm more"));
     }
 
     /// Mesh triangles the segment from vertex c to point o runs through, in order.

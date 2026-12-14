@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
-//! rb route board.json route.json [--via-cost 4] [--growth 1.2] [--site-step 1.0] [--iters 80]
+//! rb route board.json route.json [--via-cost 4] [--via-worth 8] [--growth 1.2] [--site-step 1.0] [--iters 80]
 //! rb build board.json route.json out.json — copper and cut test of route.json's topology, no search
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
 //!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
             let sites = m.kind.iter().filter(|k| **k == mesh::Kind::Site).count();
             eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {mesh_s:.2} s",
                 m.xy.len(), sites, m.tris.len(), m.edges.len());
-            let p = router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), ..Default::default() };
+            let p = router::Params { via_cost: opt("--via-cost", 4.0), via_worth: opt("--via-worth", 8.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), ..Default::default() };
             let mut r = router::Router::new(m.clone(), &b, p);
             eprintln!("nets to route: {}", r.nets.len());
             let t0 = Instant::now();
