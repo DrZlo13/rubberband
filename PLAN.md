@@ -87,7 +87,11 @@ end not counted, Maley pp. 310, 319).
    proportional to the span of the net's pads (4 mm at 16 mm) gives a fifth fewer vias on the dev set
    (s9, s2) but a sixth more on the local boards with detour 1.10 → 1.15 (spread of both); long nets
    kept on one layer push short ones across, so even a price never under 4 mm moves the vias onto
-   short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. (d) tidying
+   short nets rather than removing them. A price rising through the negotiation left 14 places (7..30) on the dev set. WeaveEngine's (the congestion
+   prices capped, a via at 1.7 times the cap; spread over every board): at a cap of 8 a quarter fewer
+   vias for 1.2% more copper, but failed nets 3 → 16 and places 1 → 72, at 4 14 and 53, and five
+   times the time: our negotiation settles by the growth of its prices, history alone does not; that
+   price needs a negotiation that settles under a cap first. (d) tidying
    vias (done, below), left: per via rather than per net (Freerouting's optimisation pass rips up a via
    with the traces at it and routes that connection again, kept if the cost falls), a bound on the
    number of vias in the search instead of a price ladder; (d2) exact two-layer via minimisation on the
