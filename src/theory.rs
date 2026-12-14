@@ -1235,9 +1235,31 @@ const ARC_TOL: f64 = 0.01;
 /// Passes of the construction in which the zones of each wire take those of the others.
 const ZONE_PASSES: usize = 4;
 
+/// A finished topology: its sketch, the cut test on it and the copper built from it, each once.
+pub struct Finished {
+    pub sk: Sketch,
+    pub cuts: CutReport,
+    pub tracks: Vec<Track>,
+    pub stats: InflateStats,
+    /// seconds of the cut test and of the construction
+    pub check_s: f64,
+    pub build_s: f64,
+}
+
+impl Finished {
+    pub fn new(r: &Router) -> Finished {
+        let t = std::time::Instant::now();
+        let sk = Sketch::new(r);
+        let cuts = check(r, &sk);
+        let check_s = t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        let (tracks, stats) = inflate_core(r, &sk);
+        Finished { sk, cuts, tracks, stats, check_s, build_s: t.elapsed().as_secs_f64() }
+    }
+}
+
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.
-pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
-    let sk = Sketch::new(r);
+pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
     let m = &r.m;
     let dbg = std::env::var("RB_DEBUG_NET").ok();
     let dbg_pt: Option<Pt> = std::env::var("RB_DEBUG_PT").ok().and_then(|x| {
@@ -1540,6 +1562,8 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
         let mut arcs: Vec<Option<Arc>>;
         let mut kept: Vec<Nd>;
         let mut rounds = 0;
+        // ends: every round moves one zone (or a second wrap of one) a step on, none back: in the path's
+        // nodes, then pinned, then lost; a lost one is not taken again
         loop {
             // removing a node may not change the homotopy: the band over the stretch between the
             // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
@@ -1549,9 +1573,6 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             arcs = a;
             kept = k;
             rounds += 1;
-            if rounds > 300 {
-                break;
-            }
             let mut worst: Option<(f64, usize)> = None;
             for (i, &(nd, _, lo, hi)) in cand.iter().enumerate() {
                 if kept.iter().any(|x| x.id == nd.id) || lost.contains(&nd.id) {
@@ -1752,12 +1773,14 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
     // the zones of each wire take those of the others (bodies by their ends): again until they settle
     let n = sk.runs.len();
     let mut res: Vec<_> = (0..n).into_par_iter().map(|bi| build(bi, None, false)).collect();
+    let mut settled = false;
     for pass in 1..=ZONE_PASSES {
         let prev: Vec<Held> = res.iter().map(|x| x.3.clone()).collect();
         let last = pass == ZONE_PASSES;
         res = (0..n).into_par_iter().map(|bi| build(bi, Some(&prev), last)).collect();
         let key = |h: &Held| h.iter().map(|z| z.as_ref().map(|z| (z.0.id, z.0.s.to_bits()))).collect::<Vec<_>>();
         let same = res.iter().zip(&prev).all(|(x, p)| key(&x.3) == key(p));
+        settled = same;
         if same && !last {
             if dbg.is_some() {
                 res = (0..n).into_par_iter().map(|bi| build(bi, Some(&prev), true)).collect();
@@ -1765,7 +1788,7 @@ pub fn inflate_core(r: &Router) -> (Vec<Track>, InflateStats) {
             break;
         }
     }
-    let mut st = InflateStats::default();
+    let mut st = InflateStats { unsettled: !settled, ..Default::default() };
     let mut out = Vec::with_capacity(res.len());
     for (t, o, d, _) in res {
         st.squeezed += o.min(1);

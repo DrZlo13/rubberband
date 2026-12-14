@@ -102,7 +102,10 @@ fn route_with(b: &Board, p: router::Params) -> Routed {
     let m = Arc::new(mesh::build(b, &mesh::MeshOptions::default()).expect("mesh"));
     let mut r = router::Router::new(m.clone(), b, p);
     r.run(&mut |_| {});
-    let (tr, _) = theory::inflate_core(&r);
+    // the router's incremental indexes are those its paths give
+    let drift = r.index_drift();
+    assert!(drift.is_empty(), "{drift:?}");
+    let tr = theory::Finished::new(&r).tracks;
     Routed {
         failed: r.failed.len(),
         arcs: tr.iter().map(|t| t.drawn_arcs().len()).sum(),
@@ -460,7 +463,7 @@ fn warm_start_after_a_flip() {
     assert_eq!(r.warm(&parent), 0);
     r.run(&mut |_| {});
     assert!(r.failed.is_empty());
-    let (tr, _) = theory::inflate_core(&r);
+    let (tr, _) = theory::inflate_core(&r, &theory::Sketch::new(&r));
     assert!(!tr.is_empty() && tr.iter().all(|t| m.layers[t.layer] == "B.Cu"));
 }
 

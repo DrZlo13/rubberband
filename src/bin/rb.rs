@@ -6,7 +6,7 @@
 //!   outdir/placement.json — new positions of moved parts (for kicad/apply_placement.py),
 //!   outdir/board.json — board with the new placement, outdir/route.json — its rough routing.
 
-use rubberband::{board::Board, mesh, place, report, router};
+use rubberband::{board::Board, mesh, place, report, router, theory};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Instant;
@@ -27,14 +27,16 @@ fn main() -> anyhow::Result<()> {
         "route" => {
             let t0 = Instant::now();
             let m = Arc::new(mesh::build(&b, &mopt)?);
+            let mesh_s = t0.elapsed().as_secs_f64();
             let sites = m.kind.iter().filter(|k| **k == mesh::Kind::Site).count();
-            eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {:.2} s",
-                m.xy.len(), sites, m.tris.len(), m.edges.len(), t0.elapsed().as_secs_f64());
+            eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {mesh_s:.2} s",
+                m.xy.len(), sites, m.tris.len(), m.edges.len());
             let p = router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 80.0) as usize, ..Default::default() };
             let mut r = router::Router::new(m.clone(), &b, p);
             eprintln!("nets to route: {}", r.nets.len());
             let t0 = Instant::now();
             r.run(&mut |s| eprintln!("{s}"));
+            let search_s = t0.elapsed().as_secs_f64();
             // RB_CUTDIAG=layer,x,y[,r[,maxlen]]: cuts near the point after negotiation
             if let Ok(d) = std::env::var("RB_CUTDIAG") {
                 let v: Vec<f64> = d.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -50,7 +52,14 @@ fn main() -> anyhow::Result<()> {
                     eprintln!("edgediag v{a} {:?} {:.3?} — v{b} {:?} {:.3?} empty {ea}/{eb} over {over:.3} {:?} vias {:?}/{:?}", r.m.kind[a], r.m.xy[a], r.m.kind[b], r.m.xy[b], nets, r.vias[a], r.vias[b]);
                 }
             }
-            let out = report::route_json(&m, &r, t0.elapsed().as_secs_f64());
+            let f = theory::Finished::new(&r);
+            debug_paths(&r);
+            if std::env::var("RB_DEBUG_BANDS").is_ok() {
+                for (l, p, a, b) in &f.cuts.band_crossings {
+                    eprintln!("band crossing l{l} at {p:.3?}: {} {}", m.net_names[f.sk.net(*a)], m.net_names[f.sk.net(*b)]);
+                }
+            }
+            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: search_s });
             eprintln!("{}", out["stats"]);
             std::fs::write(&args[3], serde_json::to_string(&out)?)?;
         }
@@ -214,7 +223,9 @@ fn main() -> anyhow::Result<()> {
             std::fs::write(format!("{outdir}/board.json"), serde_json::to_string(&raw)?)?;
             let t0 = Instant::now();
             let (m, r) = ev.route(&out.board).ok_or_else(|| anyhow::anyhow!("the best placement does not route"))?;
-            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, t0.elapsed().as_secs_f64()))?)?;
+            let t = report::Times { mesh: 0.0, search: t0.elapsed().as_secs_f64() };
+            let f = theory::Finished::new(&r);
+            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &t))?)?;
         }
         "flip" => {
             // check flipping against KiCad: rb flip board.json out.json REF...
@@ -270,4 +281,23 @@ fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!(usage),
     }
     Ok(())
+}
+
+/// RB_DEBUG_PATHS=net,net and RB_DEBUG_PT=x,y: the path states of those nets near the point.
+fn debug_paths(r: &router::Router) {
+    let (Ok(ns), Ok(pt)) = (std::env::var("RB_DEBUG_PATHS"), std::env::var("RB_DEBUG_PT")) else { return };
+    let m = &r.m;
+    let q: Vec<f64> = pt.split(',').filter_map(|x| x.parse().ok()).collect();
+    for n in ns.split(',') {
+        let Some(net) = m.net_id(n) else { continue };
+        for st in r.paths[net].iter().flatten() {
+            let p = r.pos(st);
+            if (p[0] - q[0]).hypot(p[1] - q[1]) < 0.3 {
+                match *st {
+                    router::S::E { l, e, key, t } => eprintln!("{n} l{l} E e{e} {:?} key {:.12} t{t} at {p:.4?}", m.edges[e as usize], f64::from_bits(key)),
+                    router::S::V { l, v, .. } => eprintln!("{n} l{l} V v{v} at {p:.4?}"),
+                }
+            }
+        }
+    }
 }

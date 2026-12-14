@@ -743,6 +743,11 @@ impl Router {
         self.cut_need = vec![0.0; n];
         self.cut_free = vec![0.0; n];
         self.hist_c = vec![0.0; n];
+        // contents of the empty board (the free room of an empty cut is read by nothing, but a cut emptied
+        // later holds it: the same state either way)
+        for ci in 0..n {
+            self.refresh_cut(ci);
+        }
     }
 
     /// Point on a triangle boundary by coordinate (edge index + fraction).
@@ -2204,6 +2209,9 @@ impl Router {
         }
         if std::env::var("RB_CHECK").is_ok() {
             self.check_paths();
+            for d in self.index_drift().iter().take(20) {
+                eprintln!("check: index drift: {d}");
+            }
         }
         if let Ok(n) = std::env::var("RB_DUMP_NET") {
             self.dump_net(&n);
@@ -2385,6 +2393,61 @@ impl Router {
             k = j;
         }
         None
+    }
+
+    /// The derived indexes (edge crossings, chords, vias, cut contents) rebuilt from the paths alone, and
+    /// where the incremental ones differ: what `commit`, `ripup`, `restore` and the flips must keep equal.
+    pub fn index_drift(&self) -> Vec<String> {
+        let mut f = self.clone();
+        f.crossings.iter_mut().for_each(Vec::clear);
+        f.chords.iter_mut().for_each(Vec::clear);
+        f.vias.iter_mut().for_each(|v| *v = None);
+        let paths = std::mem::take(&mut f.paths);
+        let tris = std::mem::take(&mut f.path_tris);
+        f.paths = vec![Vec::new(); paths.len()];
+        f.path_tris = vec![Vec::new(); tris.len()];
+        for (net, (ps, ts)) in paths.iter().zip(&tris).enumerate() {
+            for (p, t) in ps.iter().zip(ts) {
+                let path: Vec<(S, Option<usize>)> = p.iter().zip(t).map(|(s, t)| (*s, t.map(|t| t as usize))).collect();
+                f.commit(net, &path);
+            }
+        }
+        for ci in 0..f.cut_need.len() {
+            f.refresh_cut(ci);
+        }
+        let mut out = Vec::new();
+        let sorted = |v: &Vec<(f64, u32)>| {
+            let mut v = v.clone();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            v
+        };
+        for i in 0..self.crossings.len() {
+            if sorted(&self.crossings[i]) != sorted(&f.crossings[i]) {
+                out.push(format!("crossings of edge slot {i}: {:?} rebuilt {:?}", self.crossings[i], f.crossings[i]));
+            }
+        }
+        let sorted = |v: &Vec<(u32, f64, f64)>| {
+            let mut v = v.clone();
+            v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)));
+            v
+        };
+        for i in 0..self.chords.len() {
+            let (a, b) = (sorted(&self.chords[i]), sorted(&f.chords[i]));
+            if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.0 != y.0 || !same(x.1, y.1) || !same(x.2, y.2)) {
+                out.push(format!("chords of triangle slot {i}: {a:?} rebuilt {b:?}"));
+            }
+        }
+        for v in 0..self.vias.len() {
+            if self.vias[v] != f.vias[v] {
+                out.push(format!("via at v{v}: {:?} rebuilt {:?}", self.vias[v], f.vias[v]));
+            }
+        }
+        for ci in 0..self.cut_need.len() {
+            if self.cut_nets[ci] != f.cut_nets[ci] || (self.cut_need[ci] - f.cut_need[ci]).abs() > 1e-9 || (self.cut_free[ci] - f.cut_free[ci]).abs() > 1e-9 {
+                out.push(format!("cut {ci}: nets {:?} need {} free {} rebuilt {:?} {} {}", self.cut_nets[ci], self.cut_need[ci], self.cut_free[ci], f.cut_nets[ci], f.cut_need[ci], f.cut_free[ci]));
+            }
+        }
+        out
     }
 
     /// Path consistency check (RB_CHECK): a chord lies in the triangle of both states,

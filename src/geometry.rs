@@ -551,6 +551,8 @@ pub struct InflateStats {
     pub squeezed: usize,
     /// largest space deficit between circles on opposite sides of the corridor, mm
     pub deficit: f64,
+    /// the zone passes ended without the wires' zones settling
+    pub unsettled: bool,
 }
 
 /// Distance from vertex v to the copper edge of a trace of net `net`: a foreign obstacle's clearance (with

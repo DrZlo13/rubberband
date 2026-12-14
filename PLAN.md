@@ -46,24 +46,32 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+1. **Structure** (so that later changes stay local): the topology (paths, vias) written to
+   `route.json` and a command that builds and checks a written topology without the search;
+   `route.json` carries the code version and the effective `RB_*` switches; a termination argument for
+   the zone passes of construction (`ZONE_PASSES`, never short of settling on the full set).
+2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
-   `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
+   `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
+   finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the
+   triangles under it; the oracle's budget an improvement window, not `ORACLE_ROUNDS`; which of the
+   search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
+   whole net.
+5. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
-5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+6. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
@@ -73,11 +81,11 @@ end not counted, Maley pp. 310, 319).
    as the oracle; Luzin–Popov 2013); then a table of variants on the lower hull of (length, vias)
    with restarts from stored ones. Exact two-layer via minimisation on a combined topology (domain
    graph, Polubasov 2001) belongs to item 3.
-6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+8. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
@@ -86,6 +94,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Structure: the route is finished once (`theory::Finished`: sketch, cut test, construction) and the report
+  only writes it, with seconds per stage (`mesh_s`, `check_s`, `build_s`); construction's round limit gone
+  (every round moves one zone a step on: in the path, pinned, lost), unsettled zone passes reported
+  (`build_unsettled`, none on the full set); `Router::index_drift` rebuilds the indexes from the paths
+  and every route test asserts they agree (`RB_CHECK` prints it after straightening); cut contents of
+  the empty board computed at the start, not left zero. Full set unchanged, 4 / 0 / 0 / 0, local 0 / 0 / 0 / 0.
 - Pin neck-down on by default (`Params::pin_neck`; `RB_PIN_NECK=off` turns it off, `=any` goes below the
   board's minimum). Full set 6 / 0 / 0 / 0 -> 4 / 0 / 0 / 0 (ftdi routes every net), local 0 / 0 / 0 / 0.
 - Width rules by courtyard (KiCad's `intersectsCourtyard`) narrow every net of the rule inside the
