@@ -55,39 +55,57 @@ end not counted, Maley pp. 310, 319).
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
-   in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
-   without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
-4. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
    finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the
    triangles under it; the oracle's budget an improvement window, not `ORACLE_ROUNDS`; which of the
    search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
    whole net.
-5. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
+4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
-6. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+   Solder mask: a trace across another net's mask opening (KiCad's solder mask bridge).
+5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-   Vias and length: total vias and length per board in BENCH first; a via priced by the wire's span
-   (now a constant 4 mm) and dearer through a negotiation cycle; a post-pass removing vias by pairs
-   (move the piece between two adjacent vias to one layer, re-lay the wires in the way, the cut test
-   as the oracle; Luzin–Popov 2013); then a table of variants on the lower hull of (length, vias)
-   with restarts from stored ones. Exact two-layer via minimisation on a combined topology (domain
-   graph, Polubasov 2001) belongs to item 3.
-7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+   Vias and length, in order: (a) a perturbed dev run (several runs with small changes that should not
+   matter: via cost and congestion growth by a few per cent), results as median and range, since one
+   run of a negotiation can move by chance (WeaveEngine saw 41 to 52 of 58 for a 4 % change of the via
+   price); (b) vias, copper and detour per board in BENCH (a connection's drawn length against it
+   routed alone on the empty board, and against the straight line; detours gather in a few
+   connections); (c) the via price, compared over the spread: above the cap of the congestion price,
+   so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
+   1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that
+   rises through a negotiation cycle (TopoR); now a constant 4 mm; (d) vias tidied after routing:
+   each connection through vias planned again with none, then one more, up to what it has, compared
+   by the copper it adds with a via at its worth (the track width it bars on every layer, not the
+   negotiation price), the cut test as the oracle; (e) detours undone: the longest first, the wires
+   in its short way lifted, it laid that way, they put back, kept if better; (f) a table of variants
+   on the lower hull of (length, vias) with restarts from stored ones, or settings raced on the cores.
+   Exact two-layer via minimisation on a combined topology (domain graph, Polubasov 2001) belongs to
+   "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
+   (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
+   of one net's copper (acid traps) counted and blunted.
+6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
+7. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+   in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
+   without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
+   Low gain, measured elsewhere (WeaveEngine, design 11): a Euclidean Steiner tree is 0.9–1.8 % shorter
+   than the spanning tree, while drawn copper is 12–46 % over it, which is detours, not the tree's shape.
 8. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
+   WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
+   crkbd, lily58, lumenpnp, fomu, upduino, olimex-poe, KiCad's demos), each judged by KiCad's DRC
+   of the routed board against the same board stripped of its traces (only new errors count).
 
 ## Done
 
