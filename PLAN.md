@@ -57,7 +57,9 @@ end not counted, Maley pp. 310, 319).
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-   Construction under other via prices (`tools/spread.sh` variants, none on the default run): a
+   Spread variants (none on the default run): a short on a local board (`--growth 1.23`), 0.232/0.30
+   on another (same variant), 0.155/0.19 on s10 (NET_1031 by NET_6427, `--via-cost 3.9
+   --growth 1.22`). Construction under other via prices (`tools/spread.sh` variants): a
    channel where the inner wire is slack while the outer wire's zone assumes it pressed (s9
    NET_1056/1059, 0.14 mm); 4 µm on tht_db25.
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
@@ -97,8 +99,7 @@ end not counted, Maley pp. 310, 319).
    number of vias in the search instead of a price ladder; (d2) exact two-layer via minimisation on the
    topology as it is (CVM: layers of the wire pieces between vias chosen afresh, a maximum cut on a
    planar graph, Pinter 1983, Chang–Du), checked by the cut test; it drops vias the topology does not
-   need without copper or a worth; (e) detours undone: the longest first, the wires
-   in its short way lifted, it laid that way, they put back, kept if better; (f) a table of variants
+   need without copper or a worth; (e) detours undone (done, below); (f) a table of variants
    on the lower hull of (length, vias) with restarts from stored ones, or settings raced on the cores.
    Exact two-layer via minimisation on a combined topology (domain graph, Polubasov 2001) belongs to
    "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
@@ -132,6 +133,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Detours undone (`undo_detours`): of the nets longest beyond their way alone on the empty board (30, by
+  more than 1 mm), each laid first with the wires in that way lifted and routed after it; kept when all
+  route, no conflict or unsafe cut is added and their copper (a via at `via_worth`) falls. Spread over
+  every board: copper 39406 → 39302 mm, vias 1080 → 1072. Pin neck-down width less the largest sag of the
+  pads by the pin (rounded corners stick out of their simplified rings up to 0.018 mm, not RING_TOL): a
+  trace 20 µm too wide was squeezed 0.75 µm into a neighbour's clearance on ftdi.
 - Vias tidied after routing (`tidy_vias`): each net through vias routed again at the via price doubled
   one to four times, kept at the price that gains most when it has fewer vias, no new conflict or unsafe
   cut, and the copper it adds under `--via-worth` (8 mm) a via dropped. The passage a via bars (1.6 mm on

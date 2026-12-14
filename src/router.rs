@@ -184,6 +184,11 @@ const HIST_UNIT: f64 = 1.0;
 pub(crate) const CUT_R: f64 = 5.0;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;
+/// `undo_detours` tries the nets longest beyond their way on the empty board, at most this many, longer by
+/// more than `DETOUR_MIN` mm, with at most `DETOUR_LIFT` wires to lift.
+const DETOURS: usize = 30;
+const DETOUR_MIN: f64 = 1.0;
+const DETOUR_LIFT: usize = 12;
 /// `tidy_vias` routes a net again at the via price doubled up to this many times.
 const TIDY_STEPS: u32 = 4;
 
@@ -412,20 +417,22 @@ impl Router {
         // neck-down at pins narrower than the trace (our addition, `Params::pin_neck`): a trace wider
         // than its pad cannot leave a fine-pitch pin within clearance; around such a pad the trace narrows to the
         // pad's narrow side less a margin each side (KiCad-style neck-down without a rule on the board): the
-        // neighbours' rings may sag by RING_TOL and the band takes EPS, so a trace as wide as the pin would fit
-        // with no slack and miss its clearance by microns
+        // neighbours' outlines stick out past their simplified rings by their sag (rounded corners) and the band
+        // takes EPS, so a trace as wide as the pin would fit with no slack and miss its clearance by microns
         // `PinNeck::Any` goes below the board's minimum track width too: it breaks that rule, to be asked for
         // explicitly (what Freerouting does on fine pitch)
         if p.pin_neck != PinNeck::Off {
             let floor = if p.pin_neck == PinNeck::Any { 0.0 } else { b.rules.min_track };
             for pad in &m.pads {
                 let Some(n) = pad.net else { continue };
-                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (crate::mesh::RING_TOL + EPS)).max(floor);
+                let e = width[n];
+                let (x0, y0, x1, y1) = (pad.bbox[0] - e, pad.bbox[1] - e, pad.bbox[2] + e, pad.bbox[3] + e);
+                // the largest sag of the pads the trace passes between (its own and those by it)
+                let sag = m.pads.iter().filter(|q| q.bbox[0] < x1 + q.clearance && q.bbox[2] > x0 - q.clearance && q.bbox[1] < y1 + q.clearance && q.bbox[3] > y0 - q.clearance).map(|q| q.sag).fold(pad.sag, f64::max);
+                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (sag + EPS)).max(floor);
                 if narrow >= width[n] - 1e-9 {
                     continue;
                 }
-                let e = width[n];
-                let (x0, y0, x1, y1) = (pad.bbox[0] - e, pad.bbox[1] - e, pad.bbox[2] + e, pad.bbox[3] + e);
                 let z = neck_zones.len() as u32;
                 neck_zones.push((vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], narrow));
                 net_zones[n].push(z);
@@ -2055,6 +2062,7 @@ impl Router {
         }
         self.straighten(log);
         self.oracle(&mut failed, log);
+        self.undo_detours(&failed, log);
         self.tidy_vias(&failed, log);
         self.drop_crossing(&mut failed, log);
         self.drop_unsafe(&mut failed, log);
@@ -2169,6 +2177,70 @@ impl Router {
             self.restore(snap);
             *failed = f;
         }
+    }
+
+    /// Detours undone: of the nets longest beyond their way on the empty board, each in turn laid that way
+    /// first, the wires in it lifted and routed again after it; kept when nothing fails, no conflict or unsafe
+    /// cut is added, and the copper of them all (a via at `via_worth`) falls.
+    fn undo_detours(&mut self, failed: &HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.need_add > 1e-6).count();
+        let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
+        // each net alone on the empty board: its length and the triangles of its way
+        let mut f = self.clone();
+        for n in 0..f.paths.len() {
+            f.ripup(n);
+        }
+        f.hist_t.iter_mut().for_each(|x| *x = 0.0);
+        f.hist_e.iter_mut().for_each(|x| *x = 0.0);
+        f.hist_c.iter_mut().for_each(|x| *x = 0.0);
+        (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
+        let mut alone: Vec<(f64, Vec<(usize, usize)>)> = vec![(0.0, Vec::new()); self.paths.len()];
+        for &n in &self.nets {
+            if !self.pour[n] && !failed.contains(&n) && f.route_net(n) {
+                let way = f.paths[n].iter().zip(&f.path_tris[n]).flat_map(|(st, ts)| st.iter().zip(ts).filter_map(|(s, t)| t.map(|t| (s.layer(), t as usize)))).collect();
+                alone[n] = (f.net_length(n), way);
+            }
+            f.ripup(n);
+        }
+        drop(f);
+        let vias_of = |r: &Router, n: usize| r.vias.iter().filter(|&&x| x == Some(n as u32)).count();
+        let cost = |r: &Router, ns: &[usize]| ns.iter().map(|&n| r.net_length(n) + r.p.via_worth * vias_of(r, n) as f64).sum::<f64>();
+        let mut nets: Vec<(f64, usize)> = self.nets.iter().copied().filter(|&n| !alone[n].1.is_empty()).map(|n| (self.net_length(n) - alone[n].0, n)).filter(|x| x.0 > DETOUR_MIN).collect();
+        nets.sort_by(|a, b| b.0.total_cmp(&a.0));
+        nets.truncate(DETOURS);
+        let mut c0 = score(&self.conflicts());
+        let mut u0 = unsafe_cuts(self);
+        let (mut kept, mut saved) = (0usize, 0.0f64);
+        for (_, n) in nets {
+            // the wires in its short way
+            let mut lift: Vec<usize> = alone[n].1.iter().flat_map(|&(l, t)| self.chords[self.it(l, t)].iter().map(|c| c.0 as usize)).filter(|&x| x != n && !self.pour[x]).collect();
+            lift.sort_unstable();
+            lift.dedup();
+            if lift.is_empty() || lift.len() > DETOUR_LIFT {
+                continue;
+            }
+            let mut all = vec![n];
+            all.extend(&lift);
+            let before = cost(self, &all);
+            let snap = self.snapshot();
+            for &x in &all {
+                self.ripup(x);
+            }
+            let ok = all.iter().all(|&x| self.route_net(x));
+            let c1 = score(&self.conflicts());
+            let gain = before - cost(self, &all);
+            if ok && gain > 1e-6 && c1.0 <= c0.0 && c1.1 <= c0.1 {
+                let u1 = unsafe_cuts(self);
+                if u1 <= u0 {
+                    (c0, u0) = (c1, u1);
+                    kept += 1;
+                    saved += gain;
+                    continue;
+                }
+            }
+            self.restore(snap);
+        }
+        log(&format!("undo detours: {kept} kept, {saved:.1} mm saved"));
     }
 
     /// Vias tidied after routing: each net through vias routed again among the others at raised via prices,
