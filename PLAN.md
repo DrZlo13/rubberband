@@ -67,6 +67,12 @@ end not counted, Maley pp. 310, 319).
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
+   Vias and length: total vias and length per board in BENCH first; a via priced by the wire's span
+   (now a constant 4 mm) and dearer through a negotiation cycle; a post-pass removing vias by pairs
+   (move the piece between two adjacent vias to one layer, re-lay the wires in the way, the cut test
+   as the oracle; Luzin–Popov 2013); then a table of variants on the lower hull of (length, vias)
+   with restarts from stored ones. Exact two-layer via minimisation on a combined topology (domain
+   graph, Polubasov 2001) belongs to item 3.
 6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
