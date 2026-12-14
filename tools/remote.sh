@@ -52,12 +52,11 @@ done
 check() {
   src=$1; n=$(basename "$src" .json); out=out/remote/${TAG}$n.json
   if [ ! -s "$out" ]; then echo "$n ROUTER FAILED"; return; fi
-  nf=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['stats']['failed']))" "$out")
-  echo "$n failed $nf $(.venv/bin/python tools/clearance.py "$src" "$out")"
+  echo "$n $(python3 tools/route_stats.py "$out") $(.venv/bin/python tools/clearance.py "$src" "$out")"
 }
 export -f check; export TAG
 printf '%s\n' $boards | xargs -P "$(sysctl -n hw.ncpu)" -I{} bash -c 'check {}' | sort > out/remote/${TAG}summary.txt
 sed -E 's/, item pairs [0-9]+//; s/, worst [^,]*//' out/remote/${TAG}summary.txt
-awk '/places/ { for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1) } }
+awk '/places/ { for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1); if ($i == "vias") v += $(i+1); if ($i == "copper") c += $(i+1); if ($i == "drawn") dr += $(i+1); if ($i == "alone") al += $(i+1) } }
   /FAILED/ { bad++ }
-  END { printf "TOTAL failed nets %d places %d deep %d shorts %d%s\n", f, p, d, s, bad ? " BROKEN " bad : "" }' out/remote/${TAG}summary.txt
+  END { printf "TOTAL failed nets %d places %d deep %d shorts %d vias %d copper %.0f mm detour %.3f%s\n", f, p, d, s, v, c, al ? dr / al : 1, bad ? " BROKEN " bad : "" }' out/remote/${TAG}summary.txt

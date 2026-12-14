@@ -201,6 +201,8 @@ pub struct Params {
     pub cap_margin: f64,
     /// neck-down at pins narrower than the trace
     pub pin_neck: PinNeck,
+    /// growth of the prices of a crossing and of an overflow per negotiation round
+    pub growth: f64,
 }
 
 /// Neck-down at fine-pitch pins (our addition): off, down to the board's minimum track width, or below it.
@@ -236,7 +238,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env() }
+        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
     }
 }
 
@@ -245,6 +247,10 @@ impl Default for Params {
 /// than EPS below it (also covers rounding to KiCad nm). Stacks count one band per trace, so a cut or an edge
 /// with n traces needs n * EPS more — the same room in topology and geometry.
 pub const EPS: f64 = 2.5e-4;
+
+/// Starting prices of a crossing and of an overflow in negotiation.
+const P_CROSS: f64 = 4.0;
+const P_OVER: f64 = 2.0;
 
 pub type ChordIdx = HashMap<(usize, usize, usize), Vec<(usize, usize, f64, f64)>>;
 
@@ -478,8 +484,8 @@ impl Router {
             warm_clean: HashSet::default(),
             hist_t: vec![0.0; nl * nt],
             hist_e: vec![0.0; nl * ne],
-            p_cross: 4.0,
-            p_over: 2.0,
+            p_cross: P_CROSS,
+            p_over: P_OVER,
             pour_via_cost,
             failed: HashSet::default(),
             abort_above: None,
@@ -2235,8 +2241,7 @@ impl Router {
     /// phase's or not) and the phase's failed ones; the best state of the phase is kept.
     /// False: aborted (cost bound exceeded).
     fn negotiate(&mut self, phase: &str, nets: &[usize], mut todo: Vec<usize>, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) -> bool {
-        self.p_cross = 4.0;
-        self.p_over = 2.0;
+        (self.p_cross, self.p_over) = (P_CROSS, P_OVER);
         // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
         let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
         for it in 0..self.p.iters {
@@ -2286,8 +2291,8 @@ impl Router {
             for &ci in &c.cuts {
                 self.hist_c[ci] += 1.0;
             }
-            self.p_cross *= 1.2;
-            self.p_over *= 1.2;
+            self.p_cross *= self.p.growth;
+            self.p_over *= self.p.growth;
         }
         if let Some((score, snap, f)) = best {
             log(&format!("{phase}: best state restored (crossings {}, overflow+cuts {})", score.1, score.2));
@@ -2808,6 +2813,27 @@ impl Router {
 
     pub fn net_length(&self, net: usize) -> f64 {
         self.paths[net].iter().flat_map(|st| st.windows(2)).map(|w| dist(self.pos(&w[0]), self.pos(&w[1]))).sum()
+    }
+
+    /// Each net routed alone on the empty board, the length of its taut bands (0 where it does not route):
+    /// what the board's parts cost a net, against which its length among the others is its detour.
+    pub fn alone_lengths(&self) -> Vec<f64> {
+        let mut f = self.clone();
+        for n in 0..f.paths.len() {
+            f.ripup(n);
+        }
+        f.hist_t.iter_mut().for_each(|x| *x = 0.0);
+        f.hist_e.iter_mut().for_each(|x| *x = 0.0);
+        f.hist_c.iter_mut().for_each(|x| *x = 0.0);
+        (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
+        let mut out = vec![0.0; f.paths.len()];
+        for &n in &self.nets {
+            if f.route_net(n) {
+                out[n] = crate::geometry::tan_runs(&f, &crate::geometry::runs(&f)).iter().map(|(t, _)| t.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum();
+            }
+            f.ripup(n);
+        }
+        out
     }
 
     pub fn total_length(&self) -> f64 {

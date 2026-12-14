@@ -50,7 +50,9 @@ end not counted, Maley pp. 310, 319).
    construction (`ZONE_PASSES`, never short of settling on the full set); the theory and geometry read
    the whole `Router` (an explicit problem and topology for them when a second search or editing needs
    it).
-2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+2. **Smaller holes** (take when touching that code): a pinned node kept with a reverse arc (up to
+   `PIN_REV`) is a kink, and two such kinks facing each other came 0.6 µm inside the clearance on s9
+   in the spread's `--growth 1.17` variant (`rb build` of the kept route reproduces it in 14 s); placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
@@ -75,12 +77,7 @@ end not counted, Maley pp. 310, 319).
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-   Vias and length, in order: (a) a perturbed dev run (several runs with small changes that should not
-   matter: via cost and congestion growth by a few per cent), results as median and range, since one
-   run of a negotiation can move by chance (WeaveEngine saw 41 to 52 of 58 for a 4 % change of the via
-   price); (b) vias, copper and detour per board in BENCH (a connection's drawn length against it
-   routed alone on the empty board, and against the straight line; detours gather in a few
-   connections); (c) the via price, compared over the spread: above the cap of the congestion price,
+   Vias and length, in order (the spread and the metrics are done, below): (c) the via price, compared over the spread: above the cap of the congestion price,
    so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
    1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that
    rises through a negotiation cycle (TopoR); now a constant 4 mm; (d) vias tidied after routing:
@@ -121,6 +118,14 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Spread and metrics: `tools/spread.sh` routes the dev set in six variants (via price 3.8 to 4.2,
+  price growth 1.17 to 1.23, `--growth` new) and gives per board and in total the median and range;
+  every route reports vias, copper and its detour (its nets' taut length against each routed alone on
+  the empty board, `Router::alone_lengths`, the ten largest in `detours`), and summaries and BENCH carry
+  vias, copper and detour; `run` in `route.json` holds the search's parameters too. Dev spread at
+  f46adf1: failed 3 (2..4, all astable), places 0 (0..1: the s9 kink above), vias 578 (562..593),
+  detour 1.054 (1.051..1.058), copper 26.7 m; the boards spread little but astable (vias 3..6, detour
+  1.25..1.31) and 5x5_1206_led_matrix (vias 37..48).
 - The topology in `route.json` (`Router::topology`: per net its paths and chord triangles, failed nets,
   mesh size) with how it was made (`run`: code version from `build.rs`, mesh step, `RB_CORE_OFF` and
   `RB_PIN_NECK`); `rb build` lays it on a fresh router (`set_topology`, the same replay as

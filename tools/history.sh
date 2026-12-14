@@ -10,9 +10,9 @@ sum=${1:?summary file}
 label=${2:-}
 local_names=$(for f in out/quick_local.txt out/full_local.txt; do [ -f $f ] && grep -v '^#' $f; done | xargs -n1 basename 2>/dev/null | sed 's/\.json$//')
 tot() {
-  awk '{ for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1) } n++ }
+  awk '{ for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1); if ($i == "vias") v += $(i+1); if ($i == "copper") c += $(i+1); if ($i == "drawn") dr += $(i+1); if ($i == "alone") al += $(i+1) } n++ }
     /FAILED|MISSING/ { bad++ }
-    END { printf "%d boards: failed nets %d, places %d, deep %d, shorts %d%s", n, f, p, d, s, bad ? ", broken " bad : "" }'
+    END { printf "%d boards: failed nets %d, places %d, deep %d, shorts %d, vias %d, copper %.0f mm, detour %.3f%s", n, f, p, d, s, v, c, al ? dr / al : 1, bad ? ", broken " bad : "" }'
 }
 pub=$(while read -r line; do n=$(echo "$line" | awk '{print $1}'); echo "$local_names" | grep -qx "$n" || echo "$line"; done < "$sum" | tot)
 loc=$(while read -r line; do n=$(echo "$line" | awk '{print $1}'); echo "$local_names" | grep -qx "$n" && echo "$line"; done < "$sum" | tot)

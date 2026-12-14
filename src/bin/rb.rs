@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
-//! rb route board.json route.json [--via-cost 4] [--site-step 1.0] [--iters 30]
+//! rb route board.json route.json [--via-cost 4] [--growth 1.2] [--site-step 1.0] [--iters 80]
 //! rb build board.json route.json out.json — copper and cut test of route.json's topology, no search
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
 //!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
             let sites = m.kind.iter().filter(|k| **k == mesh::Kind::Site).count();
             eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {mesh_s:.2} s",
                 m.xy.len(), sites, m.tris.len(), m.edges.len());
-            let p = router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 80.0) as usize, ..Default::default() };
+            let p = router::Params { via_cost: opt("--via-cost", 4.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), ..Default::default() };
             let mut r = router::Router::new(m.clone(), &b, p);
             eprintln!("nets to route: {}", r.nets.len());
             let t0 = Instant::now();
@@ -61,7 +61,10 @@ fn main() -> anyhow::Result<()> {
                     eprintln!("band crossing l{l} at {p:.3?}: {} {}", m.net_names[f.sk.net(*a)], m.net_names[f.sk.net(*b)]);
                 }
             }
-            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: search_s }, report::run_json(mopt.site_step));
+            let t0 = Instant::now();
+            let alone = r.alone_lengths();
+            let t = report::Times { mesh: mesh_s, search: search_s, alone: t0.elapsed().as_secs_f64() };
+            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
             eprintln!("{}", out["stats"]);
             std::fs::write(&args[3], serde_json::to_string(&out)?)?;
         }
@@ -79,11 +82,17 @@ fn main() -> anyhow::Result<()> {
             let t0 = Instant::now();
             let m = Arc::new(mesh::build(&b, &mopt)?);
             let mesh_s = t0.elapsed().as_secs_f64();
-            let mut r = router::Router::new(m.clone(), &b, router::Params::default());
+            // the search's parameters as recorded: not used without a search, written back as they were
+            let d = router::Params::default();
+            let p = router::Params { via_cost: run["via_cost"].as_f64().unwrap_or(d.via_cost), growth: run["growth"].as_f64().unwrap_or(d.growth), iters: run["iters"].as_u64().map_or(d.iters, |x| x as usize), ..d };
+            let mut r = router::Router::new(m.clone(), &b, p);
             r.set_topology(&serde_json::from_value(rt["topology"].clone())?)?;
             let f = theory::Finished::new(&r);
             debug_paths(&r);
-            let out = report::route_json(&m, &r, &f, &report::Times { mesh: mesh_s, search: 0.0 }, report::run_json(mopt.site_step));
+            let t0 = Instant::now();
+            let alone = r.alone_lengths();
+            let t = report::Times { mesh: mesh_s, search: 0.0, alone: t0.elapsed().as_secs_f64() };
+            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
             eprintln!("{}", out["stats"]);
             std::fs::write(&args[4], serde_json::to_string(&out)?)?;
         }
@@ -247,9 +256,12 @@ fn main() -> anyhow::Result<()> {
             std::fs::write(format!("{outdir}/board.json"), serde_json::to_string(&raw)?)?;
             let t0 = Instant::now();
             let (m, r) = ev.route(&out.board).ok_or_else(|| anyhow::anyhow!("the best placement does not route"))?;
-            let t = report::Times { mesh: 0.0, search: t0.elapsed().as_secs_f64() };
+            let search = t0.elapsed().as_secs_f64();
             let f = theory::Finished::new(&r);
-            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &t, report::run_json(site_step)))?)?;
+            let t0 = Instant::now();
+            let alone = r.alone_lengths();
+            let t = report::Times { mesh: 0.0, search, alone: t0.elapsed().as_secs_f64() };
+            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &alone, &t, report::run_json(site_step, &r.p)))?)?;
         }
         "flip" => {
             // check flipping against KiCad: rb flip board.json out.json REF...
