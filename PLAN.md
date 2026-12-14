@@ -47,28 +47,14 @@ end not counted, Maley pp. 310, 319).
 ## Open, in order
 
 1. **Neck-down at fine-pitch pins under the core** (`RB_PIN_NECK`, wanted on ftdi). Full run with it
-   (ba8a457): public 6 / 4 / 0 / 0 (ftdi routes every net; four places of 1-6 um where a 0.3 mm wire leaves
-   a 0.3 mm pin with exactly the clearance to its neighbours, so the band's EPS has no room), local
-   0 / 1 / 2 / 2 (one board: a wire's fixed end on its own via faces the foreign via 1 mm off that the
-   wire wraps, so the path would sweep more than half a turn round it from the end; the node is dropped
-   as unwrapped and the wire runs through the via). To look at: the end's place by the side the band
-   wraps its first corner; exact fits against the EPS band. Tried and dropped: a body zone only where the
-   other wire crosses the half-cut out of its own end copper (ftdi 4 -> 3 places, s8 0 -> 3); the end
-   aimed at the tangent point of its first foreign corner, by its clearance, on the band's side (the local
-   short goes, a place of 0.203 of 0.30 mm stays where a via's zone at the narrow width and a pad's at the
-   full width are not neighbours on the path; on the dev set other wires then ran through the vias their
-   neighbours end on: s9 26 shorts, two small boards 2 each; the terminal's zone covers the end's disk,
-   not the via's copper the end moved away from). Merged from branch `terminal-via` (74d58d3): an end whose disk lies
-   in its via's copper is that via, in the construction and in the cut test, and the end is aimed past
-   its first foreign corner on the band's side. Full run 6 / 0 / 0 / 0 (astable 6 -> 4), local 0 / 0 / 0 /
-   0; with `RB_PIN_NECK` 4 / 4 / 0 / 0, local 0 / 1 / 2 / 2: the local short now comes from a via's zone at
-   the narrow width and a pad's at the full width on the two sides of the wire with another zone between
-   them on the path, so the two are never shrunk against each other (shrinking every opposite pair, not
-   only neighbours, made that board 5 places, 9 shorts; only pairs with zones of one side between them on
-   the path, 5 / 9 there and s9 6 shorts). The ftdi places are fits with no slack at all: a 0.3 mm wire
-   necked to its 0.3 mm pin leaves exactly the 0.2 mm clearance to both neighbours, and the zones of the
-   neighbours' rounded corners carry the ring's sag (up to 9 um, simplified at 0.01 mm) and the band EPS;
-   a neck to the pad's width cannot hold there, only one with room to spare.
+   (a46b83a): public 4 / 0 / 0 / 0 (ftdi routes every net, clean), local 0 / 1 / 2 / 2. Left: on one local
+   board a via's zone (the wire narrowed there) and a pad corner's (full width) on the two sides of the
+   wire overlap, with another zone between them on the path, so they are never shrunk against each other
+   as neighbours are; the cut test, narrowing at either end of the cut, passes it. Tried and dropped:
+   shrinking every opposite pair (that board 5 places, 9 shorts); pairs with zones of one side between
+   them (5 / 9 there, s9 6 shorts); pairs the path's tangents run between (s9 clean, that board 5 / 7, the
+   wire runs away round other pads); a body zone only where the other wire crosses the half-cut out of
+   its own end copper (ftdi 4 -> 3 places, s8 0 -> 3).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
@@ -97,6 +83,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Pin neck-down to the pin's width less a margin each side (the rings' sag, `RING_TOL`, and the band EPS):
+  at the pin's own width a 0.3 mm wire on a 0.3 mm pin at 0.5 mm pitch had exactly its clearance to both
+  neighbours, and their rounded corners' sag cost 1-6 um. With `RB_PIN_NECK`: public 4 / 4 / 0 / 0 ->
+  4 / 0 / 0 / 0 (ftdi clean, every net routed). Before: terminals in a via's copper are that via (in the
+  construction and the cut test) and ends are aimed past their first foreign corner on the band's side
+  (branch `terminal-via`): full set 8 / 0 / 0 / 0 -> 6 / 0 / 0 / 0.
 - Wire ends on copper as thin as the wire: only the copper's middle line holds the whole wire, and the
   end was sought on the way from the exit to the pad's centre, which meets that line only at the centre;
   the wire then ran to the centre between the neighbouring pins. The end is now the deep point nearest the
