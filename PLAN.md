@@ -61,7 +61,9 @@ end not counted, Maley pp. 310, 319).
    finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the
    triangles under it; the oracle's budget an improvement window, not `ORACLE_ROUNDS`; which of the
    search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
-   whole net.
+   whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
+   search's state is already slots on edges and chords in triangles; only the price of a crossing is
+   soft): first for astable's 4.
 4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
@@ -95,6 +97,12 @@ end not counted, Maley pp. 310, 319).
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
+   First a mutable mesh, on a branch: a point inserted in a triangle's middle cell (the part no wire
+   cuts off, so no wire's relation to another changes) and edge flips that keep the topology (wires
+   keep the quadrilateral's outer edges; the order on the new diagonal follows from the corners they
+   cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
+   `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
+   fixed grid of via sites.
 7. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
@@ -105,7 +113,8 @@ end not counted, Maley pp. 310, 319).
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
    WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
    crkbd, lily58, lumenpnp, fomu, upduino, olimex-poe, KiCad's demos), each judged by KiCad's DRC
-   of the routed board against the same board stripped of its traces (only new errors count).
+   of the routed board against the same board stripped of its traces (only new errors count: real
+   boards fail KiCad's DRC before any routing); our own checks (cut test, clearance) stay as they are.
 
 ## Done
 
