@@ -6,22 +6,31 @@
 # growth of the congestion prices by a few per cent, then per board and in total the median and the range of
 # failed nets, violations (places), vias, copper and detour.
 #   BIN=path_to_rb TAG=prefix tools/spread.sh [board.json ...]
-# Output: out/quick/<TAG>s<i>_*, the table on stdout and in out/quick/<TAG>spread.txt.
+#   REMOTE=user@host TAG=prefix ENVS='RB_X=1' tools/spread.sh [board.json ...]  (the working tree, all
+#   variants at once there, every board by default; minutes instead of an hour)
+# Output: out/quick/<TAG>s<i>_* (out/remote/ with REMOTE), the table on stdout and in <TAG>spread.txt there.
 cd "$(dirname "$0")/.."
 TAG=${TAG:-}
 VARIANTS=("" "--via-cost 3.8" "--via-cost 4.2" "--growth 1.17" "--growth 1.23" "--via-cost 3.9 --growth 1.22")
-for i in "${!VARIANTS[@]}"; do
-  echo "variant $i: ${VARIANTS[$i]:-default}" >&2
-  SET=${SET:-dev} TAG="${TAG}s${i}_" ARGS="${VARIANTS[$i]}" tools/quick.sh "$@" > /dev/null
-done
-python3 - "$TAG" "${#VARIANTS[@]}" <<'PY' | tee "out/quick/${TAG}spread.txt"
+if [ -n "${REMOTE:-}" ]; then
+  # all variants at once on the remote machine (tools/remote.sh: by default every board)
+  dir=out/remote
+  VARIANTS="$(IFS=';'; echo "${VARIANTS[*]}")" tools/remote.sh "$@" >&2
+else
+  dir=out/quick
+  for i in "${!VARIANTS[@]}"; do
+    echo "variant $i: ${VARIANTS[$i]:-default}" >&2
+    SET=${SET:-dev} TAG="${TAG}s${i}_" ARGS="${VARIANTS[$i]}" tools/quick.sh "$@" > /dev/null
+  done
+fi
+python3 - "$dir/$TAG" "${#VARIANTS[@]}" <<'PY' | tee "$dir/${TAG}spread.txt"
 import statistics, sys
 tag, n = sys.argv[1], int(sys.argv[2])
 keys = ['failed', 'places', 'vias', 'copper', 'drawn', 'alone']
 runs = []
 for i in range(n):
     boards = {}
-    for line in open(f'out/quick/{tag}s{i}_summary.txt'):
+    for line in open(f'{tag}s{i}_summary.txt'):
         t = line.replace(',', ' ').split()
         v = {k: float(t[t.index(k) + 1]) for k in keys if k in t}
         if len(v) == len(keys):

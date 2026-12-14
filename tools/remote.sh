@@ -4,7 +4,7 @@
 # The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
 # working tree and the exported boards, builds there, routes every board in parallel, fetches the
 # routes and checks them here (tools/clearance.py).
-#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' tools/remote.sh [board.json ...]
+#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' tools/remote.sh [board.json ...]
 # Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, and local
 # boards from out/quick_local.txt and out/full_local.txt. Boards must be exported already
 # (tools/cy_all.sh, tools/bench.sh). Results: out/remote/.
@@ -37,25 +37,43 @@ $SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf
 # environment for the router (ENVS: space-separated NAME=value)
 penv=""
 for kv in ${ENVS:-}; do penv="$penv\$env:${kv%%=*} = '${kv#*=}'; "; done
-echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}"
+# variants (VARIANTS: router arguments per variant, ';'-separated; one run of each): routed all at once
+IFS=';' read -r -a vars <<< "${VARIANTS:-}"
+[ ${#vars[@]} -eq 0 ] && vars=("")
+nv=${#vars[@]}
+pscmd=""
+for i in "${!vars[@]}"; do
+  extra=""; for a in ${vars[$i]}; do extra="$extra, '$a'"; done
+  pscmd="$pscmd New-Item -ItemType Directory -Force out\\v$i | Out-Null; \$ps += Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList (@('route', \$_.FullName, ('out\\v$i\\' + \$_.Name)$extra)) -RedirectStandardError ('out\\v$i\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\v$i\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru };"
+done
+echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}${VARIANTS:+ in $nv variants}"
 start=$(date +%s)
-$SSH "cd $DIR; $penv\$ps = Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList 'route', \$_.FullName, ('out\\' + \$_.Name) -RedirectStandardError ('out\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru }; \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
+$SSH "cd $DIR; $penv\$ps = @();$pscmd \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
 echo "routed in $(( $(date +%s) - start )) s"
 rm -rf out/remote; mkdir -p out/remote
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
 tar -xzf "$tmp/out.tgz" -C "$tmp"
-for b in $boards; do
-  n=$(basename "$b" .json)
-  [ -f "$tmp/out/$n.json" ] && cp "$tmp/out/$n.json" "out/remote/${TAG}$n.json"
-  [ -f "$tmp/out/$n.log" ] && cp "$tmp/out/$n.log" "out/remote/${TAG}$n.log"
+# one variant: out/remote/<TAG><board>; several: out/remote/<TAG>s<i>_<board>
+pre() { if [ "$nv" -gt 1 ]; then echo "${TAG}s$1_"; else echo "$TAG"; fi; }
+for i in $(seq 0 $((nv - 1))); do
+  p=$(pre $i)
+  for b in $boards; do
+    n=$(basename "$b" .json)
+    [ -f "$tmp/out/v$i/$n.json" ] && cp "$tmp/out/v$i/$n.json" "out/remote/$p$n.json"
+    [ -f "$tmp/out/v$i/$n.log" ] && cp "$tmp/out/v$i/$n.log" "out/remote/$p$n.log"
+  done
 done
 check() {
-  src=$1; n=$(basename "$src" .json); out=out/remote/${TAG}$n.json
+  src=$1; p=$2; n=$(basename "$src" .json); out=out/remote/$p$n.json
   if [ ! -s "$out" ]; then echo "$n ROUTER FAILED"; return; fi
   echo "$n $(python3 tools/route_stats.py "$out") $(.venv/bin/python tools/clearance.py "$src" "$out")"
 }
-export -f check; export TAG
-printf '%s\n' $boards | xargs -P "$(sysctl -n hw.ncpu)" -I{} bash -c 'check {}' | sort > out/remote/${TAG}summary.txt
+export -f check
+for i in $(seq 0 $((nv - 1))); do
+  p=$(pre $i)
+  printf '%s\n' $boards | xargs -P "$(sysctl -n hw.ncpu)" -I{} bash -c "check {} $p" | sort > out/remote/${p}summary.txt
+done
+[ "$nv" -gt 1 ] && exit 0
 sed -E 's/, item pairs [0-9]+//; s/, worst [^,]*//' out/remote/${TAG}summary.txt
 awk '/places/ { for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1); if ($i == "vias") v += $(i+1); if ($i == "copper") c += $(i+1); if ($i == "drawn") dr += $(i+1); if ($i == "alone") al += $(i+1) } }
   /FAILED/ { bad++ }
