@@ -57,15 +57,21 @@ end not counted, Maley pp. 310, 319).
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against.
-4. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
+   KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
+   `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
+   ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
+   Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
+   after a first run (locked parts are already honoured).
+5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
-5. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-6. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+7. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
 
