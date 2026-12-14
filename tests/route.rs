@@ -95,8 +95,12 @@ struct Routed {
 }
 
 fn route(b: &Board) -> Routed {
+    route_with(b, router::Params::default())
+}
+
+fn route_with(b: &Board, p: router::Params) -> Routed {
     let m = Arc::new(mesh::build(b, &mesh::MeshOptions::default()).expect("mesh"));
-    let mut r = router::Router::new(m.clone(), b, router::Params::default());
+    let mut r = router::Router::new(m.clone(), b, p);
     r.run(&mut |_| {});
     let (tr, _) = theory::inflate_core(&r);
     Routed {
@@ -594,9 +598,9 @@ fn neck_down_inside_a_courtyard() {
         load(v)
     };
     let b = mk(false);
-    assert_eq!(route(&b).failed, 1);
+    assert_eq!(route_with(&b, router::Params { pin_neck: router::PinNeck::Off, ..Default::default() }).failed, 1);
     let b = mk(true);
-    let r = route(&b);
+    let r = route_with(&b, router::Params { pin_neck: router::PinNeck::Off, ..Default::default() });
     assert_eq!(r.failed, 0);
     clean(&b, &r);
     let w: Vec<f64> = r.tracks.iter().filter(|t| t.0 == "A").map(|t| t.2).collect();

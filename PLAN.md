@@ -7,10 +7,10 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run 32f0c1e (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 6
+Full run 32f0c1e with pin neck-down (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 4
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 4, ftdi 2; ftdi's two route
-with `RB_PIN_NECK`: then 4 / 0 / 0 / 0, local 0 / 0 / 0 / 0). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
+left crossing or across unsafe cuts are dropped rather than shorted (astable 4; pin neck-down on by default since
+32f0c1e, without it ftdi drops 2). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
 ## How it is built
@@ -34,7 +34,7 @@ construction).
 2. **Additions**, each with its model and a switch (`RB_CORE_OFF=share,own,neck`): spacing per pair of
    rules; wire ends anywhere in their own copper; neck-down (two widths along a wire); same-net pieces
    sharing copper; pours. Full set (c746fd4), all on 106/19/10: share off 112/26/14, own off 216/94/53,
-   neck off 123/42/26: each pays for itself. `RB_PIN_NECK` (off by default): neck-down to the pad's
+   neck off 123/42/26: each pays for itself. `RB_PIN_NECK` (on by default, `=off` to turn off): neck-down to the pad's
    width at fine-pitch pins, `=any` below the board minimum as Freerouting does.
 3. **Search** (`src/router.rs`, not in the theory): mesh with via sites by the board's rules
    (`src/mesh.rs`), PathFinder negotiation, straightening, the core's cut test as the oracle

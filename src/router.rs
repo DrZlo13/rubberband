@@ -199,6 +199,27 @@ pub struct Params {
     /// edge capacity margin, mm: traces need this much more room (for placement evaluation —
     /// the per-edge capacity model is optimistic near dense packages)
     pub cap_margin: f64,
+    /// neck-down at pins narrower than the trace
+    pub pin_neck: PinNeck,
+}
+
+/// Neck-down at fine-pitch pins (our addition): off, down to the board's minimum track width, or below it.
+/// The default is `RB_PIN_NECK` (`off`, `any`), else down to the minimum.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PinNeck {
+    Off,
+    Min,
+    Any,
+}
+
+impl PinNeck {
+    fn from_env() -> PinNeck {
+        match std::env::var("RB_PIN_NECK").as_deref() {
+            Ok("off") => PinNeck::Off,
+            Ok("any") => PinNeck::Any,
+            _ => PinNeck::Min,
+        }
+    }
 }
 
 /// Routing state for returning to the best negotiation iteration
@@ -215,7 +236,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0 }
+        Params { via_cost: 4.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env() }
     }
 }
 
@@ -365,15 +386,15 @@ impl Router {
                 }
             }
         }
-        // neck-down at pins narrower than the trace (RB_PIN_NECK, our addition, off by default): a trace wider
+        // neck-down at pins narrower than the trace (our addition, `Params::pin_neck`): a trace wider
         // than its pad cannot leave a fine-pitch pin within clearance; around such a pad the trace narrows to the
         // pad's narrow side less a margin each side (KiCad-style neck-down without a rule on the board): the
         // neighbours' rings may sag by RING_TOL and the band takes EPS, so a trace as wide as the pin would fit
         // with no slack and miss its clearance by microns
-        // RB_PIN_NECK=any goes below the board's minimum track width too: it breaks that rule, to be asked for
+        // `PinNeck::Any` goes below the board's minimum track width too: it breaks that rule, to be asked for
         // explicitly (what Freerouting does on fine pitch)
-        if let Ok(mode) = std::env::var("RB_PIN_NECK") {
-            let floor = if mode == "any" { 0.0 } else { b.rules.min_track };
+        if p.pin_neck != PinNeck::Off {
+            let floor = if p.pin_neck == PinNeck::Any { 0.0 } else { b.rules.min_track };
             for pad in &m.pads {
                 let Some(n) = pad.net else { continue };
                 let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (crate::mesh::RING_TOL + EPS)).max(floor);
