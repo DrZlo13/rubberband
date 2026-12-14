@@ -83,7 +83,11 @@ end not counted, Maley pp. 310, 319).
    Vias and length, in order (the spread and the metrics are done, below): (c) the via price, compared over the spread: above the cap of the congestion price,
    so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
    1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that
-   rises through a negotiation cycle (TopoR); now a constant 4 mm; (d) vias tidied after routing:
+   rises through a negotiation cycle (TopoR); now a constant 4 mm. Measured and dropped: a price
+   proportional to the span of the net's pads (4 mm at 16 mm) gives a fifth fewer vias on the dev set
+   (s9, s2) but a sixth more on the local boards with detour 1.10 → 1.15 (spread of both); long nets
+   kept on one layer push short ones across, so even a price never under 4 mm moves the vias onto
+   short nets rather than removing them. A rising price had 3–4 times the violations. (d) vias tidied after routing:
    each connection through vias planned again with none, then one more, up to what it has, compared
    by the copper it adds with a via at its worth (the track width it bars on every layer, not the
    negotiation price), the cut test as the oracle; (e) detours undone: the longest first, the wires
