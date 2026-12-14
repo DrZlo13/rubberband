@@ -31,12 +31,12 @@ construction).
    (`geometry::tan_runs`), the full critical-cut test (`check`: `unsafe_cuts`, `band_crossings`),
    construction by forbidden zones with sliding ends (`inflate_core`). Euclidean metric, arcs inscribed
    with the EPS band.
-1. **Additions**, each with its model and a switch (`RB_CORE_OFF=share,own,neck`): spacing per pair of
+2. **Additions**, each with its model and a switch (`RB_CORE_OFF=share,own,neck`): spacing per pair of
    rules; wire ends anywhere in their own copper; neck-down (two widths along a wire); same-net pieces
    sharing copper; pours. Full set (c746fd4), all on 106/19/10: share off 112/26/14, own off 216/94/53,
    neck off 123/42/26: each pays for itself. `RB_PIN_NECK` (off by default): neck-down to the pad's
    width at fine-pitch pins, `=any` below the board minimum as Freerouting does.
-2. **Search** (`src/router.rs`, not in the theory): mesh with via sites by the board's rules
+3. **Search** (`src/router.rs`, not in the theory): mesh with via sites by the board's rules
    (`src/mesh.rs`), PathFinder negotiation, straightening, the core's cut test as the oracle
    (`ORACLE_ROUNDS`); nets still crossing afterwards are ripped up and reported failed.
 
@@ -46,12 +46,12 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
-3. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+2. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
