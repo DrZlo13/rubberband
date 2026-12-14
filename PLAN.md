@@ -101,8 +101,9 @@ end not counted, Maley pp. 310, 319).
    number of vias in the search instead of a price ladder; (d2) exact two-layer via minimisation on the
    topology as it is (CVM: layers of the wire pieces between vias chosen afresh, a maximum cut on a
    planar graph, Pinter 1983, Chang–Du), checked by the cut test; it drops vias the topology does not
-   need without copper or a worth; (e) detours undone (done, below); (f) a table of variants
-   on the lower hull of (length, vias) with restarts from stored ones, or settings raced on the cores.
+   need without copper or a worth; (e) detours undone (done, below); (f) settings raced
+   (done, below), left: a table of variants on the lower hull of (length, vias) with restarts from
+   stored ones.
    Exact two-layer via minimisation on a combined topology (domain graph, Polubasov 2001) belongs to
    "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
@@ -135,6 +136,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
+  variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
+  fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
+  copper with a via at its worth. Full run at 6: vias 1064 → 1040, copper 39295 → 39099 mm, places 0.
+  The race does not see a construction hole (no measure of it in the router).
 - Lassos counted as crossings: a wire out of its via and back round it with another net's wire in the gap
   is no crossing on the mesh, but its band starts at that vertex and cannot hold the other wire inside its
   wrap, so the bands crossed (a short on a local board in a spread variant). Counted at that edge's

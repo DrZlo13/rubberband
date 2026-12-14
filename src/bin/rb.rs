@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
-//! rb route board.json route.json [--via-cost 4] [--via-worth 8] [--growth 1.2] [--site-step 1.0] [--iters 80]
+//! rb route board.json route.json [--via-cost 4] [--via-worth 8] [--growth 1.2] [--site-step 1.0] [--iters 80] [--race 1]
+//!   --race N: N variants of the via price and the price growth routed at once, the best kept
 //! rb build board.json route.json out.json — copper and cut test of route.json's topology, no search
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
 //!          [--patience 6] [--seed 1] [--iters 20] [--via-cost 4]
@@ -34,10 +35,43 @@ fn main() -> anyhow::Result<()> {
             eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {mesh_s:.2} s",
                 m.xy.len(), sites, m.tris.len(), m.edges.len());
             let p = router::Params { via_cost: opt("--via-cost", 4.0), via_worth: opt("--via-worth", 8.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), ..Default::default() };
-            let mut r = router::Router::new(m.clone(), &b, p);
-            eprintln!("nets to route: {}", r.nets.len());
+            // variants of the race: the via price and the growth of the congestion prices a few per cent off
+            const RACE: [(f64, f64); 6] = [(1.0, 1.0), (0.95, 1.0), (1.05, 1.0), (1.0, 0.975), (1.0, 1.025), (0.975, 1.017)];
+            let n = (opt("--race", 1.0) as usize).clamp(1, RACE.len());
             let t0 = Instant::now();
-            r.run(&mut |s| eprintln!("{s}"));
+            let raced: Vec<(router::Router, theory::Finished)> = {
+                use rayon::prelude::*;
+                RACE[..n]
+                    .par_iter()
+                    .enumerate()
+                    .map(|(k, &(fv, fg))| {
+                        let mut r = router::Router::new(m.clone(), &b, router::Params { via_cost: p.via_cost * fv, growth: p.growth * fg, ..p.clone() });
+                        if k == 0 {
+                            eprintln!("nets to route: {}", r.nets.len());
+                        }
+                        let tag = if n > 1 { format!("[{k}] ") } else { String::new() };
+                        r.run(&mut |s| eprintln!("{tag}{s}"));
+                        let f = theory::Finished::new(&r);
+                        (r, f)
+                    })
+                    .collect()
+            };
+            // the best: fewest failed nets, then band crossings, unsafe cuts (with our additions), misfits of the construction, then
+            // copper with a via at its worth
+            let key = |(r, f): &(router::Router, theory::Finished)| {
+                let vias = r.vias.iter().flatten().count() as f64;
+                (r.failed.len(), f.cuts.band_crossings.len(), f.cuts.bad_add, f.stats.squeezed, r.total_length() + r.p.via_worth * vias)
+            };
+            let best = (0..raced.len()).min_by(|&a, &b| {
+                let (x, y) = (key(&raced[a]), key(&raced[b]));
+                (x.0, x.1, x.2, x.3).cmp(&(y.0, y.1, y.2, y.3)).then(x.4.total_cmp(&y.4))
+            }).unwrap();
+            if n > 1 {
+                for (k, x) in raced.iter().enumerate() {
+                    eprintln!("race [{k}] {:?}{}", key(x), if k == best { " kept" } else { "" });
+                }
+            }
+            let (r, f) = raced.into_iter().nth(best).unwrap();
             let search_s = t0.elapsed().as_secs_f64();
             // RB_CUTDIAG=layer,x,y[,r[,maxlen]]: cuts near the point after negotiation
             if let Ok(d) = std::env::var("RB_CUTDIAG") {
@@ -54,7 +88,6 @@ fn main() -> anyhow::Result<()> {
                     eprintln!("edgediag v{a} {:?} {:.3?} — v{b} {:?} {:.3?} empty {ea}/{eb} over {over:.3} {:?} vias {:?}/{:?}", r.m.kind[a], r.m.xy[a], r.m.kind[b], r.m.xy[b], nets, r.vias[a], r.vias[b]);
                 }
             }
-            let f = theory::Finished::new(&r);
             debug_paths(&r);
             if std::env::var("RB_DEBUG_BANDS").is_ok() {
                 for (l, p, a, b) in &f.cuts.band_crossings {
