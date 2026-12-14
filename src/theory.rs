@@ -503,9 +503,9 @@ impl Sketch {
         out
     }
 
-    /// Bands crossing the open segment a-b of layer l, in order from a: (distance from a, band). Band
-    /// `skip` is left out.
-    fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<usize>) -> Vec<(f64, usize)> {
+    /// Bands crossing the open segment a-b of layer l, in order from a: (distance from a, band). Segment
+    /// `skip` (band, index in its clipped polyline) is left out.
+    fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<(usize, u32)>) -> Vec<(f64, usize)> {
         let mut segs: Vec<(u32, u32)> = Vec::new();
         cells(a, b, |c| {
             if let Some(v) = self.grid[l].get(&c) {
@@ -518,7 +518,7 @@ impl Sketch {
         let mut out: Vec<(f64, usize)> = Vec::new();
         for (bi, k) in segs {
             let bi = bi as usize;
-            if Some(bi) == skip {
+            if skip == Some((bi, k)) {
                 continue;
             }
             let pl = &self.bands[bi].clip;
@@ -1119,8 +1119,13 @@ fn hull_pen(a: Pt, ra: f64, b: Pt, rb: f64, p: Pt, q: Pt) -> (f64, f64) {
 }
 
 fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> f64 {
+    parts_over(a, b, bpts, lo, hi).into_iter().map(|(p, q)| crate::geometry::seg_dist(c, p, q)).fold(f64::INFINITY, f64::min)
+}
+
+/// The parts of the segment a-b whose points lie nearest the stretch [lo, hi] of the band `bpts`.
+fn parts_over(a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> Vec<(Pt, Pt)> {
     if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
-        return crate::geometry::seg_dist(c, a, b);
+        return vec![(a, b)];
     }
     let at = |t: f64| crate::geom::lerp(a, b, t);
     let inr = |t: f64| {
@@ -1141,7 +1146,7 @@ fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> f64 {
     };
     const K: usize = 16;
     let ins: Vec<bool> = (0..=K).map(|k| inr(k as f64 / K as f64)).collect();
-    let mut best = f64::INFINITY;
+    let mut out = Vec::new();
     for k in 0..K {
         let (t0, t1) = (k as f64 / K as f64, (k + 1) as f64 / K as f64);
         let (s, e) = match (ins[k], ins[k + 1]) {
@@ -1150,9 +1155,9 @@ fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64) -> f64 {
             (false, true) => (edge(t1, t0), t1),
             (false, false) => continue,
         };
-        best = best.min(crate::geometry::seg_dist(c, at(s), at(e)));
+        out.push((at(s), at(e)));
     }
-    best
+    out
 }
 
 /// Whether the band over the stretch [ra, rb] (places along `bpts`, whose length is `total`) and the path
@@ -1248,9 +1253,9 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 /// the half-cut sweeps over a corner or an end of a wire. A zone is a disk, its radius the need along its
 /// half-cut; one half-cut for the whole stretch would hold that need all round c, where a wire turning on an end
 /// near c (and the wires ending inside its turn) lies across one half-cut and not beside it. A half-cut through a
-/// pad (`pads` not skipped) keeps the passage's; `skip`: a wire not counted; `at_c`:
+/// pad (`pads` not skipped) keeps the passage's; `skip`: a wire's segment not counted (its end at c); `at_c`:
 /// the vertices of c's own copper (a wire turning on one stays round c).
-fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<usize>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> (Vec<(Vec<u32>, f64, f64, f64)>, Vec<u32>) {
+fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> (Vec<(Vec<u32>, f64, f64, f64)>, Vec<u32>) {
     let across = |p: Pt| -> Vec<u32> { sk.crossings(l, c, p, skip).into_iter().filter(|x| x.0 < dist(c, p) - 1e-9).map(|x| x.1 as u32).collect() };
     let near = across(ps.q);
     if near.is_empty() {
@@ -1508,7 +1513,9 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         continue;
                     }
                     let at_c = |v: usize| v == t.v || matches!(m.kind[t.v], Kind::Pad | Kind::Center) && matches!(m.kind[v], Kind::Pad | Kind::Center) && m.group_on(v, l) == m.group_on(t.v, l);
-                    let (parts, all) = pieces(&sk, r, l, c, bpts, &ps, Some(t.band), &skip, &at_c);
+                    // the terminal's own wire leaves c by its end segment; its other passes by c lie across like any wire
+                    let end_seg = if sk.ends[t.band][0] == Some(ti) { 0 } else { sk.bands[t.band].clip.len().saturating_sub(2) as u32 };
+                    let (parts, all) = pieces(&sk, r, l, c, bpts, &ps, Some((t.band, end_seg)), &skip, &at_c);
                     for (crossed, lo, hi, along) in parts {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                         // a terminal of this net is this wire's copper, unless other wires run between
@@ -1566,8 +1573,10 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let need = rb + t.w / 2.0 + r.cw(l, t.net, net) + wa / 2.0;
                 for (pi, ps) in passages(f, bpts).into_iter().enumerate() {
                     let Passage { d, q, k, along, lo, hi } = ps;
-                    // only where t's wire runs between the feature and this one
-                    if d > REACH || d <= rb || !body.windows(2).any(|w| crate::geom::segs_cross(f, q, w[0], w[1])) {
+                    // only where t's wire runs between the feature and this one (this one outside its wrap, by `tin`:
+                    // the half-cut taken past the wrap where this hairline passes inside its radius)
+                    let qq = if d > rb { q } else { [f[0] + (q[0] - f[0]) / d * (rb + 0.01), f[1] + (q[1] - f[1]) / d * (rb + 0.01)] };
+                    if d > REACH || !body.windows(2).any(|w| crate::geom::segs_cross(f, qq, w[0], w[1])) {
                         continue;
                     }
                     let (a, b) = (bpts[k], bpts[k + 1]);
@@ -1719,7 +1728,8 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let pen = if dmin < rr - 1e-4 {
                     rr - dmin
                 } else if !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
-                    rr + dmin
+                    // the distance of that part of the path, wherever along the band its points lie nearest
+                    rr + over.iter().map(|&j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1])).fold(f64::INFINITY, f64::min)
                 } else {
                     0.0
                 };
@@ -1757,16 +1767,21 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         if !on {
                             continue;
                         }
-                        let (p, q) = (path[k], path[k + 1]);
-                        if crate::geom::seg_seg_dist(p, q, za.c, zb.c) >= ra.max(rb) {
+                        // only its parts over the stretch the wall's zones own, as for a zone by itself
+                        let Some((pen, hull, t)) = parts_over(path[k], path[k + 1], bpts, lo, hi)
+                            .into_iter()
+                            .filter(|&(p, q)| crate::geom::seg_seg_dist(p, q, za.c, zb.c) < ra.max(rb))
+                            .map(|(p, q)| {
+                                let (hull, t) = hull_pen(za.c, ra, zb.c, rb, p, q);
+                                // into a disk the path does not hold: that zone goes in by itself (a held one cut
+                                // again here is the same case as the notch: the path wraps it again)
+                                let cut = |z: &Nd, r: f64| if held(z.id).is_some() { 0.0 } else { r - crate::geometry::seg_dist(z.c, p, q) };
+                                (hull - cut(&za, ra).max(cut(&zb, rb)).max(0.0), hull, t)
+                            })
+                            .max_by(|x, y| x.0.total_cmp(&y.0))
+                        else {
                             continue;
-                        }
-                        let (hull, t) = hull_pen(za.c, ra, zb.c, rb, p, q);
-                        // into a disk the path does not hold: that zone goes in by itself (a held one cut again here
-                        // is the same case as the notch: the path wraps it again)
-                        let cut = |z: &Nd, r: f64| if held(z.id).is_some() { 0.0 } else { r - crate::geometry::seg_dist(z.c, p, q) };
-                        let disks = cut(&za, ra).max(cut(&zb, rb)).max(0.0);
-                        let pen = hull - disks;
+                        };
                         if hull <= 1e-4 || pen <= 1e-4 || notch.is_some_and(|w| pen <= w.0) {
                             continue;
                         }

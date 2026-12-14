@@ -57,6 +57,11 @@ end not counted, Maley pp. 310, 319).
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
+   Construction under other via prices (`tools/spread.sh` variants, none on the default run): a body
+   zone round a vertex of the wire's own end pad is skipped, which leaves 45 µm on s9 (NET_48 by
+   NET_918); taking it pins a reverse wrap on s10 that cuts the next pad's zone by 6 µm (NET_4678, the
+   band passing its own end pad before it ends there). A channel where the inner wire is slack while
+   the outer wire's zone assumes it pressed (s9 NET_1056/1059, 0.14 mm); 4 µm on tht_db25.
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
@@ -118,6 +123,11 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
+  deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
+  zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a
+  terminal's own wire is left out of the wires across it only by its end segment (its other passes
+  count). Default run unchanged.
 - Zones by pieces of the half-cut: a zone is a disk of the need along its half-cut, and one half-cut from
   a feature to its nearest point of the wire held that need all round the feature. A wire turning on an
   end beside the feature (NET_112 round another wire's end, counted twice on the half-cut) made the disk
