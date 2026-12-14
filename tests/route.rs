@@ -610,6 +610,34 @@ fn neck_down_inside_a_courtyard() {
     }
 }
 
+/// A wire through a gap between two parts' pins that only a narrowed wire fits, in the courtyard of a part
+/// with no pad of its net: the rule (KiCad's `intersectsCourtyard`) narrows it there all the same.
+#[test]
+fn neck_down_in_a_courtyard_of_another_part() {
+    let mk = |rule: bool| {
+        let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+            p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+            p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+            p("U2", "B", [10.0, 7.0], rect(9.6, 5.35, 10.4, 10.0 - EDGE - 0.05)),
+            p("U2", "C", [10.0, 3.0], rect(9.6, EDGE + 0.05, 10.4, 4.65)),
+        ], json!([]));
+        v["classes"]["Default"]["track_width"] = json!(0.4);
+        v["rules"]["min_track"] = json!(0.2);
+        v["footprints"] = json!([{"ref": "U2", "lib": "x", "pos": [10.0, 5.0], "orientation": 0.0, "side": "F", "locked": true,
+            "courtyard": [[rect(9.3, 4.0, 10.7, 6.0)]], "pads": [2, 3]}]);
+        if rule {
+            v["width_rules"] = json!([{"name": "neck", "courtyard": "U*", "min": 0.2, "opt": 0.4, "nets": ["A"]}]);
+        }
+        load(v)
+    };
+    let b = mk(false);
+    assert_eq!(route(&b).failed, 1);
+    let b = mk(true);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
 /// Walls leave a channel 1.5 wide: two wires fit at the default clearance (2 x 0.25 + 3 x 0.2), not
 /// with 1.2 between these two nets.
 #[test]

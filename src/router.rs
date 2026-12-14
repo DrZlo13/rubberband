@@ -264,7 +264,7 @@ pub struct Router {
     /// negotiation was aborted by `abort_above`
     pub aborted: bool,
     /// neck-down: zones (courtyard ring, minimum width), zones of each vertex and net (where the net
-    /// has a pad, it may be necked down there)
+    /// may be necked down)
     pub neck_zones: Vec<(Vec<Pt>, f64)>,
     vzone: Vec<Vec<u32>>,
     pub net_zones: Vec<Vec<u32>>,
@@ -349,21 +349,18 @@ impl Router {
                 width[n] = width[n].min(neck);
             }
         }
-        // neck-down by width rules: footprint courtyards matching a pattern
+        // neck-down by width rules: footprint courtyards matching a pattern (KiCad's `intersectsCourtyard`: a
+        // track of the rule's nets in the courtyard, whether or not it has a pad of that footprint)
         let mut neck_zones: Vec<(Vec<Pt>, f64)> = Vec::new();
         let mut net_zones: Vec<Vec<u32>> = vec![Vec::new(); nn];
         for rule in &b.width_rules {
+            let nets: Vec<usize> = (0..nn).filter(|&n| rule.min < width[n] && rule.nets.as_ref().is_none_or(|v| v.iter().any(|x| *x == m.net_names[n]))).collect();
             for fp in b.footprints.iter().filter(|f| glob(&rule.courtyard, &f.reference)) {
                 for poly in &fp.courtyard {
                     let z = neck_zones.len() as u32;
                     neck_zones.push((poly[0].clone(), rule.min));
-                    for &pi in &fp.pads {
-                        if let Some(n) = m.net_id(&b.pads[pi].net) {
-                            let of_rule = rule.nets.as_ref().is_none_or(|v| v.iter().any(|x| *x == b.pads[pi].net));
-                            if of_rule && rule.min < width[n] && !net_zones[n].contains(&z) {
-                                net_zones[n].push(z);
-                            }
-                        }
+                    for &n in &nets {
+                        net_zones[n].push(z);
                     }
                 }
             }
@@ -1188,7 +1185,7 @@ impl Router {
         !self.net_zones[n].is_empty()
     }
 
-    /// Net width at a vertex: in a neck-down zone where the net has a pad — the smallest.
+    /// Net width at a vertex: in neck-down zones of the net, the smallest.
     pub fn w_at(&self, n: usize, v: usize) -> f64 {
         let mut w = self.width[n];
         if !self.necked(n) {
