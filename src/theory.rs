@@ -1176,6 +1176,10 @@ fn winds_round(c: Pt, bpts: &[Pt], total: f64, ra: f64, rb: f64, pl: &[Pt]) -> b
         }
     }
     band.push(point_at(bpts, rb));
+    // a loop through `c` (the wire's own end) winds round it nowhere
+    if band.iter().chain(pl).any(|&p| dist(p, c) < 1e-9) {
+        return false;
+    }
     let mut wind: f64 = band.windows(2).map(|w| subtend(c, w[0], w[1])).sum();
     wind += subtend(c, band[band.len() - 1], pl[pl.len() - 1]);
     wind += pl.windows(2).rev().map(|w| subtend(c, w[1], w[0])).sum::<f64>();
@@ -1563,9 +1567,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             let tb = t.band;
             let ei = usize::from(sk.ends[tb][0] != Some(ti));
             if let Some((z, tin, body)) = &prev[tb][ei] {
-                // nor a zone round this wire's own end (t's wire wraps it: this wire is inside, not beyond)
-                let at_end = |p: Pt| dist(p, s0) < 1e-9 || dist(p, e0) < 1e-9 || in_copper(r, run.v0, l, p) || in_copper(r, run.v1, l, p);
-                if tin.contains(&(bi as u32)) || dist(z.c, t.e) < 1e-9 || z.v != TERM && in_copper(r, t.v, l, z.c) || at_end(z.c) {
+                if tin.contains(&(bi as u32)) || dist(z.c, t.e) < 1e-9 || z.v != TERM && in_copper(r, t.v, l, z.c) {
                     continue;
                 }
                 let (f, rb) = (z.c, z.s.abs());
