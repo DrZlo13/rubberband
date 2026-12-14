@@ -7,9 +7,9 @@ states are in git; the router before the core is tag `pre-theory`).
 
 ## Where we are
 
-Full run ba8a457 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 8
+Full run 74d58d3 (BENCH.md, clearance check with KiCad's 500 nm DRC tolerance): 29 public boards 6
 failed nets / 0 places / 0 deep / 0 shorts; 5 local boards 0 / 0 / 0 / 0. Failed nets are honest: nets
-left crossing or across unsafe cuts are dropped rather than shorted (astable 6, ftdi 2; ftdi's two need
+left crossing or across unsafe cuts are dropped rather than shorted (astable 4, ftdi 2; ftdi's two need
 neck-down at fine-pitch pins, open item 1). No board edge, cutout, keepout or hole violations either; KiCad's DRC on the dev boards agrees.
 `main` before the core (tag `pre-theory`): 4 / 169 / 47 / 18 and 0 / 21 / 7 / 2.
 
@@ -58,7 +58,7 @@ end not counted, Maley pp. 310, 319).
    short goes, a place of 0.203 of 0.30 mm stays where a via's zone at the narrow width and a pad's at the
    full width are not neighbours on the path; on the dev set other wires then ran through the vias their
    neighbours end on: s9 26 shorts, two small boards 2 each; the terminal's zone covers the end's disk,
-   not the via's copper the end moved away from). Branch `terminal-via` (74d58d3): an end whose disk lies
+   not the via's copper the end moved away from). Merged from branch `terminal-via` (74d58d3): an end whose disk lies
    in its via's copper is that via, in the construction and in the cut test, and the end is aimed past
    its first foreign corner on the band's side. Full run 6 / 0 / 0 / 0 (astable 6 -> 4), local 0 / 0 / 0 /
    0; with `RB_PIN_NECK` 4 / 4 / 0 / 0, local 0 / 1 / 2 / 2: the local short now comes from a via's zone at
