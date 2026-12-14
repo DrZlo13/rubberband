@@ -57,6 +57,8 @@ end not counted, Maley pp. 310, 319).
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
+   The hairline sketch for a wire turning back past one corner with foreign wires between its legs (a
+   lasso round its own end is counted as a crossing; a turn round a foreign pad is not yet).
    Spread variants (none on the default run): on s9 (`--via-cost 4.2`) a wire turning back round a
    foreign pad (NET_3588 round a pad of NET_51) passes one pad corner twice with NET_179 and NET_51
    between its legs, and the bands cross there (three shorts); on s10 (`--growth 1.17`) a short of
@@ -108,7 +110,15 @@ end not counted, Maley pp. 310, 319).
    "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
    of one net's copper (acid traps) counted and blunted.
-6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+6. **Construction you can trust** (before parts move: moving them is worth it only on copper that
+   holds): (a) a clearance check of the built copper in Rust (as `tools/clearance.py`: track–track,
+   track–pad by the true outlines, track–via), its places fed back to the negotiation like unsafe cuts
+   (history on the edges there, the nets rerouted) and counted by the oracle's best state and by
+   `--race`; a construction hole then becomes a conflict the search avoids, and what it catches is
+   logged and fixed at its cause; (b) construction exactly by the theory (Maley's Algorithm R, Gao88
+   Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, body zones, pins and lost
+   zones), our additions as their own models on top.
+7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
    built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
@@ -118,12 +128,12 @@ end not counted, Maley pp. 310, 319).
    cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
    `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
    fixed grid of via sites.
-7. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+8. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
    Low gain, measured elsewhere (WeaveEngine, design 11): a Euclidean Steiner tree is 0.9–1.8 % shorter
    than the spanning tree, while drawn copper is 12–46 % over it, which is detours, not the tree's shape.
-8. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+9. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
    WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
