@@ -28,6 +28,8 @@ pub struct Place {
     pub nets: [Option<usize>; 2],
     pub d: f64,
     pub need: f64,
+    /// what the second item is: "track", "via", "pad", "board edge", "keepout" or "hole"
+    pub what: &'static str,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -175,7 +177,15 @@ pub fn copper(r: &Router, tracks: &[Track]) -> Vec<Place> {
         let (a, b) = ((x.net, cx.0), if copper(y.kind) { (y.net, cy.0) } else { (cy.1, cy.0) });
         let key = if a <= b || !copper(y.kind) { (a.0, a.1, b.0, b.1, x.l) } else { (b.0, b.1, a.0, a.1, x.l) };
         if worst.get(&key).is_none_or(|w| d < w.d) {
-            worst.insert(key, Place { l: x.l, p: at, nets: [x.net, y.net], d, need });
+            let what = match y.kind {
+                Kind::Track(_) => "track",
+                Kind::Via(_) => "via",
+                Kind::Pad(_) => "pad",
+                Kind::Edge => "board edge",
+                Kind::Keep(_) => "keepout",
+                Kind::Hole(_) => "hole",
+            };
+            worst.insert(key, Place { l: x.l, p: at, nets: [x.net, y.net], d, need, what });
         }
     };
     for (i, x) in items.iter().enumerate() {

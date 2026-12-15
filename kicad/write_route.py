@@ -78,8 +78,8 @@ def main():
         if n:
             via.SetNet(n)
         b.Add(via)
-    # pour against the new copper (the old one is left over from the original routing)
-    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    # the pours are left as they were: refill them in KiCad (`kicad-cli pcb drc --refill-zones` does; the
+    # filler crashes in KiCad 10's Python without its application)
     for ext in ('.kicad_pro', '.kicad_dru'):
         s = os.path.splitext(src)[0] + ext
         if os.path.exists(s):

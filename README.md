@@ -27,9 +27,13 @@ clearance check is `tools/clearance.py` (Python 3.12, `shapely`).
                                       # (--race 6: six variants at once, the best kept; ~2% fewer vias)
     python tools/clearance.py out/board.json out/route.json --list 10 # our own clearance check
     kicad/drc_route.sh board.kicad_pcb out/route.json out/kc out/board.json
-                                                                      # → out/kc/routed.kicad_pcb (zones filled) + KiCad DRC
+                                      # → out/kc/routed.kicad_pcb + KiCad DRC (pours refilled; only what the
+                                      # original board does not have counts)
 
-The source board is not modified: the result is written to a copy.
+The source board is not modified: the result is written to a copy. `rb route` prints a warning with every
+clearance violation left in the built copper (it checks the copper it builds and routes again where one is
+found; what is left after that has to be fixed by hand). The pours in `routed.kicad_pcb` are as they were:
+refill them in KiCad.
 
 `route.json` also holds the topology the search found and how it was made (code version, mesh step,
 result-changing `RB_*` switches). To build and check that topology again without the search (after a

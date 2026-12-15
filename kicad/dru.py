@@ -14,7 +14,9 @@ Semantics (as DRC_ENGINE::EvalRules in KiCad):
   for (A, B) and (B, A); `(layer ...)` restricts the layer;
 - if none matches, the larger of the items' clearances: the local clearance of the pad/footprint,
   otherwise the net class (Default for a pad without a net);
-- the result is not less than the board minimum clearance.
+- the result is not less than the board minimum clearance;
+- with a via in the pair, not less than the board's hole clearance from the via's drill (by its class) either:
+  the copper of the via stands that much less out past its hole (KiCad checks both).
 
 The condition language is a subset: `== != < > <= >= && || !`, parentheses, single-quoted strings
 (with `*`/`?` wildcards in `==`/`!=`, case-insensitive), numbers with units; properties Type, NetName,
@@ -362,6 +364,18 @@ def clearance_tables(b, dru_text):
                 return max(cmin, floor)
         return max(a['own'], c['own'], floor)
 
+    hc = b['rules'].get('hole_clearance', 0.0) or 0.0
+
+    def hole(x):
+        """Clearance from a via's copper that keeps the board's hole clearance from its drill."""
+        if x['type'] != 'Via':
+            return 0.0
+        c = cls.get(x['netclass'], cls.get('Default', {}))
+        return hc + c.get('via_drill', 0.0) / 2 - c.get('via_diameter', 0.0) / 2
+
+    def need(a, c, l):
+        return max(pair(a, c, l), hole(a), hole(c))
+
     def row(vals):
         d = max(set(vals), key=vals.count)
         return [round(d, 6), {str(i): round(v, 6) for i, v in enumerate(vals) if abs(v - d) > 1e-9}]
@@ -371,9 +385,9 @@ def clearance_tables(b, dru_text):
     zones = [zone_item(z) for z in b['zones']]
     ww, pw, zw, zp = {}, {}, {}, {}
     for l in lkeys:
-        ww[l] = {k: [row([pair(x, y, l) for y in items[k[1]]]) for x in items[k[0]]] for k in ('TT', 'TV', 'VV')}
-        pw[l] = {t: [row([pair(p, y, l) for y in items[t]]) for p in pads] for t in ('T', 'V')}
-        zw[l] = {t: [row([pair(z, y, l) for y in items[t]]) for z in zones] for t in ('T', 'V')}
+        ww[l] = {k: [row([need(x, y, l) for y in items[k[1]]]) for x in items[k[0]]] for k in ('TT', 'TV', 'VV')}
+        pw[l] = {t: [row([need(p, y, l) for y in items[t]]) for p in pads] for t in ('T', 'V')}
+        zw[l] = {t: [row([need(z, y, l) for y in items[t]]) for z in zones] for t in ('T', 'V')}
         zp[l] = [row([pair(z, p, l) for p in pads]) if pads else [0.0, {}] for z in zones]
     return {'nets': nets, 'layers': lkeys, 'ww': ww, 'pw': pw, 'zw': zw, 'zp': zp,
             'rules': [{'name': r[0], 'layer': r[1], 'condition': r[2].src if r[2] else None, 'min': r[3]} for r in rules]}

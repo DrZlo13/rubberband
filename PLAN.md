@@ -112,7 +112,8 @@ end not counted, Maley pp. 310, 319).
    of one net's copper (acid traps) counted and blunted.
 6. **Construction you can trust** (before parts move: moving them is worth it only on copper that
    holds): (a) the built copper checked, board edge, keepouts and holes included, and its places fed
-   back (done, below), left: the causes of what it catches (item 2); (b) construction exactly by the theory (Maley's Algorithm R, Gao88
+   back (done, below), left: the causes of what it catches (item 2); (b) (in a branch of its own, merged
+   when it is no worse: places at the first check, how often `hold` is needed, the construction's code) construction exactly by the theory (Maley's Algorithm R, Gao88
    Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, body zones, pins and lost
    zones), our additions as their own models on top.
 7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
@@ -152,6 +153,15 @@ Core and its integration:
   board), keepouts barring tracks or vias, and holes where the pad has no copper are in it too, as
   `tools/clearance.py` has them (matched on boards with the clearances raised and keepouts injected; the
   spread had none of them before and has none now).
+- KiCad's own DRC in the full run (`tools/remote.sh`, `kicad/drc_route.sh`): the routed copper written into
+  each board that has its `.kicad_pcb` here, pours refilled by `kicad-cli`, and only what the original
+  board does not have counted (real boards fail it before routing: pads by the edge); warnings (a sliver
+  of pour) apart. It found what neither check had: a track 0.20 mm from a via's drill where the hole
+  clearance is 0.25 (astable: clearance 0.05, via 0.6 / 0.3). The board's hole clearance from a via's drill
+  is now in the clearance tables (`kicad/dru.py`: with a via in the pair, at least hole clearance + drill/2 −
+  diameter/2), so the search, the construction and both checks keep it; astable fails 6 (4..6) nets instead
+  of 2 (2..5), which broke it. Places left after `hold` are printed by `rb route` as a warning, each with
+  its nets, layer, point and shortfall.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

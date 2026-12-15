@@ -99,6 +99,7 @@ fn main() -> anyhow::Result<()> {
             let t = report::Times { mesh: mesh_s, search: search_s, alone: t0.elapsed().as_secs_f64() };
             let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
             eprintln!("{}", out["stats"]);
+            warn_places(&m, &f);
             std::fs::write(&args[3], serde_json::to_string(&out)?)?;
         }
         "build" => {
@@ -127,6 +128,7 @@ fn main() -> anyhow::Result<()> {
             let t = report::Times { mesh: mesh_s, search: 0.0, alone: t0.elapsed().as_secs_f64() };
             let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
             eprintln!("{}", out["stats"]);
+            warn_places(&m, &f);
             std::fs::write(&args[4], serde_json::to_string(&out)?)?;
         }
         "place" => {
@@ -353,6 +355,22 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// RB_DEBUG_PATHS=net,net and RB_DEBUG_PT=x,y: the path states of those nets near the point.
+/// Clearance violations left in the built copper, said aloud: the copper is written as it is, and each of
+/// them has to be fixed by hand (or the board routed again).
+fn warn_places(m: &mesh::Mesh, f: &theory::Finished) {
+    if f.places.is_empty() {
+        return;
+    }
+    eprintln!("WARNING: {} clearance violation(s) left in the built copper:", f.places.len());
+    let mut ps: Vec<_> = f.places.iter().collect();
+    ps.sort_by(|a, b| (b.need - b.d).total_cmp(&(a.need - a.d)));
+    let name = |n: Option<usize>| n.map_or("no net", |n| m.net_names[n].as_str());
+    for p in ps {
+        let other = if p.nets[1].is_some() || matches!(p.what, "track" | "via" | "pad") { format!("{} of {}", p.what, name(p.nets[1])) } else { p.what.to_string() };
+        eprintln!("  {} at ({:.3}, {:.3}): {} to {other}, {:.3} mm where {:.3} is needed", m.layers[p.l], p.p[0], p.p[1], name(p.nets[0]), p.d, p.need);
+    }
+}
+
 fn debug_paths(r: &router::Router) {
     let (Ok(ns), Ok(pt)) = (std::env::var("RB_DEBUG_PATHS"), std::env::var("RB_DEBUG_PT")) else { return };
     let m = &r.m;

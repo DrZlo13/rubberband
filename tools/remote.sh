@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
 # working tree and the exported boards, builds there, routes every board in parallel, fetches the
-# routes and checks them here (tools/clearance.py).
+# routes and checks them here (tools/clearance.py; a single run also with KiCad's DRC, kicad/drc_route.sh,
+# on the boards whose .kicad_pcb is here: only what the original board does not have counts).
 #   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' tools/remote.sh [board.json ...]
 # Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, and local
 # boards from out/quick_local.txt and out/full_local.txt. Boards must be exported already
@@ -78,6 +79,19 @@ for i in $(seq 0 $((nv - 1))); do
   printf '%s\n' $boards | xargs -P "$(sysctl -n hw.ncpu)" -I{} bash -c "check {} $p" | sort > out/remote/${p}summary.txt
 done
 [ "$nv" -gt 1 ] && exit 0
+# KiCad's own DRC of the routed copper, independent of ours
+kdrc() {
+  src=$1; n=$(basename "$src" .json); out=out/remote/$TAG$n.json
+  pcb=$(ls test_data/*/$n/$n.kicad_pcb boards/$n/$n.kicad_pcb 2>/dev/null | head -1)
+  [ -s "$out" ] && [ -n "$pcb" ] || return 0
+  echo "$n $(kicad/drc_route.sh "$pcb" "$out" "out/remote/${TAG}kicad/$n" "$src" 2>&1 | tail -1)"
+}
+export -f kdrc; export TAG
+if [ -x /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli ]; then
+  printf '%s\n' $boards | xargs -P 4 -I{} bash -c "kdrc {}" | sort > out/remote/${TAG}kicad.txt
+  awk '{ for (i = 1; i <= NF; i++) if ($i == "pairs)") p += $(i+1); if ($0 !~ /places \(net pairs\) 0,/) bad = bad " " $1 }
+    END { printf "KICAD DRC new places %d on %d boards%s\n", p, NR, bad ? ":" bad : "" }' out/remote/${TAG}kicad.txt
+fi
 sed -E 's/, item pairs [0-9]+//; s/, worst [^,]*//' out/remote/${TAG}summary.txt
 awk '/places/ { for (i = 1; i <= NF; i++) { if ($i == "failed") f += $(i+1); if ($i == "places") p += $(i+1); if ($i == "deep(>0.05)") d += $(i+1); if ($i == "shorts") s += $(i+1); if ($i == "vias") v += $(i+1); if ($i == "copper") c += $(i+1); if ($i == "drawn") dr += $(i+1); if ($i == "alone") al += $(i+1) } }
   /FAILED/ { bad++ }
