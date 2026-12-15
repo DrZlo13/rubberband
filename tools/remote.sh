@@ -82,7 +82,7 @@ done
 # KiCad's own DRC of the routed copper, independent of ours
 kdrc() {
   src=$1; n=$(basename "$src" .json); out=out/remote/$TAG$n.json
-  pcb=$(ls test_data/*/$n/$n.kicad_pcb boards/$n/$n.kicad_pcb 2>/dev/null | head -1)
+  pcb=$(ls test_data/*/$n/$n.kicad_pcb test_data/extended/*/$n/$n.kicad_pcb boards/$n/$n.kicad_pcb 2>/dev/null | head -1)
   [ -s "$out" ] && [ -n "$pcb" ] || return 0
   echo "$n $(kicad/drc_route.sh "$pcb" "$out" "out/remote/${TAG}kicad/$n" "$src" 2>&1 | tail -1)"
 }

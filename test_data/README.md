@@ -78,6 +78,25 @@ The boards are third-party work under their own licences, not under the rubberba
 | `cypress/s10` | bundled | 2 | 93 | 174 | — | Apache-2.0 | NVIDIA (NVlabs/Cypress) | [link](https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad) |
 | `cypress/s2` | bundled | 2 | 88 | 428 | — | Apache-2.0 | NVIDIA (NVlabs/Cypress) | [link](https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad) |
 | `cypress/s9` | bundled | 2 | 253 | 699 | — | Apache-2.0 | NVIDIA (NVlabs/Cypress) | [link](https://github.com/NVlabs/Cypress/tree/743b07c4e33dc52a00584d55d2e67f38f70957f5/artifacts/kicad) |
+| `2layer/hubble-lens` | extended | 2 | 40 | 152 | 67 | NOASSERTION | Winterbloom / Alethea Katherine Flowers | [link](https://github.com/wntrblm/Castor_and_Pollux/tree/652b28c950ed04ca41f0d8aa98d9b1be2f310f76/hardware/hubble-lens) |
+| `multilayer_planes/castor-mainboard` | extended | 4 | 126 | 443 | 358 | CERN-OHL-P-2.0 | Winterbloom / Alethea Katherine Flowers | [link](https://github.com/wntrblm/Castor_and_Pollux/tree/652b28c950ed04ca41f0d8aa98d9b1be2f310f76/hardware/mainboard) |
+| `2layer/corne-cherry` | extended | 2 | 152 | 490 | 452 | MIT OR CC-BY-4.0 | foostan | [link](https://github.com/foostan/crkbd/tree/63366fb7f51cf2a796462fdd90527e99dd126055/pcbs/corne-cherry/hotswap) |
+| `2layer/lily58-pro-v2` | extended | 2 | 212 | 608 | 497 | MIT | Naoki Katahira | [link](https://github.com/kata0510/Lily58/tree/58c649797c185b7b32b9928d4546665153cfacfd/Pro_V2) |
+| `2layer/esp32-poe-e` | extended | 2 | 95 | 333 | 234 | Apache-2.0 | Olimex Ltd | [link](https://github.com/OLIMEX/ESP32-POE/tree/deb38a377d50eadb04ddc7118a17a5ae58b1ee53/HARDWARE/ESP32-PoE-hardware-revision-E) |
+| `multilayer_planes/esp32-poe-l` | extended | 4 | 103 | 355 | 221 | Apache-2.0 | Olimex Ltd | [link](https://github.com/OLIMEX/ESP32-POE/tree/deb38a377d50eadb04ddc7118a17a5ae58b1ee53/HARDWARE/ESP32-PoE-hardware-revision-L) |
+| `2layer/sweep-bling-lp` | extended | 2 | 46 | 90 | 18 | SHL-2.1 | David Barr | [link](https://github.com/davidphilipbarr/Sweep/tree/8ba72a256d627567660ecc0b6f51bb18fa8badb5/Sweep%20Bling%20LP/pcb) |
+| `2layer/lumenpnp-ftp` | extended | 2 | 42 | 120 | 0 | NOASSERTION | Opulo | [link](https://github.com/opulo-inc/lumenpnp/tree/64cf68d5b7980f095ef11913065e7f45a1e3e447/src/PCB/ftp) |
+| `multilayer_planes/lumenpnp-mobo` | extended | 4 | 206 | 875 | 1010 | NOASSERTION | Opulo | [link](https://github.com/opulo-inc/lumenpnp/tree/64cf68d5b7980f095ef11913065e7f45a1e3e447/src/PCB/mobo) |
+| `multilayer_planes/operacake` | extended | 4 | 63 | 598 | 182 | GPL-2.0 | Great Scott Gadgets | [link](https://github.com/greatscottgadgets/hackrf/tree/3a63b29953a3b763f428821e02110def9fb1cade/hardware/operacake) |
+| `2layer/interf_u` | extended | 2 | 110 | 200 | 84 | CC-BY-SA-4.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/interf_u) |
+| `2layer/multichannel-mixer` | extended | 2 | 79 | 200 | 29 | CC-BY-SA-4.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/multichannel) |
+| `2layer/sonde-xilinx` | extended | 2 | 26 | 66 | 3 | CC-BY-SA-4.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/sonde%20xilinx) |
+| `multilayer_planes/cm5-minima` | extended | 6 | 95 | 391 | 444 | CERN-OHL-S-2.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/cm5_minima) |
+| `multilayer_planes/openair-max` | extended | 4 | 120 | 492 | 410 | CC-BY-SA-4.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/openair-max) |
+| `multilayer_planes/tinytapeout-demo` | extended | 4 | 108 | 636 | 405 | Apache-2.0 | KiCad contributors | [link](https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/tiny_tapeout) |
 
 `NOASSERTION`: the ASP-DAC 2021 benchmark repository (`bm*`) stripped licences and authors for
-blind review, so these boards are fetched for local use only. `stickhub` is non-commercial.
+blind review, so these boards are fetched for local use only; `hubble-lens` and the LumenPnP boards
+sit in directories their repository's licence notice does not name. `stickhub` is non-commercial.
+The boards from WeaveEngine's sweep list (castor, crkbd, lily58, ESP32-PoE, Sweep, LumenPnP, Opera Cake and
+more KiCad demos) are fetched like the rest, never bundled.

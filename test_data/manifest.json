@@ -4103,6 +4103,1905 @@
     },
     "export_json_kb": 962.5
    }
+  },
+  {
+   "id": "2layer/hubble-lens",
+   "category": "2layer",
+   "name": "hubble-lens",
+   "path": "extended/2layer/hubble-lens",
+   "bundled": false,
+   "title": "Castor & Pollux: hubble-lens",
+   "author": "Winterbloom / Alethea Katherine Flowers",
+   "licence": "NOASSERTION",
+   "licence_note": "Upstream LICENSE names only mainboard, jackboard and progboard (CERN-OHL-P-2.0). Not redistributed.",
+   "home": "https://github.com/wntrblm/Castor_and_Pollux/tree/652b28c950ed04ca41f0d8aa98d9b1be2f310f76/hardware/hubble-lens",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "wntrblm/Castor_and_Pollux",
+    "ref": "652b28c950ed04ca41f0d8aa98d9b1be2f310f76",
+    "files": {
+     "hubble-lens.kicad_pcb": "hardware/hubble-lens/hubble-lens.kicad_pcb",
+     "hubble-lens.kicad_pro": "hardware/hubble-lens/hubble-lens.kicad_pro"
+    },
+    "blobs": {
+     "hubble-lens.kicad_pcb": "40f5eb4b7418270f7cfef7627b21b236680bf33f",
+     "hubble-lens.kicad_pro": "dada21620be1ed6e711d7f1fc90db3ba99a42131"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     100.0,
+     120.0
+    ],
+    "footprints": 54,
+    "pads": 302,
+    "nets": 40,
+    "connections": 152,
+    "human_ref": {
+     "tracks": 174,
+     "tracks_per_layer": {
+      "B.Cu": 88,
+      "F.Cu": 86
+     },
+     "length_mm": 1401.2,
+     "vias_through": 67,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 2,
+     "copper_drc_types": {
+      "starved_thermal": 2
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.15,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 542.5
+   }
+  },
+  {
+   "id": "multilayer_planes/castor-mainboard",
+   "category": "multilayer_planes",
+   "name": "castor-mainboard",
+   "path": "extended/multilayer_planes/castor-mainboard",
+   "bundled": false,
+   "title": "Castor & Pollux mainboard",
+   "author": "Winterbloom / Alethea Katherine Flowers",
+   "licence": "CERN-OHL-P-2.0",
+   "licence_note": "Not redistributed (fetched at the pinned commit).",
+   "home": "https://github.com/wntrblm/Castor_and_Pollux/tree/652b28c950ed04ca41f0d8aa98d9b1be2f310f76/hardware/mainboard",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "wntrblm/Castor_and_Pollux",
+    "ref": "652b28c950ed04ca41f0d8aa98d9b1be2f310f76",
+    "files": {
+     "castor-mainboard.kicad_pcb": "hardware/mainboard/mainboard.kicad_pcb",
+     "castor-mainboard.kicad_pro": "hardware/mainboard/mainboard.kicad_pro"
+    },
+    "blobs": {
+     "castor-mainboard.kicad_pcb": "fa904cffaf18d4c3c5a086ed0e03858ee4042d70",
+     "castor-mainboard.kicad_pro": "38c18b1d4de5557f5643bbd3c34f0f602939d48d"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     70.8,
+     108.0
+    ],
+    "footprints": 235,
+    "pads": 621,
+    "nets": 126,
+    "connections": 443,
+    "human_ref": {
+     "tracks": 1820,
+     "tracks_per_layer": {
+      "F.Cu": 509,
+      "B.Cu": 1261,
+      "In1.Cu": 50
+     },
+     "length_mm": 4162.4,
+     "vias_through": 358,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 4,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+3.3V",
+       "GND"
+      ],
+      "B.Cu": [
+       "+3.3V",
+       "GND"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 2,
+     "copper_drc_errors": 5,
+     "copper_drc_types": {
+      "starved_thermal": 5
+     }
+    },
+    "rules": {
+     "min_clearance": 0.18,
+     "min_track": 0.16,
+     "min_via": 0.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 994.4
+   }
+  },
+  {
+   "id": "2layer/corne-cherry",
+   "category": "2layer",
+   "name": "corne-cherry",
+   "path": "extended/2layer/corne-cherry",
+   "bundled": false,
+   "title": "Corne (crkbd) cherry hotswap",
+   "author": "foostan",
+   "licence": "MIT OR CC-BY-4.0",
+   "licence_note": "Repository carries both LICENSE_MIT and LICENSE_CC; not redistributed.",
+   "home": "https://github.com/foostan/crkbd/tree/63366fb7f51cf2a796462fdd90527e99dd126055/pcbs/corne-cherry/hotswap",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "foostan/crkbd",
+    "ref": "63366fb7f51cf2a796462fdd90527e99dd126055",
+    "files": {
+     "corne-cherry.kicad_pcb": "pcbs/corne-cherry/hotswap/corne-cherry.kicad_pcb",
+     "corne-cherry.kicad_pro": "pcbs/corne-cherry/hotswap/corne-cherry.kicad_pro"
+    },
+    "blobs": {
+     "corne-cherry.kicad_pcb": "f69543efe1bc4a201acc4cfaac24c5942a890e44",
+     "corne-cherry.kicad_pro": "d7fb7271e3115ef24f87342b94f2140b0f1372c2"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     277.2,
+     107.5
+    ],
+    "footprints": 180,
+    "pads": 950,
+    "nets": 152,
+    "connections": 490,
+    "human_ref": {
+     "tracks": 3027,
+     "tracks_per_layer": {
+      "B.Cu": 1810,
+      "F.Cu": 1217
+     },
+     "length_mm": 8352.3,
+     "vias_through": 452,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 925,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+1V1",
+       "+1V1R",
+       "+3V3",
+       "+3V3R",
+       "+5V",
+       "+5VR",
+       "/left/D+",
+       "/left/D-",
+       "/left/KEY13",
+       "/left/KEY14",
+       "/left/KEY16",
+       "/left/KEY17",
+       "/left/KEY18",
+       "/left/KEY19",
+       "/left/KEY20",
+       "/left/KEY21",
+       "/left/KEYEX1",
+       "/left/KEYEX2",
+       "/left/QSPI_SCLK",
+       "/left/QSPI_SD0",
+       "/left/QSPI_SD3",
+       "/left/QSPI_SS",
+       "/left/SWCLK",
+       "/left/SWD",
+       "/left/TX",
+       "/left/USB_VBUS_PIN",
+       "/right/D+",
+       "/right/D-",
+       "/right/KEY16",
+       "/right/KEY2",
+       "/right/KEYEX2",
+       "/right/LED",
+       "/right/QSPI_SCLK",
+       "/right/QSPI_SD0",
+       "/right/QSPI_SD3",
+       "/right/QSPI_SS",
+       "/right/RE1A",
+       "/right/REB",
+       "/right/SWCLK",
+       "/right/SWD",
+       "/right/TX",
+       "/right/USB_VBUS_PIN",
+       "GND",
+       "GNDR",
+       "Net-(D1-K)",
+       "Net-(EXLED1-DIN)",
+       "Net-(EXLED1-DOUT)",
+       "Net-(JP1-A)",
+       "Net-(LED1-DOUT)",
+       "Net-(LED10-DIN)",
+       "Net-(LED10-DOUT)",
+       "Net-(LED11-DOUT)",
+       "Net-(LED12-DOUT)",
+       "Net-(LED15-DOUT)",
+       "Net-(LED16-DOUT)",
+       "Net-(LED17-DOUT)",
+       "Net-(LED19-DOUT)",
+       "Net-(LED2-DOUT)",
+       "Net-(LED20-DOUT)",
+       "Net-(LED3-DOUT)",
+       "Net-(LED4-DOUT)",
+       "Net-(LED5-DOUT)",
+       "Net-(LED6-DOUT)",
+       "Net-(LED7-DOUT)",
+       "Net-(LED8-DOUT)",
+       "Net-(U1-RUN)",
+       "Net-(rD1-K)",
+       "Net-(rEXLED1-DIN)",
+       "Net-(rJP1-A)",
+       "Net-(rLED1-DOUT)",
+       "Net-(rLED10-DIN)",
+       "Net-(rLED11-DOUT)",
+       "Net-(rLED12-DOUT)",
+       "Net-(rLED15-DOUT)",
+       "Net-(rLED16-DOUT)",
+       "Net-(rLED17-DOUT)",
+       "Net-(rLED2-DOUT)",
+       "Net-(rLED3-DOUT)",
+       "Net-(rLED4-DOUT)",
+       "Net-(rLED5-DOUT)",
+       "Net-(rLED6-DOUT)",
+       "Net-(rLED7-DOUT)",
+       "Net-(rLED8-DOUT)",
+       "Net-(rU1-RUN)",
+       "VBUS",
+       "VBUSR"
+      ],
+      "B.Cu": [
+       "+1V1",
+       "+1V1R",
+       "+3V3",
+       "+3V3R",
+       "+5V",
+       "+5VR",
+       "/left/D+",
+       "/left/D-",
+       "/left/KEY1",
+       "/left/KEY10",
+       "/left/KEY11",
+       "/left/KEY12",
+       "/left/KEY13",
+       "/left/KEY14",
+       "/left/KEY15",
+       "/left/KEY16",
+       "/left/KEY17",
+       "/left/KEY18",
+       "/left/KEY19",
+       "/left/KEY2",
+       "/left/KEY20",
+       "/left/KEY21",
+       "/left/KEY3",
+       "/left/KEY4",
+       "/left/KEY5",
+       "/left/KEY6",
+       "/left/KEY7",
+       "/left/KEY8",
+       "/left/KEY9",
+       "/left/KEYEX1",
+       "/left/KEYEX2",
+       "/left/LED",
+       "/left/QSPI_SCLK",
+       "/left/QSPI_SD0",
+       "/left/QSPI_SD3",
+       "/left/QSPI_SS",
+       "/left/RE0A",
+       "/left/RE1A",
+       "/left/REB",
+       "/left/SWCLK",
+       "/left/SWD",
+       "/left/TX",
+       "/left/USB_VBUS_PIN",
+       "/right/D+",
+       "/right/D-",
+       "/right/KEY1",
+       "/right/KEY10",
+       "/right/KEY11",
+       "/right/KEY12",
+       "/right/KEY13",
+       "/right/KEY14",
+       "/right/KEY15",
+       "/right/KEY16",
+       "/right/KEY17",
+       "/right/KEY18",
+       "/right/KEY19",
+       "/right/KEY2",
+       "/right/KEY20",
+       "/right/KEY21",
+       "/right/KEY3",
+       "/right/KEY4",
+       "/right/KEY5",
+       "/right/KEY6",
+       "/right/KEY7",
+       "/right/KEY8",
+       "/right/KEY9",
+       "/right/KEYEX1",
+       "/right/KEYEX2",
+       "/right/LED",
+       "/right/QSPI_SCLK",
+       "/right/QSPI_SD0",
+       "/right/QSPI_SD2",
+       "/right/QSPI_SD3",
+       "/right/QSPI_SS",
+       "/right/RE0A",
+       "/right/RE1A",
+       "/right/REB",
+       "/right/SWCLK",
+       "/right/SWD",
+       "/right/TX",
+       "/right/USB_VBUS_PIN",
+       "GND",
+       "GNDR",
+       "Net-(C2-Pad1)",
+       "Net-(D1-K)",
+       "Net-(EXLED1-DIN)",
+       "Net-(EXLED1-DOUT)",
+       "Net-(J1-CC1)",
+       "Net-(J1-CC2)",
+       "Net-(JP1-A)",
+       "Net-(LED1-DOUT)",
+       "Net-(LED10-DIN)",
+       "Net-(LED10-DOUT)",
+       "Net-(LED11-DOUT)",
+       "Net-(LED13-DOUT)",
+       "Net-(LED14-DOUT)",
+       "Net-(LED16-DOUT)",
+       "Net-(LED17-DOUT)",
+       "Net-(LED19-DOUT)",
+       "Net-(LED2-DOUT)",
+       "Net-(LED20-DOUT)",
+       "Net-(LED3-DOUT)",
+       "Net-(LED5-DOUT)",
+       "Net-(LED6-DOUT)",
+       "Net-(LED7-DOUT)",
+       "Net-(R6-Pad2)",
+       "Net-(U1-RUN)",
+       "Net-(U1-USB_DM)",
+       "Net-(U1-USB_DP)",
+       "Net-(U1-XIN)",
+       "Net-(U1-XOUT)",
+       "Net-(rC2-Pad1)",
+       "Net-(rD1-K)",
+       "Net-(rEXLED1-DIN)",
+       "Net-(rEXLED1-DOUT)",
+       "Net-(rJ1-CC1)",
+       "Net-(rJ1-CC2)",
+       "Net-(rJP1-A)",
+       "Net-(rLED1-DOUT)",
+       "Net-(rLED10-DIN)",
+       "Net-(rLED10-DOUT)",
+       "Net-(rLED11-DOUT)",
+       "Net-(rLED13-DOUT)",
+       "Net-(rLED14-DOUT)",
+       "Net-(rLED15-DOUT)",
+       "Net-(rLED16-DOUT)",
+       "Net-(rLED17-DOUT)",
+       "Net-(rLED19-DOUT)",
+       "Net-(rLED2-DOUT)",
+       "Net-(rLED20-DOUT)",
+       "Net-(rLED3-DOUT)",
+       "Net-(rLED5-DOUT)",
+       "Net-(rLED6-DOUT)",
+       "Net-(rLED7-DOUT)",
+       "Net-(rR6-Pad2)",
+       "Net-(rU1-RUN)",
+       "Net-(rU1-USB_DM)",
+       "Net-(rU1-USB_DP)",
+       "Net-(rU1-XIN)",
+       "Net-(rU1-XOUT)",
+       "VBUS",
+       "VBUSR"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 2,
+     "copper_drc_types": {
+      "copper_edge_clearance": 2
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 1444.8
+   }
+  },
+  {
+   "id": "2layer/lily58-pro-v2",
+   "category": "2layer",
+   "name": "lily58-pro-v2",
+   "path": "extended/2layer/lily58-pro-v2",
+   "bundled": false,
+   "title": "Lily58 Pro V2",
+   "author": "Naoki Katahira",
+   "licence": "MIT",
+   "licence_note": "Not redistributed (fetched at the pinned commit).",
+   "home": "https://github.com/kata0510/Lily58/tree/58c649797c185b7b32b9928d4546665153cfacfd/Pro_V2",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "kata0510/Lily58",
+    "ref": "58c649797c185b7b32b9928d4546665153cfacfd",
+    "files": {
+     "lily58-pro-v2.kicad_pcb": "Pro_V2/Pro_V2.kicad_pcb",
+     "lily58-pro-v2.kicad_pro": "Pro_V2/Pro_V2.kicad_pro"
+    },
+    "blobs": {
+     "lily58-pro-v2.kicad_pcb": "57ab7b9329f10b24494a36bf11182cfeca889e4a",
+     "lily58-pro-v2.kicad_pro": "8fa72813feb592c0468a70381e3566253b00776f"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     290.1,
+     130.0
+    ],
+    "footprints": 312,
+    "pads": 1246,
+    "nets": 212,
+    "connections": 608,
+    "human_ref": {
+     "tracks": 2389,
+     "tracks_per_layer": {
+      "F.Cu": 1278,
+      "B.Cu": 1111
+     },
+     "length_mm": 8899.4,
+     "vias_through": 497,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 6,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+1V1",
+       "+1V2",
+       "+3.3VA",
+       "+3V3",
+       "GND",
+       "GNDA"
+      ],
+      "B.Cu": [
+       "GND",
+       "GNDA"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 1188.7
+   }
+  },
+  {
+   "id": "2layer/esp32-poe-e",
+   "category": "2layer",
+   "name": "esp32-poe-e",
+   "path": "extended/2layer/esp32-poe-e",
+   "bundled": false,
+   "title": "Olimex ESP32-PoE rev E (2 layers)",
+   "author": "Olimex Ltd",
+   "licence": "Apache-2.0",
+   "licence_note": "Not redistributed (fetched at the pinned commit).",
+   "home": "https://github.com/OLIMEX/ESP32-POE/tree/deb38a377d50eadb04ddc7118a17a5ae58b1ee53/HARDWARE/ESP32-PoE-hardware-revision-E",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "OLIMEX/ESP32-POE",
+    "ref": "deb38a377d50eadb04ddc7118a17a5ae58b1ee53",
+    "files": {
+     "esp32-poe-e.kicad_pcb": "HARDWARE/ESP32-PoE-hardware-revision-E/ESP32-PoE_Rev_E.kicad_pcb"
+    },
+    "blobs": {
+     "esp32-poe-e.kicad_pcb": "c2a3cae15ae8c889ab41081abf186b9100779c48"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "mixed"
+     },
+     {
+      "name": "B.Cu",
+      "type": "mixed"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     28.0,
+     75.0
+    ],
+    "footprints": 129,
+    "pads": 491,
+    "nets": 95,
+    "connections": 333,
+    "human_ref": {
+     "tracks": 2894,
+     "tracks_per_layer": {
+      "B.Cu": 1727,
+      "F.Cu": 1167
+     },
+     "length_mm": 3738.9,
+     "vias_through": 234,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 6,
+     "zones_per_layer": {
+      "B.Cu": [
+       "Earth",
+       "GND",
+       "Net-(C2-Pad2)"
+      ],
+      "F.Cu": [
+       "Earth",
+       "GND",
+       "Net-(C2-Pad2)"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 188,
+     "copper_drc_types": {
+      "annular_width": 8,
+      "items_not_allowed": 1,
+      "hole_clearance": 23,
+      "copper_edge_clearance": 147,
+      "drill_out_of_range": 8,
+      "starved_thermal": 1
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.1524,
+     "min_via": 0.7,
+     "min_drill": 0.4
+    },
+    "export_json_kb": 705.5
+   }
+  },
+  {
+   "id": "multilayer_planes/esp32-poe-l",
+   "category": "multilayer_planes",
+   "name": "esp32-poe-l",
+   "path": "extended/multilayer_planes/esp32-poe-l",
+   "bundled": false,
+   "title": "Olimex ESP32-PoE rev L (4 layers)",
+   "author": "Olimex Ltd",
+   "licence": "Apache-2.0",
+   "licence_note": "Not redistributed (fetched at the pinned commit).",
+   "home": "https://github.com/OLIMEX/ESP32-POE/tree/deb38a377d50eadb04ddc7118a17a5ae58b1ee53/HARDWARE/ESP32-PoE-hardware-revision-L",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "OLIMEX/ESP32-POE",
+    "ref": "deb38a377d50eadb04ddc7118a17a5ae58b1ee53",
+    "files": {
+     "esp32-poe-l.kicad_pcb": "HARDWARE/ESP32-PoE-hardware-revision-L/ESP32-PoE_Rev_L.kicad_pcb"
+    },
+    "blobs": {
+     "esp32-poe-l.kicad_pcb": "8606793ae69b113b7aa296b772026c139a5fac46"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "mixed"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "power"
+     },
+     {
+      "name": "B.Cu",
+      "type": "mixed"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     28.0,
+     80.0
+    ],
+    "footprints": 143,
+    "pads": 520,
+    "nets": 103,
+    "connections": 355,
+    "human_ref": {
+     "tracks": 2574,
+     "tracks_per_layer": {
+      "B.Cu": 1411,
+      "F.Cu": 968,
+      "In1.Cu": 86,
+      "In2.Cu": 109
+     },
+     "length_mm": 3686.0,
+     "vias_through": 221,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 260,
+     "zones_per_layer": {
+      "B.Cu": [
+       "+3V3",
+       "+5V",
+       "+5VP",
+       "/+5V_USB",
+       "/D_Com",
+       "/ESP_EN",
+       "/GPI34\\BUT1",
+       "/GPI35",
+       "/GPI36\\U1RXD",
+       "/GPI39",
+       "/GPIO0",
+       "/GPIO13\\I2C-SDA",
+       "/GPIO15\\HS2_CMD",
+       "/GPIO16\\I2C-SCL",
+       "/GPIO17\\EMAC_CLK_OUT_180",
+       "/GPIO18\\MDIO(RMII)",
+       "/GPIO19\\EMAC_TXD0(RMII)",
+       "/GPIO1\\U0TXD",
+       "/GPIO21\\EMAC_TX_EN(RMII)",
+       "/GPIO22\\EMAC_TXD1(RMII)",
+       "/GPIO23\\MDC(RMII)",
+       "/GPIO25\\EMAC_RXD0(RMII)",
+       "/GPIO27\\EMAC_RX_CRS_DV",
+       "/GPIO2\\HS2_DATA0",
+       "/GPIO32",
+       "/GPIO3\\U0RXD",
+       "/GPIO4\\U1TXD",
+       "/GPIO5\\SPI_CS",
+       "/RD-",
+       "/TD+",
+       "/TD-",
+       "GND",
+       "Net-(ACT1-Pad1)",
+       "Net-(ACT1-Pad2)",
+       "Net-(BAT1-Pad1)",
+       "Net-(C11-Pad1)",
+       "Net-(C2-Pad2)",
+       "Net-(C21-Pad2)",
+       "Net-(C8-Pad1)",
+       "Net-(D6-Pad1)",
+       "Net-(L3-Pad1)",
+       "Net-(LNK1-Pad1)",
+       "Net-(LNK1-Pad2)",
+       "Net-(Q3-Pad3)",
+       "Net-(R28-Pad1)",
+       "Net-(R29-Pad1)",
+       "Net-(R8-Pad2)",
+       "Net-(U1-Pad6)",
+       "Net-(U2-Pad6)",
+       "Spare1",
+       "Spare2"
+      ],
+      "F.Cu": [
+       "+3.3VLAN",
+       "+3V3",
+       "+5V",
+       "+5VP",
+       "/+5V_USB",
+       "/GPI34\\BUT1",
+       "/GPI35",
+       "/GPI36\\U1RXD",
+       "/GPI39",
+       "/GPIO0",
+       "/GPIO14\\HS2_CLK",
+       "/GPIO15\\HS2_CMD",
+       "/GPIO16\\I2C-SCL",
+       "/GPIO17\\EMAC_CLK_OUT_180",
+       "/GPIO18\\MDIO(RMII)",
+       "/GPIO1\\U0TXD",
+       "/GPIO22\\EMAC_TXD1(RMII)",
+       "/GPIO33",
+       "/GPIO4\\U1TXD",
+       "/GPIO5\\SPI_CS",
+       "/RD+",
+       "/RD-",
+       "/TD+",
+       "/TD-",
+       "GND",
+       "Net-(ACT1-Pad1)",
+       "Net-(ACT1-Pad2)",
+       "Net-(C11-Pad1)",
+       "Net-(C12-Pad1)",
+       "Net-(C2-Pad2)",
+       "Net-(C8-Pad1)",
+       "Net-(D6-Pad1)",
+       "Net-(LNK1-Pad1)",
+       "Net-(MICRO_SD1-Pad5)",
+       "Net-(MICRO_SD1-Pad8)",
+       "Net-(Q3-Pad3)",
+       "Net-(R28-Pad1)",
+       "Net-(R29-Pad1)",
+       "Net-(R8-Pad2)",
+       "Net-(U1-Pad6)",
+       "Net-(U1-Pad7)",
+       "Net-(U2-Pad6)",
+       "Spare1",
+       "Spare2"
+      ],
+      "In1.Cu": [
+       "+3.3VLAN",
+       "/D_Com",
+       "/GPI34\\BUT1",
+       "/GPI35",
+       "/GPI39",
+       "/GPIO0",
+       "/GPIO16\\I2C-SCL",
+       "/GPIO19\\EMAC_TXD0(RMII)",
+       "/GPIO1\\U0TXD",
+       "/GPIO21\\EMAC_TX_EN(RMII)",
+       "/GPIO2\\HS2_DATA0",
+       "/GPIO32",
+       "/GPIO3\\U0RXD",
+       "GND",
+       "Net-(C2-Pad2)",
+       "Net-(L3-Pad1)",
+       "Net-(MICRO_SD1-Pad7)",
+       "Net-(R28-Pad1)"
+      ],
+      "In2.Cu": [
+       "+3V3",
+       "/GPI35",
+       "/GPI36\\U1RXD",
+       "/GPIO13\\I2C-SDA",
+       "/GPIO14\\HS2_CLK",
+       "/GPIO16\\I2C-SCL",
+       "/GPIO17\\EMAC_CLK_OUT_180",
+       "/GPIO18\\MDIO(RMII)",
+       "/GPIO19\\EMAC_TXD0(RMII)",
+       "/GPIO21\\EMAC_TX_EN(RMII)",
+       "/GPIO22\\EMAC_TXD1(RMII)",
+       "/GPIO23\\MDC(RMII)",
+       "/GPIO25\\EMAC_RXD0(RMII)",
+       "/GPIO26\\EMAC_RXD1(RMII)",
+       "/GPIO27\\EMAC_RX_CRS_DV",
+       "/GPIO2\\HS2_DATA0",
+       "/GPIO33",
+       "/GPIO4\\U1TXD",
+       "/GPIO5\\SPI_CS",
+       "Net-(BAT1-Pad1)",
+       "Net-(C2-Pad2)",
+       "Net-(L3-Pad1)"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 177,
+     "copper_drc_types": {
+      "annular_width": 8,
+      "items_not_allowed": 4,
+      "hole_clearance": 24,
+      "zones_intersect": 28,
+      "clearance": 37,
+      "copper_edge_clearance": 67,
+      "drill_out_of_range": 8,
+      "starved_thermal": 1
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.1524,
+     "min_via": 0.7,
+     "min_drill": 0.4
+    },
+    "export_json_kb": 958.5
+   }
+  },
+  {
+   "id": "2layer/sweep-bling-lp",
+   "category": "2layer",
+   "name": "sweep-bling-lp",
+   "path": "extended/2layer/sweep-bling-lp",
+   "bundled": false,
+   "title": "Sweep Bling LP",
+   "author": "David Barr",
+   "licence": "SHL-2.1",
+   "licence_note": "Solderpad Hardware Licence 2.1 per upstream LICENSE; not redistributed.",
+   "home": "https://github.com/davidphilipbarr/Sweep/tree/8ba72a256d627567660ecc0b6f51bb18fa8badb5/Sweep%20Bling%20LP/pcb",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "davidphilipbarr/Sweep",
+    "ref": "8ba72a256d627567660ecc0b6f51bb18fa8badb5",
+    "files": {
+     "sweep-bling-lp.kicad_pcb": "Sweep Bling LP/pcb/sweepbling-lp__pcb.kicad_pcb",
+     "sweep-bling-lp.kicad_pro": "Sweep Bling LP/pcb/sweepbling-lp__pcb.kicad_pro"
+    },
+    "blobs": {
+     "sweep-bling-lp.kicad_pcb": "816e48e92c4cb50439ecc04ac05a07732a32c57b",
+     "sweep-bling-lp.kicad_pro": "a10c34e5aa417b5925bbc7f0bb6eb750c355a4e9"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     216.9,
+     86.9
+    ],
+    "footprints": 59,
+    "pads": 394,
+    "nets": 46,
+    "connections": 90,
+    "human_ref": {
+     "tracks": 521,
+     "tracks_per_layer": {
+      "F.Cu": 105,
+      "B.Cu": 416
+     },
+     "length_mm": 2605.3,
+     "vias_through": 18,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "F.Cu": [
+       "gnd",
+       "gnd_r"
+      ],
+      "B.Cu": [
+       "gnd",
+       "gnd_r"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 4,
+     "copper_drc_types": {
+      "starved_thermal": 4
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 461.1
+   }
+  },
+  {
+   "id": "2layer/lumenpnp-ftp",
+   "category": "2layer",
+   "name": "lumenpnp-ftp",
+   "path": "extended/2layer/lumenpnp-ftp",
+   "bundled": false,
+   "title": "LumenPnP ftp",
+   "author": "Opulo",
+   "licence": "NOASSERTION",
+   "licence_note": "Upstream LICENSE puts ./pnp/pcb under CERN-OHL-W-2.0; src/PCB is not named there. Not redistributed.",
+   "home": "https://github.com/opulo-inc/lumenpnp/tree/64cf68d5b7980f095ef11913065e7f45a1e3e447/src/PCB/ftp",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "opulo-inc/lumenpnp",
+    "ref": "64cf68d5b7980f095ef11913065e7f45a1e3e447",
+    "files": {
+     "lumenpnp-ftp.kicad_pcb": "src/PCB/ftp/ftp.kicad_pcb",
+     "lumenpnp-ftp.kicad_pro": "src/PCB/ftp/ftp.kicad_pro"
+    },
+    "blobs": {
+     "lumenpnp-ftp.kicad_pcb": "6ec37e83c0f6e247720d8a26a87499e0d1a4eeed",
+     "lumenpnp-ftp.kicad_pro": "bdae0bc5431e79402735ba1a6288c27c68c2ed21"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     75.0,
+     75.0
+    ],
+    "footprints": 90,
+    "pads": 169,
+    "nets": 42,
+    "connections": 120,
+    "human_ref": {
+     "tracks": 115,
+     "tracks_per_layer": {
+      "F.Cu": 115
+     },
+     "length_mm": 435.2,
+     "vias_through": 0,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.4,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 171.0
+   }
+  },
+  {
+   "id": "multilayer_planes/lumenpnp-mobo",
+   "category": "multilayer_planes",
+   "name": "lumenpnp-mobo",
+   "path": "extended/multilayer_planes/lumenpnp-mobo",
+   "bundled": false,
+   "title": "LumenPnP motherboard",
+   "author": "Opulo",
+   "licence": "NOASSERTION",
+   "licence_note": "Upstream LICENSE puts ./pnp/pcb under CERN-OHL-W-2.0; src/PCB is not named there. Not redistributed.",
+   "home": "https://github.com/opulo-inc/lumenpnp/tree/64cf68d5b7980f095ef11913065e7f45a1e3e447/src/PCB/mobo",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "opulo-inc/lumenpnp",
+    "ref": "64cf68d5b7980f095ef11913065e7f45a1e3e447",
+    "files": {
+     "lumenpnp-mobo.kicad_pcb": "src/PCB/mobo/mobo.kicad_pcb",
+     "lumenpnp-mobo.kicad_pro": "src/PCB/mobo/mobo.kicad_pro"
+    },
+    "blobs": {
+     "lumenpnp-mobo.kicad_pcb": "31565233f996d5ef6e8c10e9e1b86431bf1072dc",
+     "lumenpnp-mobo.kicad_pro": "c5a7d34ef50f06ac411899524b9c39eea9d5b5b1"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "power"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "power"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     149.0,
+     95.0
+    ],
+    "footprints": 399,
+    "pads": 1167,
+    "nets": 206,
+    "connections": 875,
+    "human_ref": {
+     "tracks": 2176,
+     "tracks_per_layer": {
+      "F.Cu": 1673,
+      "B.Cu": 502,
+      "In2.Cu": 1
+     },
+     "length_mm": 6994.7,
+     "vias_through": 1010,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 82,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+3.3V",
+       "/Power/POWER_SUPPLY",
+       "/Power/VIN",
+       "GND",
+       "Net-(C10-Pad2)",
+       "Net-(D1-K)",
+       "Net-(D2-K)",
+       "Net-(U10-BRA)",
+       "Net-(U10-BRB)",
+       "Net-(U10-OA1)",
+       "Net-(U10-OA2)",
+       "Net-(U10-OB1)",
+       "Net-(U10-OB2)",
+       "Net-(U11-BRA)",
+       "Net-(U11-BRB)",
+       "Net-(U11-OA1)",
+       "Net-(U11-OA2)",
+       "Net-(U11-OB1)",
+       "Net-(U11-OB2)",
+       "Net-(U6-BRA)",
+       "Net-(U6-BRB)",
+       "Net-(U6-OA1)",
+       "Net-(U6-OA2)",
+       "Net-(U6-OB1)",
+       "Net-(U6-OB2)",
+       "Net-(U7-BRA)",
+       "Net-(U7-BRB)",
+       "Net-(U7-OA1)",
+       "Net-(U7-OA2)",
+       "Net-(U7-OB1)",
+       "Net-(U7-OB2)",
+       "Net-(U8-BRA)",
+       "Net-(U8-BRB)",
+       "Net-(U8-OA1)",
+       "Net-(U8-OA2)",
+       "Net-(U8-OB1)",
+       "Net-(U8-OB2)",
+       "Net-(U9-BRA)",
+       "Net-(U9-BRB)",
+       "Net-(U9-OA1)",
+       "Net-(U9-OA2)",
+       "Net-(U9-OB1)",
+       "Net-(U9-OB2)",
+       "VDC"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND",
+       "Net-(U10-OA2)",
+       "Net-(U10-OB2)",
+       "Net-(U11-OA2)",
+       "Net-(U11-OB2)",
+       "Net-(U6-OA2)",
+       "Net-(U6-OB2)",
+       "Net-(U7-OA2)",
+       "Net-(U7-OB2)",
+       "Net-(U8-OA2)",
+       "Net-(U8-OB2)",
+       "Net-(U9-OA2)",
+       "Net-(U9-OB2)"
+      ],
+      "In2.Cu": [
+       "+3.3V"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 3,
+     "copper_drc_types": {
+      "annular_width": 2,
+      "starved_thermal": 1
+     }
+    },
+    "rules": {
+     "min_clearance": 0.2,
+     "min_track": 0.127,
+     "min_via": 0.6,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 1550.2
+   }
+  },
+  {
+   "id": "multilayer_planes/operacake",
+   "category": "multilayer_planes",
+   "name": "operacake",
+   "path": "extended/multilayer_planes/operacake",
+   "bundled": false,
+   "title": "HackRF Opera Cake",
+   "author": "Great Scott Gadgets",
+   "licence": "GPL-2.0",
+   "licence_note": "Repository COPYING (GPL-2.0); not redistributed.",
+   "home": "https://github.com/greatscottgadgets/hackrf/tree/3a63b29953a3b763f428821e02110def9fb1cade/hardware/operacake",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "github",
+    "repo": "greatscottgadgets/hackrf",
+    "ref": "3a63b29953a3b763f428821e02110def9fb1cade",
+    "files": {
+     "operacake.kicad_pcb": "hardware/operacake/operacake.kicad_pcb"
+    },
+    "blobs": {
+     "operacake.kicad_pcb": "cf5fffc0d1f41a7c26507f0a95458866dd4e433d"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "C1F",
+      "type": "signal"
+     },
+     {
+      "name": "C2",
+      "type": "signal"
+     },
+     {
+      "name": "C3",
+      "type": "signal"
+     },
+     {
+      "name": "C4B",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "C2",
+     "C3"
+    ],
+    "size_mm": [
+     120.0,
+     75.0
+    ],
+    "footprints": 152,
+    "pads": 801,
+    "nets": 63,
+    "connections": 598,
+    "human_ref": {
+     "tracks": 1091,
+     "tracks_per_layer": {
+      "C1F": 738,
+      "C4B": 347,
+      "C2": 6
+     },
+     "length_mm": 3562.1,
+     "vias_through": 182,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "C2": [
+       "GND"
+      ],
+      "C3": [
+       "VCC"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 72,
+     "copper_drc_types": {
+      "copper_edge_clearance": 60,
+      "drill_out_of_range": 12
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.1524,
+     "min_via": 0.6858,
+     "min_drill": 0.3302
+    },
+    "export_json_kb": 1526.4
+   }
+  },
+  {
+   "id": "2layer/interf_u",
+   "category": "2layer",
+   "name": "interf_u",
+   "path": "extended/2layer/interf_u",
+   "bundled": false,
+   "title": "KiCad demo: interf_u",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "licence_note": null,
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/interf_u",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "interf_u.kicad_pcb": "demos/interf_u/interf_u.kicad_pcb",
+     "interf_u.kicad_pro": "demos/interf_u/interf_u.kicad_pro"
+    },
+    "blobs": {
+     "interf_u.kicad_pcb": "863e2ded270d3ad98ae617351ae6bc558614fdb8",
+     "interf_u.kicad_pro": "9051ec828a47d204418c5351eae3c66fb3cc57aa"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "top_copper",
+      "type": "signal"
+     },
+     {
+      "name": "bottom_copper",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     115.6,
+     108.2
+    ],
+    "footprints": 25,
+    "pads": 379,
+    "nets": 110,
+    "connections": 200,
+    "human_ref": {
+     "tracks": 731,
+     "tracks_per_layer": {
+      "bottom_copper": 336,
+      "top_copper": 395
+     },
+     "length_mm": 5101.5,
+     "vias_through": 84,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "bottom_copper": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 3,
+     "copper_drc_types": {
+      "copper_edge_clearance": 1,
+      "starved_thermal": 2
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2,
+     "min_via": 0.9,
+     "min_drill": 0.5
+    },
+    "export_json_kb": 583.5
+   }
+  },
+  {
+   "id": "2layer/multichannel-mixer",
+   "category": "2layer",
+   "name": "multichannel-mixer",
+   "path": "extended/2layer/multichannel-mixer",
+   "bundled": false,
+   "title": "KiCad demo: multichannel mixer",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "licence_note": null,
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/multichannel",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "multichannel-mixer.kicad_pcb": "demos/multichannel/multichannel_mixer.kicad_pcb",
+     "multichannel-mixer.kicad_pro": "demos/multichannel/multichannel_mixer.kicad_pro"
+    },
+    "blobs": {
+     "multichannel-mixer.kicad_pcb": "9b83639887d4f0ab7bf867ff83da6327c1fd93dc",
+     "multichannel-mixer.kicad_pro": "49bfc6f766237cd828f7294ae317944ae1f431a2"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     110.0,
+     111.0
+    ],
+    "footprints": 114,
+    "pads": 327,
+    "nets": 79,
+    "connections": 200,
+    "human_ref": {
+     "tracks": 576,
+     "tracks_per_layer": {
+      "B.Cu": 559,
+      "F.Cu": 17
+     },
+     "length_mm": 1959.3,
+     "vias_through": 29,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND",
+       "vbias"
+      ],
+      "B.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 12,
+     "copper_drc_types": {
+      "clearance": 12
+     }
+    },
+    "rules": {
+     "min_clearance": 0.3,
+     "min_track": 0.3,
+     "min_via": 1.5,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 373.7
+   }
+  },
+  {
+   "id": "2layer/sonde-xilinx",
+   "category": "2layer",
+   "name": "sonde-xilinx",
+   "path": "extended/2layer/sonde-xilinx",
+   "bundled": false,
+   "title": "KiCad demo: sonde xilinx",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "licence_note": null,
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/sonde%20xilinx",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "sonde-xilinx.kicad_pcb": "demos/sonde xilinx/sonde xilinx.kicad_pcb",
+     "sonde-xilinx.kicad_pro": "demos/sonde xilinx/sonde xilinx.kicad_pro"
+    },
+    "blobs": {
+     "sonde-xilinx.kicad_pcb": "26781327d86bc390ce22dbad8f1861f6faae2d4c",
+     "sonde-xilinx.kicad_pro": "c2944ee37eb0c24df0b89a2a205c2c25bb6d6849"
+    }
+   },
+   "stats": {
+    "layers": 2,
+    "layer_stack": [
+     {
+      "name": "top_copper",
+      "type": "signal"
+     },
+     {
+      "name": "bottom_copper",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [],
+    "size_mm": [
+     80.4,
+     43.2
+    ],
+    "footprints": 25,
+    "pads": 108,
+    "nets": 26,
+    "connections": 66,
+    "human_ref": {
+     "tracks": 208,
+     "tracks_per_layer": {
+      "top_copper": 62,
+      "bottom_copper": 146
+     },
+     "length_mm": 637.8,
+     "vias_through": 3,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 1,
+     "zones_per_layer": {
+      "bottom_copper": [
+       "GND"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 0,
+     "copper_drc_types": {}
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.2032,
+     "min_via": 0.889,
+     "min_drill": 0.508
+    },
+    "export_json_kb": 175.6
+   }
+  },
+  {
+   "id": "multilayer_planes/cm5-minima",
+   "category": "multilayer_planes",
+   "name": "cm5-minima",
+   "path": "extended/multilayer_planes/cm5-minima",
+   "bundled": false,
+   "title": "KiCad demo: CM5 minima",
+   "author": "KiCad contributors",
+   "licence": "CERN-OHL-S-2.0",
+   "licence_note": "Per demos/cm5_minima/LICENSE.txt; not redistributed.",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/cm5_minima",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "cm5-minima.kicad_pcb": "demos/cm5_minima/CM5_MINIMA_3.kicad_pcb",
+     "cm5-minima.kicad_pro": "demos/cm5_minima/CM5_MINIMA_3.kicad_pro"
+    },
+    "blobs": {
+     "cm5-minima.kicad_pcb": "9fd87f0c83559df127877617699efcb1449265ee",
+     "cm5-minima.kicad_pro": "5d55f35eba09542ae2d8bb3b53ad92773cbf822f"
+    }
+   },
+   "stats": {
+    "layers": 6,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In3.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In4.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu",
+     "In3.Cu",
+     "In4.Cu"
+    ],
+    "size_mm": [
+     61.2,
+     64.2
+    ],
+    "footprints": 112,
+    "pads": 633,
+    "nets": 95,
+    "connections": 391,
+    "human_ref": {
+     "tracks": 2084,
+     "tracks_per_layer": {
+      "B.Cu": 891,
+      "F.Cu": 1018,
+      "In2.Cu": 139,
+      "In3.Cu": 36
+     },
+     "length_mm": 2785.8,
+     "vias_through": 444,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 13,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+3V3_PI",
+       "+5V",
+       "/PCIe-M2/M2_LX",
+       "GND",
+       "M2_3V3"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "GND"
+      ],
+      "In4.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "+3V3_PI",
+       "+5V",
+       "GND"
+      ],
+      "In3.Cu": [
+       "+5V",
+       "M2_3V3"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 2,
+     "copper_drc_types": {
+      "copper_edge_clearance": 2
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.45,
+     "min_drill": 0.3
+    },
+    "export_json_kb": 1489.1
+   }
+  },
+  {
+   "id": "multilayer_planes/openair-max",
+   "category": "multilayer_planes",
+   "name": "openair-max",
+   "path": "extended/multilayer_planes/openair-max",
+   "bundled": false,
+   "title": "KiCad demo: One Air Max",
+   "author": "KiCad contributors",
+   "licence": "CC-BY-SA-4.0",
+   "licence_note": "Per demos/openair-max/LICENSE.txt; not redistributed.",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/openair-max",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "openair-max.kicad_pcb": "demos/openair-max/One-Air-Max.kicad_pcb",
+     "openair-max.kicad_pro": "demos/openair-max/One-Air-Max.kicad_pro"
+    },
+    "blobs": {
+     "openair-max.kicad_pcb": "f035dc2e63f156000babf3031684795599e5826a",
+     "openair-max.kicad_pro": "0c0488b4adcc5574f73ff25a49c664f73a4a6fd4"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "PWR",
+      "type": "power"
+     },
+     {
+      "name": "GND",
+      "type": "power"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "PWR",
+     "GND"
+    ],
+    "size_mm": [
+     99.4,
+     72.0
+    ],
+    "footprints": 210,
+    "pads": 655,
+    "nets": 120,
+    "connections": 492,
+    "human_ref": {
+     "tracks": 1654,
+     "tracks_per_layer": {
+      "B.Cu": 1075,
+      "F.Cu": 348,
+      "PWR": 185,
+      "GND": 46
+     },
+     "length_mm": 3704.2,
+     "vias_through": 410,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 34,
+     "zones_per_layer": {
+      "F.Cu": [
+       "+3V3",
+       "/Battery_holder/BAT1",
+       "/Battery_holder/BAT2",
+       "/Battery_holder/VBAT+",
+       "/Solar_module/SW1",
+       "/Solar_module/SW2",
+       "BAT-",
+       "GND",
+       "PGND"
+      ],
+      "B.Cu": [
+       "+3V3",
+       "+5VBAT",
+       "/Solar_module/SW1",
+       "/Solar_module/SW2",
+       "/Solar_module/VBAT",
+       "/VOUT1",
+       "/VOUT2",
+       "/VOUT3",
+       "/VOUT4",
+       "/VOUT5",
+       "/VOUT6",
+       "BAT-",
+       "GND",
+       "Net-(C24-Pad2)",
+       "Net-(F2-Pad2)",
+       "Net-(Q1-D)",
+       "Net-(U2-SW)",
+       "Net-(U6-SW)",
+       "PGND"
+      ],
+      "GND": [
+       "BAT-",
+       "GND",
+       "PGND"
+      ],
+      "PWR": [
+       "+3V3",
+       "+5VUSB"
+      ]
+     },
+     "unconnected": 0,
+     "copper_drc_errors": 217,
+     "copper_drc_types": {
+      "clearance": 13,
+      "zones_intersect": 1,
+      "padstack_invalid": 4,
+      "drill_out_of_range": 199
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.0,
+     "min_via": 0.3,
+     "min_drill": 0.508
+    },
+    "export_json_kb": 674.0
+   }
+  },
+  {
+   "id": "multilayer_planes/tinytapeout-demo",
+   "category": "multilayer_planes",
+   "name": "tinytapeout-demo",
+   "path": "extended/multilayer_planes/tinytapeout-demo",
+   "bundled": false,
+   "title": "KiCad demo: Tiny Tapeout",
+   "author": "KiCad contributors",
+   "licence": "Apache-2.0",
+   "licence_note": "Per demos/tiny_tapeout/LICENSE.txt; not redistributed.",
+   "home": "https://gitlab.com/kicad/code/kicad/-/tree/10.0.4/demos/tiny_tapeout",
+   "notes": "From the WeaveEngine sweep list.",
+   "upstream": {
+    "kind": "gitlab",
+    "repo": "kicad/code/kicad",
+    "ref": "10.0.4",
+    "files": {
+     "tinytapeout-demo.kicad_pcb": "demos/tiny_tapeout/tinytapeout-demo.kicad_pcb",
+     "tinytapeout-demo.kicad_pro": "demos/tiny_tapeout/tinytapeout-demo.kicad_pro"
+    },
+    "blobs": {
+     "tinytapeout-demo.kicad_pcb": "a8465878d46656c36617870f511e62c979298854",
+     "tinytapeout-demo.kicad_pro": "9ee155594a243d5706cabdaa4a254bd77b16cd8f"
+    }
+   },
+   "stats": {
+    "layers": 4,
+    "layer_stack": [
+     {
+      "name": "F.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In1.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "In2.Cu",
+      "type": "signal"
+     },
+     {
+      "name": "B.Cu",
+      "type": "signal"
+     }
+    ],
+    "inner_signal_layers": [],
+    "inner_plane_layers": [
+     "In1.Cu",
+     "In2.Cu"
+    ],
+    "size_mm": [
+     104.5,
+     81.0
+    ],
+    "footprints": 309,
+    "pads": 757,
+    "nets": 108,
+    "connections": 636,
+    "human_ref": {
+     "tracks": 2143,
+     "tracks_per_layer": {
+      "F.Cu": 1481,
+      "B.Cu": 658,
+      "In1.Cu": 1,
+      "In2.Cu": 3
+     },
+     "length_mm": 7743.9,
+     "vias_through": 405,
+     "vias_blind_buried": 0,
+     "vias_micro": 0,
+     "zones": 2,
+     "zones_per_layer": {
+      "F.Cu": [
+       "GND"
+      ],
+      "B.Cu": [
+       "GND"
+      ],
+      "In1.Cu": [
+       "GND"
+      ],
+      "In2.Cu": [
+       "GND"
+      ]
+     },
+     "unconnected": 1,
+     "copper_drc_errors": 12,
+     "copper_drc_types": {
+      "clearance": 9,
+      "shorting_items": 3
+     }
+    },
+    "rules": {
+     "min_clearance": 0.0,
+     "min_track": 0.16,
+     "min_via": 0.3,
+     "min_drill": 0.2
+    },
+    "export_json_kb": 1523.9
+   }
   }
  ]
 }
