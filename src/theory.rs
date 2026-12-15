@@ -1282,14 +1282,13 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 }
 
 /// The pieces of a passage's stretch over which the wires across the half-cut from c to the band stay the same,
-/// each (the wires across, from c; its stretch; its place along the band), and the wires across the passage's own
-/// half-cut, all of them (what lies inside the zone, wherever the path takes it): the wires across change only where
+/// each (the wires across, from c; its stretch; its place along the band): the wires across change only where
 /// the half-cut sweeps over a corner or an end of a wire. A zone is a disk, its radius the need along its
 /// half-cut; one half-cut for the whole stretch would hold that need all round c, where a wire turning on an end
 /// near c (and the wires ending inside its turn) lies across one half-cut and not beside it. A half-cut through a
 /// pad (`pads` not skipped) keeps the passage's; `skip`: a wire's segment not counted (its end at c); `at_c`:
 /// the vertices of c's own copper (a wire turning on one stays round c).
-fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> (Vec<(Vec<u32>, f64, f64, f64)>, Vec<u32>) {
+fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> Vec<(Vec<u32>, f64, f64, f64)> {
     // the wires across the half-cut from c to p, none where it runs through a pad (the pad's corners hold what lies
     // beyond it) other than the end pad of a wire it crosses there (its band runs on to the end inside): that is
     // the wire's copper
@@ -1323,7 +1322,7 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
         None => (Vec::new(), true),
     };
     if near.is_empty() && !shut_near {
-        return (vec![(Vec::new(), ps.lo, ps.hi, ps.along)], near);
+        return vec![(Vec::new(), ps.lo, ps.hi, ps.along)];
     }
     let mut at = vec![0.0];
     for w in bpts.windows(2) {
@@ -1406,13 +1405,7 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
     for m in &mut out {
         m.3 = ps.along.clamp(m.1, m.2);
     }
-    if shut_near {
-        let mut all: Vec<u32> = out.iter().flat_map(|m| m.0.iter().copied()).collect();
-        all.sort_unstable();
-        all.dedup();
-        return (out, all);
-    }
-    (out, near)
+    out
 }
 
 /// A zone: node, place along the band, the stretch of the band it owns.
@@ -1454,7 +1447,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
     });
     let off = Off::from_env();
     let nv = m.xy.len();
-    // one wire: its zones (with the wires inside each, by band) and its path round them
+    // one wire: its zones and its path round them
     let build = |bi: usize| -> (Track, usize, f64) {
         let run = &sk.runs[bi];
         let band = &sk.bands[bi];
@@ -1492,7 +1485,6 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // zones, one per passage of the band by a feature: (node, place along the band, stretch it owns), and
         // the wires across each one's half-cut
         let mut cand: Vec<Zone> = Vec::new();
-        let mut inside: Vec<Vec<u32>> = Vec::new();
         for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
             if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
                 continue;
@@ -1517,7 +1509,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 // every wire across the half-cut, this one's other passes of the feature too (its copper lies there),
                 // by the pieces of the stretch it stays the same over
                 let at_c = |v: usize| v == w || m.kind[w] == Kind::Pad && m.kind[v] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
-                let (parts, all) = pieces(&sk, r, l, c, bpts, &ps, None, &end_pads, &at_c);
+                let parts = pieces(&sk, r, l, c, bpts, &ps, None, &end_pads, &at_c);
                 for (crossed, lo, hi, along) in parts {
                     let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                     if own(w) && !stack.iter().any(|&n| n != net) {
@@ -1545,7 +1537,6 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
                     cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, neck: necked(w) }, along, lo, hi));
-                    inside.push(all.clone());
                 }
             }
         }
@@ -1579,7 +1570,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     let at_c = |v: usize| v == t.v || matches!(m.kind[t.v], Kind::Pad | Kind::Center) && matches!(m.kind[v], Kind::Pad | Kind::Center) && m.group_on(v, l) == m.group_on(t.v, l);
                     // the terminal's own wire leaves c by its end segment; its other passes by c lie across like any wire
                     let end_seg = if sk.ends[t.band][0] == Some(ti) { 0 } else { sk.bands[t.band].clip.len().saturating_sub(2) as u32 };
-                    let (parts, all) = pieces(&sk, r, l, c, bpts, &ps, Some((t.band, end_seg)), &skip, &at_c);
+                    let parts = pieces(&sk, r, l, c, bpts, &ps, Some((t.band, end_seg)), &skip, &at_c);
                     for (crossed, lo, hi, along) in parts {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                         // a terminal of this net is this wire's copper, unless other wires run between
@@ -1611,12 +1602,10 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                             if rr > cand[zi].0.s.abs() {
                                 let z = &mut cand[zi].0;
                                 (z.s, z.tight, z.n) = (s, tight, nr);
-                                inside[zi] = all.clone();
                             }
                             continue;
                         }
                         cand.push((Nd { c, s, id: nv * 1000 + at_point * 64 + pi, v: TERM, tight, n: nr, neck: necked(t.v) }, along, lo, hi));
-                        inside.push(all.clone());
                     }
                 }
             }
