@@ -179,8 +179,9 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
 
 /// Cost of one unit of cut history, mm of path.
 const HIST_UNIT: f64 = 1.0;
-/// Longest cut tested, mm: between potential obstacles, and between two via sites (both must be
-/// occupied for it to matter).
+/// Longest cut negotiated, mm: between potential obstacles, and between two via sites (both must be
+/// occupied for it to matter). A bound on cost alone: the oracle's test (`theory::check`) has none, and a
+/// longer cut over its room (a wide bundle between the rows of a DIP) is routed again from there.
 pub(crate) const CUT_R: f64 = 5.0;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;

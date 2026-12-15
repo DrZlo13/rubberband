@@ -64,9 +64,10 @@ router on the GPU. The features that shape the core come first (they decide its 
    pad corner twice with NET_179 and NET_51 between its legs, and the bands cross there (three places,
    `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
    inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
-   On the extended boards (full run, KiCad's DRC): interf_u 15 places and KiCad's clearance and
-   shorting_items there, also on lumenpnp-mobo and esp32-poe-l (slow list); hole and edge clearance on
-   cm5-minima, openair-max, esp32-poe-l; a net left on bm1 and cm5-minima.
+   On the extended boards (full run, KiCad's DRC): KiCad's clearance and shorting_items on lumenpnp-mobo
+   and esp32-poe-l (slow list); a net left on bm1. interf_u's 15 places (nine wires between the rows of a
+   DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole
+   and edge clearance and cm5-minima's net are gone.
 2. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
@@ -122,7 +123,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    it).
    For the GPU: the cut test, the construction and the copper check already run per item in parallel
    (rayon); flat arrays for the mesh, the bands and the cuts, not the whole `Router`.
-6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff, and zones of the
+   construction from what a band sees instead of `REACH` (8 mm): every feature in sight costs it tenfold, a
+   bound on a zone from the half-cut to the nearest point and the ends in the fan is too loose where one
+   passage owns the whole band (and a bound on the path's reach missed a zone passed on the other side);
+   straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
    finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the

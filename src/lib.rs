@@ -11,4 +11,5 @@ pub mod place;
 pub mod report;
 pub mod router;
 pub mod rules;
+pub mod sight;
 pub mod pour;

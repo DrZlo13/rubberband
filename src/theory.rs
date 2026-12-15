@@ -34,13 +34,16 @@ use crate::board::Pt;
 use crate::geom::{dist, in_ring};
 use crate::geometry::{dedup_path, disk_path_keep, Arc, DUP, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
-use crate::router::{Router, CUT_R, EPS};
+use crate::router::{Router, EPS};
 
 /// Grid cell for band segments and pads, mm.
 const CELL: f64 = 0.5;
-/// Features farther than this from a band get no zone for it, mm: as far as the cut test looks (a deep stack
-/// between a feature and a band — seven nets on a 0.4 mm pitch — needs a zone wider than 3 mm).
-const REACH: f64 = CUT_R;
+/// Features farther than this from a band get no zone for it, mm. A bound on cost alone, not on the board: a
+/// zone's half-cut runs through free space and may be of any length, as a cut of `check` may, but taking every
+/// feature a band sees costs the construction tenfold. A zone left out shows in the built copper, which is
+/// checked (`check::copper`) and routed again where it misses (`hold`). The widest zone met so far: 3.9 mm (nine
+/// wires between the rows of a DIP).
+const REACH: f64 = 8.0;
 /// Vertex of the zone of a terminal (not a vertex of the mesh).
 const TERM: usize = usize::MAX - 2;
 
@@ -209,6 +212,8 @@ pub struct Sketch {
     /// boundary edges of the board (the outline and cutouts)
     outline: Vec<(Pt, Pt, u32)>,
     outline_grid: HashMap<(i64, i64), Vec<u32>>,
+    /// what a point sees through free space (pads and the board edge block)
+    sight: crate::sight::Sight,
 }
 
 /// Is p in the copper at vertex v on layer l: its pad group there, or the via placed at it.
@@ -488,7 +493,8 @@ impl Sketch {
         for (i, &(a, b, _)) in outline.iter().enumerate() {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
-        Sketch { runs, bands, terms, ends, grid, corner_grid, pads, outline, outline_grid }
+        let sight = crate::sight::Sight::new(m, &outline.iter().map(|&(a, b, _)| (a, b)).collect::<Vec<_>>());
+        Sketch { runs, bands, terms, ends, grid, corner_grid, pads, outline, outline_grid, sight }
     }
 
     /// Corners and ends of the clipped bands of layer l in the box lo-hi.
@@ -784,21 +790,14 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
         }
         Feat::Edge(k) => {
             let mut best = (f64::INFINITY, m.xy[rep]);
-            let (x0, y0) = (((p[0] - CUT_R) / CELL).floor() as i64, ((p[1] - CUT_R) / CELL).floor() as i64);
-            let (x1, y1) = (((p[0] + CUT_R) / CELL).floor() as i64, ((p[1] + CUT_R) / CELL).floor() as i64);
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    for &i in sk.outline_grid.get(&(x, y)).into_iter().flatten() {
-                        let (a, b, ring) = sk.outline[i as usize];
-                        if ring != k {
-                            continue;
-                        }
-                        let q = closest_on_seg(p, a, b);
-                        let d = dist(p, q);
-                        if d < best.0 {
-                            best = (d, q);
-                        }
-                    }
+            for &(a, b, ring) in &sk.outline {
+                if ring != k {
+                    continue;
+                }
+                let q = closest_on_seg(p, a, b);
+                let d = dist(p, q);
+                if d < best.0 {
+                    best = (d, q);
                 }
             }
             best.1
@@ -807,30 +806,12 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
 }
 
 /// The cut test on the sketch: every cut from an obstacle vertex to the closest point of another
-/// feature within CUT_R that runs through free space; flow from the bands crossing it.
+/// feature it sees through free space (`crate::sight`, of any length); flow from the bands crossing it.
 pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
     let nl = m.layers.len();
-    // terminals by layer and CUT_R cell of their end points. A terminal here is the disk of its wire's end at
-    // e: the copper a wire cannot avoid (where it leaves is the construction's choice)
-    let cell = |p: Pt| ((p[0] / CUT_R).floor() as i64, (p[1] / CUT_R).floor() as i64);
-    let mut tgrid: HashMap<(usize, i64, i64), Vec<usize>> = HashMap::new();
-    for (i, t) in sk.terms.iter().enumerate().filter(|(_, t)| !in_via(r, t)) {
-        let c = cell(t.e);
-        tgrid.entry((t.l, c.0, c.1)).or_default().push(i);
-    }
-    let terms_near = |l: usize, p: Pt| -> Vec<usize> {
-        let (cx, cy) = cell(p);
-        let mut v: Vec<usize> = Vec::new();
-        for x in cx - 1..=cx + 1 {
-            for y in cy - 1..=cy + 1 {
-                v.extend(tgrid.get(&(l, x, y)).into_iter().flatten());
-            }
-        }
-        v.sort_unstable();
-        v.dedup();
-        v
-    };
+    // a terminal here is the disk of its wire's end at e: the copper a wire cannot avoid (where it leaves is the
+    // construction's choice)
     // pads of the copper a terminal ends in (a cut may run through them to the terminal's axis)
     let tpads = |t: &Term| -> Vec<usize> {
         match m.kind[t.v] {
@@ -839,9 +820,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         }
     };
     let tfeat = |t: &Term| feat(r, t.v, t.l);
-    // features with copper near p on layer l, but `own`: one vertex of each
-    // pads and board edges by the CUT_R cells their sides pass, with an obstacle vertex of each: a feature is
-    // near a point by its sides, not by its vertices (a long pad side or board edge may have none near)
+    // an obstacle vertex of every pad group and board edge ring, by layer
     let mut rep: HashMap<(usize, Feat), usize> = HashMap::new();
     for v in 0..m.xy.len() {
         if !matches!(m.kind[v], Kind::Pad | Kind::Outline) {
@@ -853,56 +832,67 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
             }
         }
     }
-    let mut sides: HashMap<(usize, i64, i64), Vec<(Feat, usize)>> = HashMap::new();
-    let mut side = |l: usize, f: Feat, a: Pt, b: Pt| {
-        let Some(&w) = rep.get(&(l, f)) else { return };
-        let ((x0, y0), (x1, y1)) = (cell([a[0].min(b[0]), a[1].min(b[1])]), cell([a[0].max(b[0]), a[1].max(b[1])]));
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                let v = sides.entry((l, x, y)).or_default();
-                if !v.iter().any(|x| x.0 == f) {
-                    v.push((f, w));
+    // features (one vertex of each) and terminals by layer and cell of the walk (`crate::sight`) their copper
+    // meets: a feature is near a point by its sides, not by its vertices
+    let mut by_cell: HashMap<(usize, crate::sight::Cell), (Vec<(Feat, usize)>, Vec<usize>)> = HashMap::new();
+    let mut put = |l: usize, lo: Pt, hi: Pt, f: Feat, w: usize| {
+        let (c0, c1) = (crate::sight::cell(lo), crate::sight::cell(hi));
+        for x in c0.0..=c1.0 {
+            for y in c0.1..=c1.1 {
+                let e = &mut by_cell.entry((l, (x, y))).or_default().0;
+                if !e.iter().any(|z| z.0 == f) {
+                    e.push((f, w));
                 }
             }
         }
     };
     for (i, pad) in m.pads.iter().enumerate() {
-        let ring = &pad.ring;
         for l in (0..nl).filter(|&l| pad.on(l)) {
-            for k in 0..ring.len() {
-                side(l, Feat::Group(m.group_of[i]), ring[k], ring[(k + 1) % ring.len()]);
+            let f = Feat::Group(m.group_of[i]);
+            if let Some(&w) = rep.get(&(l, f)) {
+                put(l, [pad.bbox[0], pad.bbox[1]], [pad.bbox[2], pad.bbox[3]], f, w);
             }
         }
     }
     for &(a, b, k) in &sk.outline {
         for l in 0..nl {
-            side(l, Feat::Edge(k), a, b);
+            if let Some(&w) = rep.get(&(l, Feat::Edge(k))) {
+                put(l, [a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])], Feat::Edge(k), w);
+            }
         }
     }
-    let feats_near = |l: usize, p: Pt, own: Option<Feat>| -> HashMap<Feat, usize> {
-        let mut seen: HashMap<Feat, usize> = HashMap::new();
-        for w in m.verts_near(p[0] - CUT_R, p[1] - CUT_R, p[0] + CUT_R, p[1] + CUT_R) {
-            if m.kind[w] == Kind::Site && is_obstacle(r, w, l) {
-                seen.insert(Feat::Via(w), w);
-            }
+    for w in (0..m.xy.len()).filter(|&w| m.kind[w] == Kind::Site) {
+        for l in (0..nl).filter(|&l| is_obstacle(r, w, l)) {
+            put(l, m.xy[w], m.xy[w], Feat::Via(w), w);
         }
-        let (cx, cy) = cell(p);
-        for x in cx - 1..=cx + 1 {
-            for y in cy - 1..=cy + 1 {
-                for &(f, w) in sides.get(&(l, x, y)).into_iter().flatten() {
-                    seen.entry(f).or_insert(w);
+    }
+    for (i, t) in sk.terms.iter().enumerate().filter(|(_, t)| !in_via(r, t)) {
+        by_cell.entry((t.l, crate::sight::cell(t.e))).or_default().1.push(i);
+    }
+    // the features and terminals p sees on layer l through free space, but `own`; `mine`: the pads of the copper
+    // p is on (they hide nothing from it)
+    let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
+        let mut fs: HashMap<Feat, usize> = HashMap::new();
+        let mut ts: Vec<usize> = Vec::new();
+        sk.sight.walk(m, l, p, mine, |c| {
+            if let Some((f, t)) = by_cell.get(&(l, c)) {
+                for &(f, w) in f {
+                    fs.entry(f).or_insert(w);
                 }
+                ts.extend_from_slice(t);
             }
-        }
+        });
         if let Some(f) = own {
-            seen.remove(&f);
+            fs.remove(&f);
         }
-        seen
+        ts.sort_unstable();
+        ts.dedup();
+        (fs, ts)
     };
     // one cut from a to b: its content, the room it needs, a bad cut if that is more than its length
     let cut = |l: usize, pa: Pt, a: End, q: Pt, b: End, skip_pads: &[usize], skip_bands: &[usize], tested: &mut usize, bad: &mut Vec<BadCut>| {
         let len = dist(pa, q);
-        if !(1e-9..=CUT_R).contains(&len) || sk.blocked(r, l, pa, q, skip_pads) {
+        if len < 1e-9 {
             return;
         }
         let nets: Vec<usize> = sk.crossings(l, pa, q, None).into_iter().filter(|x| !skip_bands.contains(&x.1)).map(|x| sk.bands[x.1].net).collect();
@@ -911,7 +901,8 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         }
         *tested += 1;
         let (ns, na) = (need(r, sk, l, a, b, &nets, false), need(r, sk, l, a, b, &nets, true));
-        if ns > len + 1e-6 || na > len + 1e-6 {
+        // whether the cut runs through free space matters only for one over its room (the dearer test)
+        if (ns > len + 1e-6 || na > len + 1e-6) && !sk.blocked(r, l, pa, q, skip_pads) {
             let nets = if nets.is_empty() {
                 [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].net) } else { None }).collect()
             } else {
@@ -939,13 +930,15 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                 let step = (1e-4f64).min(len / 2.0);
                 m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step])
             };
-            for (f, rep) in feats_near(l, pp, Some(fp)) {
+            let mine: Vec<usize> = if m.kind[p] == Kind::Pad { m.groups[m.group_on(p, l)].clone() } else { Vec::new() };
+            let (fs, ts) = seen(l, pp, Some(fp), &mine);
+            for (f, rep) in fs {
                 let q = closest(r, sk, l, f, rep, pp);
                 if !inward(q) {
                     cut(l, pp, End::V(p), q, End::V(rep), &[], &[], &mut tested, &mut bad);
                 }
             }
-            for ti in terms_near(l, pp) {
+            for ti in ts {
                 let t = &sk.terms[ti];
                 if tfeat(t) == fp {
                     continue;
@@ -970,11 +963,12 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
             let mut bad = Vec::new();
             if !in_via(r, t) {
                 let pa = t.e;
-                for (f, rep) in feats_near(l, pa, Some(own)) {
+                let (fs, ts) = seen(l, pa, Some(own), &mine);
+                for (f, rep) in fs {
                     let q = closest(r, sk, l, f, rep, pa);
                     cut(l, pa, End::T(ti), q, End::V(rep), &mine, &[t.band], &mut tested, &mut bad);
                 }
-                for tj in terms_near(l, pa) {
+                for tj in ts {
                     let u = &sk.terms[tj];
                     if tj == ti || tfeat(u) == own {
                         continue;
@@ -1343,7 +1337,7 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
         if de < 1e-9 {
             continue;
         }
-        let far = [e[0] + (e[0] - c[0]) / de * 2.0 * REACH, e[1] + (e[1] - c[1]) / de * 2.0 * REACH];
+        let far = [e[0] + (e[0] - c[0]) / de * sk.sight.diagonal(), e[1] + (e[1] - c[1]) / de * sk.sight.diagonal()];
         for &k in &segs {
             if let Some(t) = cross_t(bpts[k], bpts[k + 1], e, far) {
                 let x = at[k] + t * (at[k + 1] - at[k]);
@@ -1759,7 +1753,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let z = &sect[i];
                 let ray = |p: Pt| {
                     let d = dist(nd.c, p);
-                    let far = [nd.c[0] + (p[0] - nd.c[0]) / d * 2.0 * REACH, nd.c[1] + (p[1] - nd.c[1]) / d * 2.0 * REACH];
+                    let far = [nd.c[0] + (p[0] - nd.c[0]) / d * sk.sight.diagonal(), nd.c[1] + (p[1] - nd.c[1]) / d * sk.sight.diagonal()];
                     let mut at = 0.0;
                     let mut hit: Option<(f64, Pt)> = None;
                     for w in bpts.windows(2) {
