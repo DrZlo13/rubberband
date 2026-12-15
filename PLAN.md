@@ -48,23 +48,29 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Structure** (so that later changes stay local): the theory and geometry read
-   the whole `Router` (an explicit problem and topology for them when a second search or editing needs
-   it).
-2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
    bisections, via–via clearance from layer 0 only.
    The hairline sketch for a wire turning back past one corner with foreign wires between its legs (a
    lasso round its own end is counted as a crossing; a turn round a foreign pad is not yet).
-   Spread variants (none on the default run): on s9 (`--via-cost 4.2`) a wire turning back round a
+   First of these: the spread variants below run again on the construction by the theory, what is left
+   taken apart. Spread variants (none on the default run): on s9 (`--via-cost 4.2`) a wire turning back round a
    foreign pad (NET_3588 round a pad of NET_51) passes one pad corner twice with NET_179 and NET_51
    between its legs, and the bands cross there (three shorts); on s10 (`--growth 1.17`) a short of
    NET_6414 and NET_731 with no band crossing nor unsafe cut (construction); 0.156/0.2 on s9
    (`--via-cost 3.8`). Construction under other via prices (`tools/spread.sh` variants): a
    channel where the inner wire is slack while the outer wire's zone assumes it pressed (s9
    NET_1056/1059, 0.14 mm); 4 µm on tht_db25.
+2. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
+   (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
+   zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
+   WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
+   crkbd, lily58, lumenpnp, fomu, upduino, olimex-poe, KiCad's demos), each judged by KiCad's DRC
+   of the routed board against the same board stripped of its traces (only new errors count: real
+   boards fail KiCad's DRC before any routing); our own checks (cut test, clearance) stay as they are.
+
 3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
    with batched flips and a termination proof instead of "the innermost one" and pass limits;
    `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
@@ -81,7 +87,20 @@ end not counted, Maley pp. 310, 319).
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
    Solder mask: a trace across another net's mask opening (KiCad's solder mask bridge).
-5. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+5. **Structure** (so that later changes stay local): the theory and geometry read
+   the whole `Router` (an explicit problem and topology for them when a second search or editing needs
+   it).
+6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+   other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
+   Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
+   built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
+   First a mutable mesh, on a branch: a point inserted in a triangle's middle cell (the part no wire
+   cuts off, so no wire's relation to another changes) and edge flips that keep the topology (wires
+   keep the quadrilateral's outer edges; the order on the new diagonal follows from the corners they
+   cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
+   `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
+   fixed grid of via sites.
+7. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
@@ -109,48 +128,25 @@ end not counted, Maley pp. 310, 319).
    "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
    of one net's copper (acid traps) counted and blunted.
-6. **Construction you can trust** (before parts move: moving them is worth it only on copper that
-   holds): (a) the built copper checked, board edge, keepouts and holes included, and its places fed
-   back (done, below), left: the causes of what it catches (item 2); (b) (in a branch of its own, merged
-   when it is no worse: places at the first check, how often `hold` is needed, the construction's code) construction exactly by the theory (Maley's Algorithm R, Gao88
-   Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, pins and lost
-   zones), our additions as their own models on top. In the branch so far: a path segment is matched to
-   the band only over the stretch between its nodes' zones; a zone inside a held node's disk on its side
-   is not inserted; a reverse turn of any size drops the node (drawing keeps its own tolerance); a
-   half-cut through a pad holds nothing, but its neighbours still do, and a wire's end pad is that
-   wire's copper (crossed there, it counts); body zones and the zone passes gone (merged). Then: a zone
-   the path cuts into is sized by its sector (the ray through the path's nearest point, on to the band;
-   up to the path itself it would leave out the wires the path cuts across), lost zones 29 -> 23.
-   Walls stay: they are the pad edges as segments. Pins and lost zones stay as what holds the zones'
-   margin (sag and GRAZE): the lost ones left are a wire end lying on a zone's circle, microns in.
-7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
-   other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
-   Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
-   built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-   First a mutable mesh, on a branch: a point inserted in a triangle's middle cell (the part no wire
-   cuts off, so no wire's relation to another changes) and edge flips that keep the topology (wires
-   keep the quadrilateral's outer edges; the order on the new diagonal follows from the corners they
-   cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
-   `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
-   fixed grid of via sites.
 8. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
    Low gain, measured elsewhere (WeaveEngine, design 11): a Euclidean Steiner tree is 0.9–1.8 % shorter
    than the spanning tree, while drawn copper is 12–46 % over it, which is detours, not the tree's shape.
-9. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
-   (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
-   zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
-   WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
-   crkbd, lily58, lumenpnp, fomu, upduino, olimex-poe, KiCad's demos), each judged by KiCad's DRC
-   of the routed board against the same board stripped of its traces (only new errors count: real
-   boards fail KiCad's DRC before any routing); our own checks (cut test, clearance) stay as they are.
-
 ## Done
 
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- Construction you can trust (6): the built copper checked, board edge, keepouts and holes included, its
+  places fed back to the negotiation and said aloud, KiCad's DRC in the full run. Construction by the
+  theory (branch `exact-construction`, merged twice): a path segment matched to the band only over the
+  stretch between its nodes' zones; a zone inside a held node's disk not inserted; any reverse turn drops
+  the node; a half-cut through a pad holds nothing but its neighbours still do, a wire's end pad is that
+  wire's copper; a cut-in zone sized by its sector (the ray through the path's nearest point, on to the
+  band); body zones, the zone passes and the wires-inside bookkeeping removed. Walls stay (the pad edges
+  as segments), pins and lost zones stay (they hold the zones' margin). Places at the first check 5 -> 3
+  over the spread (one topology defect), totals unchanged.
 - The built copper held (`check::copper`, `Router::hold`): tracks with their arcs as drawn, vias and the
   pads' true outlines checked pair by pair against the board's clearances (as `tools/clearance.py`, within
   KiCad's 500 nm), 0.5 s on s9; where a place is left, the history of the edges round it goes up and its
