@@ -13,10 +13,15 @@ pub fn lerp(a: Pt, b: Pt, u: f64) -> Pt {
 }
 
 pub fn seg_dist(p: Pt, a: Pt, b: Pt) -> f64 {
+    dist(p, seg_near(p, a, b))
+}
+
+/// The point of the segment a-b nearest p.
+pub fn seg_near(p: Pt, a: Pt, b: Pt) -> Pt {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l2 = dx * dx + dy * dy;
     let u = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    dist(p, [a[0] + u * dx, a[1] + u * dy])
+    [a[0] + u * dx, a[1] + u * dy]
 }
 
 /// Point inside a ring (crossing parity).

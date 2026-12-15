@@ -1124,8 +1124,8 @@ fn hull_pen(a: Pt, ra: f64, b: Pt, rb: f64, p: Pt, q: Pt) -> (f64, f64) {
 /// (see `parts_over`). Path segments are given to passages by the places of their nodes, and a segment
 /// ending past a passage's start (a via the wire turns round) would otherwise count for that passage over
 /// its whole length, the wire's own start included.
-fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64, follows: (f64, f64)) -> f64 {
-    parts_over(a, b, bpts, lo, hi, follows).into_iter().map(|(p, q)| crate::geometry::seg_dist(c, p, q)).fold(f64::INFINITY, f64::min)
+fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64, follows: (f64, f64)) -> (f64, Pt) {
+    parts_over(a, b, bpts, lo, hi, follows).into_iter().map(|(p, q)| crate::geom::seg_near(c, p, q)).map(|x| (dist(c, x), x)).fold((f64::INFINITY, c), |x, y| if y.0 < x.0 { y } else { x })
 }
 
 /// Place along the band `bpts` of its point nearest to p, within the stretch [wa, wb] only.
@@ -1281,6 +1281,34 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
     out
 }
 
+/// The wires across the half-cut from c to p (bands, from c), none where it runs through a pad not in `pads`
+/// (the pad's corners hold what lies beyond it) other than the end pad of a wire it crosses there (its band runs
+/// on to the end inside): that is the wire's copper. `skip`: a wire's segment not counted (its end at c).
+fn half_cut(sk: &Sketch, r: &Router, l: usize, c: Pt, p: Pt, skip: Option<(usize, u32)>, pads: &[usize]) -> Option<Vec<u32>> {
+    let len = dist(c, p);
+    let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().filter(|x| x.0 < len - 1e-9).map(|x| (x.0, x.1 as u32)).collect();
+    for pad in sk.pads_across(r, l, c, p, pads)? {
+        let mut held = false;
+        for (ti, t) in sk.terms.iter().enumerate().filter(|(_, t)| t.l == l && matches!(r.m.kind[t.v], Kind::Pad | Kind::Center) && r.m.groups[r.m.group_on(t.v, l)].contains(&pad)) {
+            let band = &sk.bands[t.band];
+            let (pl, cl) = (&band.pts, &band.clip);
+            // the band's run inside its end copper: from the clipped end to the end
+            let run = if sk.ends[t.band][0] == Some(ti) { [pl[0], cl[0]] } else { [pl[pl.len() - 1], cl[cl.len() - 1]] };
+            if let Some(u) = cross_t(c, p, run[0], run[1]) {
+                held = true;
+                if !x.iter().any(|y| y.1 == t.band as u32) {
+                    x.push((u * len, t.band as u32));
+                }
+            }
+        }
+        if !held {
+            return None;
+        }
+    }
+    x.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(x.into_iter().map(|y| y.1).collect())
+}
+
 /// The pieces of a passage's stretch over which the wires across the half-cut from c to the band stay the same,
 /// each (the wires across, from c; its stretch; its place along the band): the wires across change only where
 /// the half-cut sweeps over a corner or an end of a wire. A zone is a disk, its radius the need along its
@@ -1289,33 +1317,7 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 /// pad (`pads` not skipped) keeps the passage's; `skip`: a wire's segment not counted (its end at c); `at_c`:
 /// the vertices of c's own copper (a wire turning on one stays round c).
 fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> Vec<(Vec<u32>, f64, f64, f64)> {
-    // the wires across the half-cut from c to p, none where it runs through a pad (the pad's corners hold what lies
-    // beyond it) other than the end pad of a wire it crosses there (its band runs on to the end inside): that is
-    // the wire's copper
-    let across = |p: Pt| -> Option<Vec<u32>> {
-        let len = dist(c, p);
-        let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().filter(|x| x.0 < len - 1e-9).map(|x| (x.0, x.1 as u32)).collect();
-        for pad in sk.pads_across(r, l, c, p, pads)? {
-            let mut held = false;
-            for (ti, t) in sk.terms.iter().enumerate().filter(|(_, t)| t.l == l && matches!(r.m.kind[t.v], Kind::Pad | Kind::Center) && r.m.groups[r.m.group_on(t.v, l)].contains(&pad)) {
-                let band = &sk.bands[t.band];
-                let (pl, cl) = (&band.pts, &band.clip);
-                // the band's run inside its end copper: from the clipped end to the end
-                let run = if sk.ends[t.band][0] == Some(ti) { [pl[0], cl[0]] } else { [pl[pl.len() - 1], cl[cl.len() - 1]] };
-                if let Some(u) = cross_t(c, p, run[0], run[1]) {
-                    held = true;
-                    if !x.iter().any(|y| y.1 == t.band as u32) {
-                        x.push((u * len, t.band as u32));
-                    }
-                }
-            }
-            if !held {
-                return None;
-            }
-        }
-        x.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Some(x.into_iter().map(|y| y.1).collect())
-    };
+    let across = |p: Pt| half_cut(sk, r, l, c, p, skip, pads);
     // the nearest half-cut shut: the pieces whose own half-cut is free still hold
     let (near, shut_near) = match across(ps.q) {
         Some(x) => (x, false),
@@ -1408,6 +1410,22 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
     out
 }
 
+/// What a zone is round: a mesh vertex, or the end of a wire (a terminal, by index).
+#[derive(Clone, Copy)]
+enum Src {
+    Feat(usize),
+    Term(usize),
+}
+
+/// How a zone was sized: what it is round, the wires across its half-cut (bands, from it), the wire's segment
+/// left out of them (a terminal's own end) and whether its stretch runs to either end of the wire.
+struct Sect {
+    src: Src,
+    stack: Vec<u32>,
+    skip: Option<(usize, u32)>,
+    open: [bool; 2],
+}
+
 /// A zone: node, place along the band, the stretch of the band it owns.
 type Zone = (Nd, f64, f64, f64);
 
@@ -1482,9 +1500,52 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // the wire's ends, fixed with its terminals
         let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
         let (s0, e0) = (end(0, p0), end(1, p1));
+        // a zone's size for the wires across its half-cut: (radius, tight, radius for the narrow wire), none where
+        // it holds nothing (copper of this net with no other wire between). It may not swallow an end of the wire
+        // its passage reaches (`open`; a passage that does not reach the end is cut off from it by the feature's
+        // other passes): down to the end where the exact need (no band EPS) still fits there, else the misfit stays
+        let size = |src: Src, c: Pt, stack: &[usize], open: [bool; 2]| -> Option<(f64, bool, f64)> {
+            let others = stack.iter().any(|&n| n != net);
+            let (full, exact, wv) = match src {
+                Src::Feat(w) => {
+                    if own(w) && !others {
+                        return None;
+                    }
+                    (zone_radius(r, w, l, net, stack, off, EPS), zone_radius(r, w, l, net, stack, off, 0.0), w)
+                }
+                Src::Term(ti) => {
+                    let t = &sk.terms[ti];
+                    if t.net == net && !others {
+                        return None;
+                    }
+                    (term_radius(r, t, l, net, stack, off, EPS), term_radius(r, t, l, net, stack, off, 0.0), t.v)
+                }
+            };
+            let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+            let mut rr = full;
+            if open[0] {
+                rr = rr.min(cap(s0));
+            }
+            if open[1] {
+                rr = rr.min(cap(e0));
+            }
+            (rr > 1e-6).then(|| (rr, rr < full - EPS, rr.min(full - narrow(r.w_at(net, wv))).max(0.0)))
+        };
+        // the pads a zone's half-cut may pass over: the wire's end copper, and a terminal's own
+        let cut_pads = |src: Src| -> Vec<usize> {
+            let mut p = end_pads.clone();
+            if let Src::Term(ti) = src {
+                let v = sk.terms[ti].v;
+                if matches!(m.kind[v], Kind::Pad | Kind::Center) {
+                    p.extend_from_slice(&m.groups[m.group_on(v, l)]);
+                }
+            }
+            p
+        };
         // zones, one per passage of the band by a feature: (node, place along the band, stretch it owns), and
         // the wires across each one's half-cut
         let mut cand: Vec<Zone> = Vec::new();
+        let mut sect: Vec<Sect> = Vec::new();
         for w in m.verts_near(x0 - REACH, y0 - REACH, x1 + REACH, y1 + REACH) {
             if m.kind[w] == Kind::Center || !is_obstacle(r, w, l) {
                 continue;
@@ -1510,33 +1571,15 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 // by the pieces of the stretch it stays the same over
                 let at_c = |v: usize| v == w || m.kind[w] == Kind::Pad && m.kind[v] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
                 let parts = pieces(&sk, r, l, c, bpts, &ps, None, &end_pads, &at_c);
+                let open = [ps.lo == f64::NEG_INFINITY, ps.hi == f64::INFINITY];
                 for (crossed, lo, hi, along) in parts {
                     let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
-                    if own(w) && !stack.iter().any(|&n| n != net) {
-                        continue;
-                    }
-                    // a zone may not swallow an end of the wire its passage reaches (a passage that does not reach
-                    // the end is cut off from it by the feature's other passes): down to the end where the exact need
-                    // (no band EPS) still fits there, else the misfit stays
-                    let full = zone_radius(r, w, l, net, &stack, off, EPS);
-                    let exact = zone_radius(r, w, l, net, &stack, off, 0.0);
-                    let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
-                    let mut rr = full;
-                    if ps.lo == f64::NEG_INFINITY {
-                        rr = rr.min(cap(s0));
-                    }
-                    if ps.hi == f64::INFINITY {
-                        rr = rr.min(cap(e0));
-                    }
-                    let tight = rr < full - EPS;
-                    if rr <= 1e-6 {
-                        continue;
-                    }
-                    let nr = rr.min(full - narrow(r.w_at(net, w))).max(0.0);
+                    let Some((rr, tight, nr)) = size(Src::Feat(w), c, &stack, open) else { continue };
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
                     cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, neck: necked(w) }, along, lo, hi));
+                    sect.push(Sect { src: Src::Feat(w), stack: crossed, skip: None, open });
                 }
             }
         }
@@ -1571,28 +1614,12 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     // the terminal's own wire leaves c by its end segment; its other passes by c lie across like any wire
                     let end_seg = if sk.ends[t.band][0] == Some(ti) { 0 } else { sk.bands[t.band].clip.len().saturating_sub(2) as u32 };
                     let parts = pieces(&sk, r, l, c, bpts, &ps, Some((t.band, end_seg)), &skip, &at_c);
+                    let open = [ps.lo == f64::NEG_INFINITY, ps.hi == f64::INFINITY];
                     for (crossed, lo, hi, along) in parts {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                         // a terminal of this net is this wire's copper, unless other wires run between
-                        if t.net == net && !stack.iter().any(|&n| n != net) {
-                            continue;
-                        }
-                        // a zone may not swallow an end of this wire its passage reaches, as for features
-                        let exact = term_radius(r, t, l, net, &stack, off, 0.0);
-                        let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
-                        let full = term_radius(r, t, l, net, &stack, off, EPS);
-                        let mut rr = full;
-                        if ps.lo == f64::NEG_INFINITY {
-                            rr = rr.min(cap(s0));
-                        }
-                        if ps.hi == f64::INFINITY {
-                            rr = rr.min(cap(e0));
-                        }
-                        let tight = rr < full - EPS;
-                        if rr <= 1e-6 {
-                            continue;
-                        }
-                        let nr = rr.min(full - narrow(r.w_at(net, t.v))).max(0.0);
+                        let Some((rr, tight, nr)) = size(Src::Term(ti), c, &stack, open) else { continue };
+                        let z = Sect { src: Src::Term(ti), stack: crossed, skip: Some((t.band, end_seg)), open };
                         if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                             eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                         }
@@ -1600,12 +1627,14 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         let s = if side > 0.0 { rr } else { -rr };
                         if let Some(zi) = cand.iter().position(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
                             if rr > cand[zi].0.s.abs() {
-                                let z = &mut cand[zi].0;
-                                (z.s, z.tight, z.n) = (s, tight, nr);
+                                let x = &mut cand[zi].0;
+                                (x.s, x.tight, x.n) = (s, tight, nr);
+                                sect[zi] = z;
                             }
                             continue;
                         }
                         cand.push((Nd { c, s, id: nv * 1000 + at_point * 64 + pi, v: TERM, tight, n: nr, neck: necked(t.v) }, along, lo, hi));
+                        sect.push(z);
                     }
                 }
             }
@@ -1699,8 +1728,8 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             arcs = a;
             kept = k;
             rounds += 1;
-            let mut worst: Option<(f64, usize)> = None;
-            for (i, &(nd, _, lo, hi)) in cand.iter().enumerate() {
+            let mut worst: Option<(f64, usize, Nd)> = None;
+            for (i, &(mut nd, _, lo, hi)) in cand.iter().enumerate() {
                 if kept.iter().any(|x| x.id == nd.id) || lost.contains(&nd.id) {
                     continue;
                 }
@@ -1714,7 +1743,6 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 if kept.iter().any(inside) {
                     continue;
                 }
-                let rr = nd.s.abs();
                 // only the part of the path over the stretch of the band this passage owns (by the places of
                 // the nodes along the band)
                 let over: Vec<usize> = (0..path.len().saturating_sub(1))
@@ -1723,7 +1751,42 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
                     })
                     .collect();
-                let dmin = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi, (ranks[owner[j]], ranks[owner[j + 1]]))).fold(f64::INFINITY, f64::min);
+                let (dmin, near) = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi, (ranks[owner[j]], ranks[owner[j + 1]]))).fold((f64::INFINITY, nd.c), |x, y| if y.0 < x.0 { y } else { x });
+                // the zone by the wires across its half-cut toward the path (Gao88: the cut from the feature to the
+                // wire, its sector): from the feature through the path's nearest point on to the band (the band
+                // keeps the topology; the path, cutting in, would leave out the wires it cuts across). Fewer
+                // where the band passed a wire's end beside that direction and not across it
+                let z = &sect[i];
+                let ray = |p: Pt| {
+                    let d = dist(nd.c, p);
+                    let far = [nd.c[0] + (p[0] - nd.c[0]) / d * 2.0 * REACH, nd.c[1] + (p[1] - nd.c[1]) / d * 2.0 * REACH];
+                    let mut at = 0.0;
+                    let mut hit: Option<(f64, Pt)> = None;
+                    for w in bpts.windows(2) {
+                        let len = dist(w[0], w[1]);
+                        if let Some(t) = cross_t(w[0], w[1], nd.c, far) {
+                            let x = at + t * len;
+                            let q = crate::geom::lerp(w[0], w[1], t);
+                            if lo <= x && x <= hi && hit.is_none_or(|h| dist(nd.c, q) < h.0) {
+                                hit = Some((dist(nd.c, q), q));
+                            }
+                        }
+                        at += len;
+                    }
+                    hit.map(|h| h.1)
+                };
+                if dmin < nd.s.abs() - 1e-4 && dmin > 1e-9 && !z.stack.is_empty() {
+                    let fewer = |x: &Vec<u32>| x.len() < z.stack.len() && {
+                        let mut it = z.stack.iter();
+                        x.iter().all(|b| it.any(|y| y == b))
+                    };
+                    if let Some(x) = ray(near).and_then(|q| half_cut(sk, r, l, nd.c, q, z.skip, &cut_pads(z.src))).filter(fewer) {
+                        let stack: Vec<usize> = x.iter().map(|&b| sk.bands[b as usize].net).collect();
+                        let Some((rr, tight, nr)) = size(z.src, nd.c, &stack, z.open) else { continue };
+                        (nd.s, nd.tight, nd.n) = (rr * nd.s.signum(), tight, nr);
+                    }
+                }
+                let rr = nd.s.abs();
                 // the path may also clear the zone by passing the feature on the other side: the band and
                 // the path over that stretch then wind round the feature (a change of homotopy, as deep as
                 // the zone and the distance together)
@@ -1736,7 +1799,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     0.0
                 };
                 if pen > 0.0 && worst.is_none_or(|w| pen > w.0) {
-                    worst = Some((pen, i));
+                    worst = Some((pen, i, nd));
                 }
             }
             // a path segment into the hull of a wall's two disks deeper than into a disk it does not hold: the
@@ -1817,11 +1880,11 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     }
                 }
                 if let Some((pen, e, _)) = notch {
-                    worst = Some((pen, e));
+                    worst = Some((pen, e, cand[e].0));
                 }
             }
-            let Some((pen, i)) = worst else { break };
-            let (nd, a, _, _) = cand[i];
+            let Some((pen, i, nd)) = worst else { break };
+            let a = cand[i].1;
             if let Some((_, _, Some((at, rank)))) = notch {
                 let dup = Nd { id: nd.id | DUP, ..nodes.iter().find(|x| x.id == nd.id).copied().unwrap() };
                 if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
@@ -1997,10 +2060,10 @@ mod grid_tests {
         let band = [[0.0, 0.0], [2.0, 0.0]];
         let c = [0.0, 0.5];
         // the whole segment passes through c; over the stretch from 1 on it is 1 away
-        assert!((part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, 1.0, f64::INFINITY, ALL) - 1.0).abs() < 1e-6);
-        assert!(part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, f64::NEG_INFINITY, f64::INFINITY, ALL) < 1e-12);
+        assert!((part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, 1.0, f64::INFINITY, ALL).0 - 1.0).abs() < 1e-6);
+        assert!(part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, f64::NEG_INFINITY, f64::INFINITY, ALL).0 < 1e-12);
         // a segment entirely before the stretch is not over it
-        assert_eq!(part_dist(c, [0.0, 0.5], [0.5, 0.5], &band, 1.0, f64::INFINITY, ALL), f64::INFINITY);
+        assert_eq!(part_dist(c, [0.0, 0.5], [0.5, 0.5], &band, 1.0, f64::INFINITY, ALL).0, f64::INFINITY);
     }
 
     #[test]
