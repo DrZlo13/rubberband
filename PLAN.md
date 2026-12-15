@@ -55,14 +55,11 @@ end not counted, Maley pp. 310, 319).
    bisections, via–via clearance from layer 0 only.
    The hairline sketch for a wire turning back past one corner with foreign wires between its legs (a
    lasso round its own end is counted as a crossing; a turn round a foreign pad is not yet).
-   First of these: the spread variants below run again on the construction by the theory, what is left
-   taken apart. Spread variants (none on the default run): on s9 (`--via-cost 4.2`) a wire turning back round a
-   foreign pad (NET_3588 round a pad of NET_51) passes one pad corner twice with NET_179 and NET_51
-   between its legs, and the bands cross there (three shorts); on s10 (`--growth 1.17`) a short of
-   NET_6414 and NET_731 with no band crossing nor unsafe cut (construction); 0.156/0.2 on s9
-   (`--via-cost 3.8`). Construction under other via prices (`tools/spread.sh` variants): a
-   channel where the inner wire is slack while the outer wire's zone assumes it pressed (s9
-   NET_1056/1059, 0.14 mm); 4 µm on tht_db25.
+   Spread variants at the first check (before `hold`), on the construction by the theory: only s9 at
+   `--via-cost 4.2`, a wire turning back round a foreign pad (NET_3588 round a pad of NET_51) passes one
+   pad corner twice with NET_179 and NET_51 between its legs, and the bands cross there (three places,
+   `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
+   inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
 2. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
