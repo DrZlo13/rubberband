@@ -25,12 +25,12 @@ for b in json.load(open('test_data/manifest.json'))['boards']:
     if b['bundled'] and b['category'] != 'cypress':
         print(b['name'])"); do boards="$boards out/td/$p.json"; done
   for f in out/quick_local.txt out/full_local.txt; do [ -f $f ] && boards="$boards $(grep -v '^#' $f)"; done
-  # extended boards that are fetched, exported here if missing or older (KiCad's Python)
+  # extended boards that are fetched, exported here if missing or older than the board or the exporter (KiCad's Python)
   PY=${PY:-/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3}
   for n in $(grep -v '^#' tools/extended_boards.txt); do
     pcb=$(ls test_data/extended/*/$n/$n.kicad_pcb 2>/dev/null | head -1)
     [ -n "$pcb" ] || continue
-    if [ ! -f out/td/$n.json ] || [ "$pcb" -nt out/td/$n.json ]; then
+    if [ ! -f out/td/$n.json ] || [ "$pcb" -nt out/td/$n.json ] || [ kicad/export_board.py -nt out/td/$n.json ]; then
       "$PY" kicad/export_board.py "$pcb" out/td/$n.json > /dev/null 2>&1 || { echo "$n EXPORT FAILED" >&2; continue; }
     fi
     boards="$boards out/td/$n.json"

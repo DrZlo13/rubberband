@@ -18,7 +18,9 @@ import json, sys, collections
 out = sys.argv[1]
 d = json.load(open(f'{out}/drc.json'))
 skip = ('lib_footprint_issues', 'lib_footprint_mismatch', 'text_thickness', 'text_height')
-key = lambda x: (x['type'], tuple(sorted(i['description'] for i in x['items'])))
+# a check of one item names the rule area it ran under as a second item (its layers differ once the board
+# has tracks on another layer): not part of the violation
+key = lambda x: (x['type'], tuple(sorted(i['description'] for i in x['items'] if not i['description'].startswith('Rule Area'))))
 base = {key(x) for x in json.load(open(f'{out}/drc_base.json'))['violations']}
 fresh = [x for x in d['violations'] if x['type'] not in skip and not x['type'].startswith('silk') and key(x) not in base]
 # errors are the places; warnings (a sliver of pour, a dangling track) are counted apart

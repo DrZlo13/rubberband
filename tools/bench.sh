@@ -25,7 +25,7 @@ for p in $boards; do
   name=$(basename "$p")
   pcb=test_data/$p/$name.kicad_pcb
   src=out/td/$name.json
-  if [ ! -f "$src" ] || [ "$pcb" -nt "$src" ]; then
+  if [ ! -f "$src" ] || [ "$pcb" -nt "$src" ] || [ kicad/export_board.py -nt "$src" ]; then
     "$PY" kicad/export_board.py "$pcb" "$src" > /dev/null 2>&1 || { echo "$name EXPORT FAILED"; fail=$((fail+1)); continue; }
   fi
   out=out/td/${TAG}rub_$name.json

@@ -68,11 +68,14 @@ def main(src, dst):
             continue
         nc = ns.GetEffectiveNetClass(name)
         cname = str(nc.GetName())
+        # the class's sizes, inside the board's own minimums (KiCad takes the class's and flags them in DRC):
+        # track width, hole, via diameter, annular ring
+        drill = max(nc.GetViaDrill() * MM, ds.m_MinThroughDrill * MM)
         classes[cname] = {
             'clearance': nc.GetClearance() * MM,
-            'track_width': nc.GetTrackWidth() * MM,
-            'via_diameter': nc.GetViaDiameter() * MM,
-            'via_drill': nc.GetViaDrill() * MM,
+            'track_width': max(nc.GetTrackWidth() * MM, ds.m_TrackMinWidth * MM),
+            'via_diameter': max(nc.GetViaDiameter() * MM, ds.m_ViasMinSize * MM, drill + 2 * ds.m_ViasMinAnnularWidth * MM),
+            'via_drill': drill,
         }
         nets[name] = {'class': cname}
 
@@ -172,6 +175,7 @@ def main(src, dst):
         'outline': polyset(outline),
         'rules': {'min_clearance': ds.m_MinClearance * MM, 'min_track': ds.m_TrackMinWidth * MM,
                   'min_via': ds.m_ViasMinSize * MM, 'min_drill': ds.m_MinThroughDrill * MM,
+                  'min_annular': ds.m_ViasMinAnnularWidth * MM,
                   'edge_clearance': ds.m_CopperEdgeClearance * MM,
                   'hole_clearance': ds.m_HoleClearance * MM},
         'classes': classes, 'nets': nets, 'pads': pads, 'tracks': tracks, 'vias': vias,

@@ -24,7 +24,9 @@ def main():
     b = pcbnew.LoadBoard(src)
     for t in list(b.GetTracks()):
         b.Remove(t)
-    mm = pcbnew.FromMM
+    # to nm, rounded: pcbnew.FromMM truncates (0.1524 mm → 152399 nm, under a 0.1524 mm minimum)
+    def mm(x):
+        return int(round(x * 1e6))
 
     def v2(p):
         return pcbnew.VECTOR2I(mm(p[0]), mm(p[1]))

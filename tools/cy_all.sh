@@ -14,7 +14,7 @@ BIN=${BIN:-./target/release/rb}
 boards=${*:-1 2 3 4 5 6 7 8 9 10}
 mkdir -p out/cy
 for n in $boards; do
-  if [ ! -f out/cy/s$n.json ] || [ test_data/cypress/s$n/s$n.kicad_pcb -nt out/cy/s$n.json ]; then
+  if [ ! -f out/cy/s$n.json ] || [ test_data/cypress/s$n/s$n.kicad_pcb -nt out/cy/s$n.json ] || [ kicad/export_board.py -nt out/cy/s$n.json ]; then
     "$PY" kicad/export_board.py test_data/cypress/s$n/s$n.kicad_pcb out/cy/s$n.json > /dev/null 2>&1 \
       || { echo "s$n EXPORT FAILED"; exit 1; }
   fi
