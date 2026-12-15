@@ -15,8 +15,9 @@ Semantics (as DRC_ENGINE::EvalRules in KiCad):
 - if none matches, the larger of the items' clearances: the local clearance of the pad/footprint,
   otherwise the net class (Default for a pad without a net);
 - the result is not less than the board minimum clearance;
-- with a via in the pair, not less than the board's hole clearance from the via's drill (by its class) either:
-  the copper of the via stands that much less out past its hole (KiCad checks both).
+- with a via or a drilled pad in the pair, not less than the board's hole clearance from its hole either: the
+  copper stands that much less out past the hole (KiCad checks both; a pad with a thin ring or none, or a hole
+  off the middle of its pad, holds the other copper further than its clearance).
 
 The condition language is a subset: `== != < > <= >= && || !`, parentheses, single-quoted strings
 (with `*`/`?` wildcards in `==`/`!=`, case-insensitive), numbers with units; properties Type, NetName,
@@ -318,6 +319,33 @@ def width_rules(b, dru_text):
 
 # ---- tables
 
+def ring(p):
+    """How far the pad's copper stands out from its hole's centre at the nearest (the least over its flashed
+    layers; 0 where the centre is not inside the copper). A pad with no copper is a hole keepout, not a pad."""
+    def seg(q, a, c):
+        dx, dy = c[0] - a[0], c[1] - a[1]
+        t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / ((dx * dx + dy * dy) or 1.0)
+        t = min(1.0, max(0.0, t))
+        return ((q[0] - a[0] - t * dx) ** 2 + (q[1] - a[1] - t * dy) ** 2) ** 0.5
+
+    def inside(q, ring):
+        n, k = False, len(ring)
+        for i in range(k):
+            a, c = ring[i], ring[(i + 1) % k]
+            if (a[1] > q[1]) != (c[1] > q[1]) and q[0] < a[0] + (q[1] - a[1]) * (c[0] - a[0]) / (c[1] - a[1]):
+                n = not n
+        return n
+
+    q, best = p['pos'], None
+    for polys in p['shapes'].values():
+        for poly in polys:
+            r = 0.0
+            if inside(q, poly[0]):
+                r = min(seg(q, c[i], c[(i + 1) % len(c)]) for c in poly for i in range(len(c)))
+            best = r if best is None else min(best, r)
+    return best
+
+
 def clearance_tables(b, dru_text):
     rules = [(name, layer, Expr(cond) if cond else None, cmin) for name, layer, cond, cmin in parse_rules(dru_text or '')]
     layers = [l['name'] for l in b['layers']]
@@ -342,7 +370,8 @@ def clearance_tables(b, dru_text):
         if own is None:
             own = cls.get(c, {}).get('clearance', default_clr)
         return {'type': 'Pad', 'net': p['net'], 'netclass': c, 'ref': p['ref'], 'num': p['num'],
-                'lib': fp.get('lib'), 'layers': p['layers'], 'own': own}
+                'lib': fp.get('lib'), 'layers': p['layers'], 'own': own,
+                'ring': ring(p) if p.get('drill') else None, 'drill': p.get('drill', 0.0)}
 
     def zone_item(z):
         c = b['nets'][z['net']]['class'] if z['net'] in b['nets'] else 'Default'
@@ -367,7 +396,9 @@ def clearance_tables(b, dru_text):
     hc = b['rules'].get('hole_clearance', 0.0) or 0.0
 
     def hole(x):
-        """Clearance from a via's copper that keeps the board's hole clearance from its drill."""
+        """Clearance from a via's or a drilled pad's copper that keeps the board's hole clearance from its hole."""
+        if x['type'] == 'Pad' and x['ring'] is not None:
+            return hc + x['drill'] / 2 - x['ring']
         if x['type'] != 'Via':
             return 0.0
         c = cls.get(x['netclass'], cls.get('Default', {}))

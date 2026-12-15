@@ -193,19 +193,26 @@ impl Board {
         crate::geom::bbox(&pts)
     }
 
+    /// The largest clearance of pad `i` to any track or via (its rows of the clearance tables).
+    fn pad_clearance(&self, i: usize) -> f64 {
+        let Some(c) = &self.clr else { return 0.0 };
+        c.pw.values().flat_map(|t| t.values()).map(|rows| &rows[i]).fold(0.0, |m, (d, x)| x.values().fold(m.max(*d), |m, v| m.max(*v)))
+    }
+
     /// Areas copper may not enter: the board's keepouts, and every hole on the layers its pad has no copper
-    /// on (a mounting hole, an unflashed layer), as a polygon round it at the hole clearance from its wall
+    /// on (a mounting hole, an unflashed layer), as a polygon round it at the hole clearance from its wall, or
+    /// at the pad's own clearance where that is larger (KiCad holds a hole without copper by both)
     /// (circumscribed, so the clearance holds between the vertices too). Nothing of any net, no via and no
     /// pour goes in.
     pub fn keepout_areas(&self) -> Vec<Keepout> {
         const SIDES: usize = 32;
         let mut out = self.keepouts.clone();
-        for p in self.pads.iter().filter(|p| p.drill > 0.0) {
+        for (i, p) in self.pads.iter().enumerate().filter(|(_, p)| p.drill > 0.0) {
             let layers: Vec<String> = self.layers.iter().map(|l| l.name.clone()).filter(|l| !p.shapes.contains_key(l)).collect();
             if layers.is_empty() {
                 continue;
             }
-            let r = (p.drill / 2.0 + self.rules.hole_clearance) / (std::f64::consts::PI / SIDES as f64).cos();
+            let r = (p.drill / 2.0 + self.rules.hole_clearance.max(self.pad_clearance(i))) / (std::f64::consts::PI / SIDES as f64).cos();
             let ring: Vec<Pt> = (0..=SIDES)
                 .map(|k| {
                     let a = std::f64::consts::TAU * (k % SIDES) as f64 / SIDES as f64;

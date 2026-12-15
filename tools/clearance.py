@@ -163,19 +163,20 @@ def check(b, r):
                 p = x.representative_point()
                 keep[(n, ko['name'])] = (round(p.x, 3), round(p.y, 3))
     # holes where the pad has no copper (a mounting hole, an unflashed layer): routed copper of another net
-    # closer to the hole's wall than hole_clearance
+    # closer to the hole's wall than hole_clearance, or than the pad's own clearance where that is larger
     hc = b.get('rules', {}).get('hole_clearance', 0.0) or 0.0
     holes = {}
-    for p in b['pads']:
+    for j, p in enumerate(b['pads']):
         if not p.get('drill'):
             continue
+        pc = max(max([row[0], *row[1].values()]) for L in c['pw'].values() for t in L.values() for row in [t[j]])
         hole = Point(p['pos'])
         for i, (l, n, g, ri, k, _) in enumerate(items):
             if k == 'pad' or l in p['shapes'] or (p['net'] and n == p['net']):
                 continue
             d = g.distance(hole) - ri - p['drill'] / 2
             key = (n, p['ref'])
-            if d < hc - DRC_EPS and (key not in holes or d < holes[key][0]):
+            if d < max(hc, pc) - DRC_EPS and (key not in holes or d < holes[key][0]):
                 q = nearest_points(g, hole)[0]
                 holes[key] = (d, (round(q.x, 3), round(q.y, 3)))
     return worst, edge, ec, keep, holes

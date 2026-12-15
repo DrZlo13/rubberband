@@ -176,7 +176,9 @@ def main(src, dst):
         'rules': {'min_clearance': ds.m_MinClearance * MM, 'min_track': ds.m_TrackMinWidth * MM,
                   'min_via': ds.m_ViasMinSize * MM, 'min_drill': ds.m_MinThroughDrill * MM,
                   'min_annular': ds.m_ViasMinAnnularWidth * MM,
-                  'edge_clearance': ds.m_CopperEdgeClearance * MM,
+                  # the outline's arcs are chords with their ends on the arc, up to the board's max error off it
+                  # (out of the board on a concave arc): copper keeps that much further from the outline
+                  'edge_clearance': (ds.m_CopperEdgeClearance + ds.m_MaxError) * MM,
                   'hole_clearance': ds.m_HoleClearance * MM},
         'classes': classes, 'nets': nets, 'pads': pads, 'tracks': tracks, 'vias': vias,
         'zones': zones, 'keepouts': keepouts, 'footprints': footprints,
