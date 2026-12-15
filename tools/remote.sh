@@ -6,9 +6,10 @@
 # routes and checks them here (tools/clearance.py; a single run also with KiCad's DRC, kicad/drc_route.sh,
 # on the boards whose .kicad_pcb is here: only what the original board does not have counts).
 #   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' tools/remote.sh [board.json ...]
-# Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, and local
-# boards from out/quick_local.txt and out/full_local.txt. Boards must be exported already
-# (tools/cy_all.sh, tools/bench.sh). Results: out/remote/.
+# Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, the fetched
+# extended boards of tools/extended_boards.txt, and local boards from out/quick_local.txt and
+# out/full_local.txt. Boards must be exported already (tools/cy_all.sh, tools/bench.sh), extended ones
+# are exported here. Results: out/remote/.
 cd "$(dirname "$0")/.."
 set -e
 REMOTE=${REMOTE:?set REMOTE=user@host}
@@ -24,6 +25,16 @@ for b in json.load(open('test_data/manifest.json'))['boards']:
     if b['bundled'] and b['category'] != 'cypress':
         print(b['name'])"); do boards="$boards out/td/$p.json"; done
   for f in out/quick_local.txt out/full_local.txt; do [ -f $f ] && boards="$boards $(grep -v '^#' $f)"; done
+  # extended boards that are fetched, exported here if missing or older (KiCad's Python)
+  PY=${PY:-/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3}
+  for n in $(grep -v '^#' tools/extended_boards.txt); do
+    pcb=$(ls test_data/extended/*/$n/$n.kicad_pcb 2>/dev/null | head -1)
+    [ -n "$pcb" ] || continue
+    if [ ! -f out/td/$n.json ] || [ "$pcb" -nt out/td/$n.json ]; then
+      "$PY" kicad/export_board.py "$pcb" out/td/$n.json > /dev/null 2>&1 || { echo "$n EXPORT FAILED" >&2; continue; }
+    fi
+    boards="$boards out/td/$n.json"
+  done
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

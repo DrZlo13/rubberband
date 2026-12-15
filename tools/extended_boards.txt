@@ -1,0 +1,25 @@
+# Extended boards (test_data/manifest.json, fetched by tools/fetch_test_data.py) in the full run
+# (tools/remote.sh): each routes in under ~150 s there. Fetched ones only; exported on the way.
+bm1
+bm3
+bm4
+bm6
+bm7
+bm8
+bm9
+bm10
+argos-demo
+castor-mainboard
+cm5-minima
+cvbs-mipi-bridge
+hubble-lens
+interf_u
+lumenpnp-ftp
+multichannel-mixer
+openair-max
+sonde-xilinx
+sweep-bling-lp
+# slower, by hand (seconds there): xerxes 254, lumenpnp-mobo 347, esp32-poe-l 377, stickhub 401,
+# coldfire 510, esp32-poe-e 656, cm4-lvds-adapter 2054, rp2350-pico2-bb48 4964; discretesim-hwtest,
+# emberone, tinytapeout-demo and video unfinished after two hours; corne-cherry, lily58-pro-v2 and operacake
+# still negotiating after 50 minutes

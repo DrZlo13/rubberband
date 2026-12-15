@@ -219,6 +219,12 @@ impl Board {
 
     pub fn load(path: &str) -> anyhow::Result<Board> {
         let f = std::fs::File::open(path)?;
-        Ok(serde_json::from_reader(std::io::BufReader::new(f))?)
+        let mut b: Board = serde_json::from_reader(std::io::BufReader::new(f))?;
+        // a contour with a point repeated in a row (the export rounds to 10 nm) has a side of no length: one point
+        let polys = b.outline.iter_mut().chain(b.pads.iter_mut().flat_map(|p| p.shapes.values_mut().flatten())).chain(b.zones.iter_mut().flat_map(|z| z.poly.iter_mut())).chain(b.keepouts.iter_mut().flat_map(|k| k.poly.iter_mut()));
+        for ring in polys.flatten() {
+            ring.dedup();
+        }
+        Ok(b)
     }
 }

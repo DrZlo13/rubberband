@@ -214,6 +214,11 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         rings.push(ring.iter().map(|&p| add(&mut xy, p, Kind::Outline, None)).collect());
     }
     let edge_dist = |q: Pt| edge.iter().map(|r| ring_dist(q, r)).fold(f64::INFINITY, f64::min);
+    let inset = (b.rules.edge_clearance / 2.0).max(SIMPLIFY + 0.01);
+    let bbox_area = |r: &Vec<Pt>| {
+        let x = bbox(r);
+        (x[2] - x[0]) * (x[3] - x[1])
+    };
 
     let pad_clear = rules::pad_clearances(b);
     let mut pads: Vec<Pad> = Vec::new();
@@ -222,7 +227,14 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let mut spot: Vec<Option<Pt>> = Vec::new();
     for (i, p) in b.pads.iter().enumerate() {
         let Some((_, shp)) = p.shapes.iter().next() else { continue };
-        let ring = simplify_ring(&shp[0][0], 0.04);
+        let ring = simplify_ring(&shp[0][0], SIMPLIFY);
+        // copper at or past the board edge (an edge connector, a pad over the outline): in the mesh only the part
+        // on the board, kept off the edge as keepout areas are (a ring on the edge shares its corners and sides)
+        let ring = if ring.iter().any(|&q| edge_dist(q) < inset || !b.on_board(q)) {
+            clip_to_board(b, &[vec![ring.clone()]]).into_iter().max_by(|a, c| bbox_area(a).total_cmp(&bbox_area(c))).unwrap_or(ring)
+        } else {
+            ring
+        };
         // how far the true outline (on all layers) sticks out past each edge of the simplified ring: the
         // sagitta of a rounding arc over its chord. Added to the pad clearance, so a track tangent to the
         // vertex circles keeps at least the clearance from the arc
@@ -256,7 +268,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     // it whole (its holes barred too); after all the board's pads (`theory::copper_depth` reads them so)
     for (k, mask, parts) in &keep {
         for part in parts {
-            let ring = simplify_ring(part, 0.04);
+            let ring = simplify_ring(part, SIMPLIFY);
             let esag = edge_sags(&ring, part.iter().copied());
             let sag = esag.iter().copied().fold(0.0, f64::max);
             pads.push(Pad {
@@ -819,6 +831,9 @@ fn split_crossing(rings: &mut [Vec<Pt>]) {
     }
 }
 
+/// How far a simplified pad or keepout ring may leave the true one (mm).
+const SIMPLIFY: f64 = 0.04;
+
 /// The outer contours of a keepout area within the board, the board shrunk by half the edge clearance (at
 /// least 1 um): an area drawn over the board edge or a cutout would cross its rings, and no track fits
 /// between them there anyway.
@@ -827,7 +842,8 @@ fn clip_to_board(b: &Board, area: &[crate::board::Poly]) -> Vec<Vec<Pt>> {
     use geo::algorithm::buffer::{BufferStyle, LineJoin};
     let ls = |r: &Vec<Pt>| -> LineString<f64> { r.iter().map(|p| Coord { x: p[0], y: p[1] }).collect() };
     let mp = |ps: &[crate::board::Poly]| MultiPolygon(ps.iter().map(|p| Polygon::new(ls(&p[0]), p[1..].iter().map(ls).collect())).collect());
-    let inset = (b.rules.edge_clearance / 2.0).max(1e-3);
+    // past the tolerance of the simplification that follows (a simplified ring may move that far out)
+    let inset = (b.rules.edge_clearance / 2.0).max(SIMPLIFY + 0.01);
     let board = mp(&b.outline).buffer_with_style(BufferStyle::new(-inset).line_join(LineJoin::Miter(10.0)));
     // the clipping rounds (about 1e-8): a point on the area's own outline goes back onto it (onto its vertex,
     // else its side)
