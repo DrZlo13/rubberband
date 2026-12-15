@@ -111,9 +111,8 @@ end not counted, Maley pp. 310, 319).
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
    of one net's copper (acid traps) counted and blunted.
 6. **Construction you can trust** (before parts move: moving them is worth it only on copper that
-   holds): (a) the built copper checked and its places fed back (done, below), left: the board edge,
-   keepouts and holes in that check (`tools/clearance.py` has them), and the causes of what it catches
-   (item 2); (b) construction exactly by the theory (Maley's Algorithm R, Gao88
+   holds): (a) the built copper checked, board edge, keepouts and holes included, and its places fed
+   back (done, below), left: the causes of what it catches (item 2); (b) construction exactly by the theory (Maley's Algorithm R, Gao88
    Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, body zones, pins and lost
    zones), our additions as their own models on top.
 7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
@@ -149,7 +148,10 @@ Core and its integration:
   KiCad's 500 nm), 0.5 s on s9; where a place is left, the history of the edges round it goes up and its
   nets are routed again (3 rounds), the best state kept with its copper; `--race` ranks by it right after
   failed nets. Spread over every board: places 0 (0..3) → 0 in all six variants; a construction hole
-  is now a conflict the search goes round.
+  is now a conflict the search goes round. The board edge (nearer than the edge clearance, or off the
+  board), keepouts barring tracks or vias, and holes where the pad has no copper are in it too, as
+  `tools/clearance.py` has them (matched on boards with the clearances raised and keepouts injected; the
+  spread had none of them before and has none now).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

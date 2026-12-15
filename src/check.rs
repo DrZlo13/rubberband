@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Clearance check of the built copper, as `tools/clearance.py` does it: tracks (their arcs as drawn), vias
 //! and the true outlines of pads, each pair of foreign items on a layer against the board's clearance for
-//! them. The construction should never miss one; where it does, the place goes back to the search.
+//! them; and tracks and vias against the board edge (nearer than the edge clearance, or off the board),
+//! keepout areas barring them and holes where the pad has no copper (nearer than the hole clearance to
+//! the wall). The construction should never miss one; where it does, the place goes back to the search.
 
-use crate::geom::{dist, seg_seg_dist};
+use crate::geom::{dist, in_poly, ring_dist, seg_seg_dist};
 use crate::board::Pt;
 use crate::geometry::Track;
 use crate::router::Router;
@@ -33,6 +35,12 @@ enum Kind {
     Track(usize),
     Via(usize),
     Pad(usize),
+    /// a side of the board edge
+    Edge,
+    /// a side of keepout area k
+    Keep(usize),
+    /// hole h (a point, `rad` its radius)
+    Hole(usize),
 }
 
 struct Item {
@@ -108,38 +116,83 @@ pub fn copper(r: &Router, tracks: &[Track]) -> Vec<Place> {
             }
         }
     }
+    let w = &m.walls;
+    let all: crate::mesh::LayerMask = (1 << m.layers.len()) - 1;
+    let sides = |ring: &[Pt]| {
+        let ring = crate::geom::open_ring(ring);
+        (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])).collect::<Vec<_>>()
+    };
+    let mut walls = |mask: crate::mesh::LayerMask, a: Pt, b: Pt, rad: f64, kind: Kind| {
+        items.extend((0..m.layers.len()).filter(|l| mask & 1 << l != 0).map(|l| Item { l, net: None, a, b, rad, kind }));
+    };
+    for (a, b) in w.outline.iter().flatten().flat_map(|r| sides(r)) {
+        walls(all, a, b, 0.0, Kind::Edge);
+    }
+    for (k, (mask, _, area)) in w.keepouts.iter().enumerate() {
+        for (a, b) in area.iter().flatten().flat_map(|r| sides(r)) {
+            walls(*mask, a, b, 0.0, Kind::Keep(k));
+        }
+    }
+    for (h, &(c, drill, mask, _)) in w.holes.iter().enumerate() {
+        walls(mask, c, c, drill / 2.0, Kind::Hole(h));
+    }
     let cell = |p: Pt| ((p[0] / CELL).floor() as i64, (p[1] / CELL).floor() as i64);
     let mut grid: HashMap<(usize, i64, i64), Vec<u32>> = HashMap::new();
     for (i, it) in items.iter().enumerate() {
-        let (c0, c1) = (cell([it.a[0].min(it.b[0]), it.a[1].min(it.b[1])]), cell([it.a[0].max(it.b[0]), it.a[1].max(it.b[1])]));
+        let e = it.rad;
+        let (c0, c1) = (cell([it.a[0].min(it.b[0]) - e, it.a[1].min(it.b[1]) - e]), cell([it.a[0].max(it.b[0]) + e, it.a[1].max(it.b[1]) + e]));
         for x in c0.0..=c1.0 {
             for y in c0.1..=c1.1 {
                 grid.entry((it.l, x, y)).or_default().push(i as u32);
             }
         }
     }
+    let copper = |k: Kind| matches!(k, Kind::Track(_) | Kind::Via(_) | Kind::Pad(_));
     // tracks and vias always have a net; a pad may have none
     let it = |k: Kind| if matches!(k, Kind::Via(_)) { It::Via } else { It::Track };
+    let barred = |x: &Item, k: usize| w.keepouts[k].0 & 1 << x.l != 0 && w.keepouts[k].1[matches!(x.kind, Kind::Via(_)) as usize];
     let need = |x: &Item, y: &Item| -> f64 {
         match y.kind {
             Kind::Pad(p) => r.clr.pad(x.l, m.pads[p].src, it(x.kind), r.cn[x.net.unwrap()]),
+            Kind::Edge => w.edge_clearance,
+            Kind::Keep(_) => 0.0,
+            Kind::Hole(_) => w.hole_clearance,
             _ => r.clr.ww(x.l, (it(x.kind), r.cn[x.net.unwrap()]), (it(y.kind), r.cn[y.net.unwrap()])),
         }
     };
-    let window = m.pads.iter().map(|p| p.clearance).fold(r.clr.max_ww, f64::max);
-    let wide = items.iter().map(|x| x.rad).fold(0.0, f64::max);
+    let window = m.pads.iter().map(|p| p.clearance).fold(r.clr.max_ww, f64::max).max(w.edge_clearance).max(w.hole_clearance);
     let mut worst: HashMap<(Option<usize>, u8, Option<usize>, u8, usize), Place> = HashMap::new();
     let code = |k: Kind| match k {
-        Kind::Track(_) => 0u8,
-        Kind::Via(_) => 1,
-        Kind::Pad(_) => 2,
+        Kind::Track(_) => (0u8, None),
+        Kind::Via(_) => (1, None),
+        Kind::Pad(_) => (2, None),
+        Kind::Edge => (3, None),
+        Kind::Keep(k) => (4, Some(k)),
+        Kind::Hole(h) => (5, Some(h)),
+    };
+    let mut put = |x: &Item, y: &Item, at: Pt, d: f64, need: f64| {
+        let (cx, cy) = (code(x.kind), code(y.kind));
+        let (a, b) = ((x.net, cx.0), if copper(y.kind) { (y.net, cy.0) } else { (cy.1, cy.0) });
+        let key = if a <= b || !copper(y.kind) { (a.0, a.1, b.0, b.1, x.l) } else { (b.0, b.1, a.0, a.1, x.l) };
+        if worst.get(&key).is_none_or(|w| d < w.d) {
+            worst.insert(key, Place { l: x.l, p: at, nets: [x.net, y.net], d, need });
+        }
     };
     for (i, x) in items.iter().enumerate() {
-        if matches!(x.kind, Kind::Pad(_)) {
+        if !matches!(x.kind, Kind::Track(_) | Kind::Via(_)) {
             continue;
         }
+        // wholly off the board, or inside a keepout barring it (its sides found by the search otherwise)
+        if !w.outline.iter().any(|poly| in_poly(x.a, poly)) {
+            let d = -w.outline.iter().flatten().map(|r| ring_dist(x.a, r)).fold(f64::INFINITY, f64::min);
+            put(x, &Item { kind: Kind::Edge, net: None, ..*x }, x.a, d, w.edge_clearance);
+        }
+        for k in (0..w.keepouts.len()).filter(|&k| barred(x, k) && w.keepouts[k].2.iter().any(|poly| in_poly(x.a, poly))) {
+            let d = -w.keepouts[k].2.iter().flatten().map(|r| ring_dist(x.a, r)).fold(f64::INFINITY, f64::min) - x.rad;
+            put(x, &Item { kind: Kind::Keep(k), net: None, ..*x }, x.a, d, 0.0);
+        }
         // anything within the window of its copper
-        let e = window + x.rad + wide;
+        let e = window + x.rad;
         let (c0, c1) = (cell([x.a[0].min(x.b[0]) - e, x.a[1].min(x.b[1]) - e]), cell([x.a[0].max(x.b[0]) + e, x.a[1].max(x.b[1]) + e]));
         let mut seen: Vec<u32> = Vec::new();
         for cx in c0.0..=c1.0 {
@@ -151,20 +204,22 @@ pub fn copper(r: &Router, tracks: &[Track]) -> Vec<Place> {
         seen.dedup();
         for j in seen {
             let y = &items[j as usize];
-            if (j as usize) <= i && !matches!(y.kind, Kind::Pad(_)) || y.net.is_some() && y.net == x.net || y.kind == x.kind {
+            if (j as usize) <= i && matches!(y.kind, Kind::Track(_) | Kind::Via(_)) || y.net.is_some() && y.net == x.net || y.kind == x.kind {
                 continue;
             }
+            match y.kind {
+                Kind::Keep(k) if !barred(x, k) => continue,
+                Kind::Hole(h) if w.holes[h].3.is_some() && w.holes[h].3 == x.net => continue,
+                _ => {}
+            }
             let need = need(x, y);
-            let d = (seg_seg_dist(x.a, x.b, y.a, y.b) - x.rad - y.rad).max(0.0);
+            let raw = seg_seg_dist(x.a, x.b, y.a, y.b) - x.rad - y.rad;
+            // a keepout is entered, not neared: how deep
+            let d = if matches!(y.kind, Kind::Keep(_)) { raw } else { raw.max(0.0) };
             if d >= need - DRC_EPS {
                 continue;
             }
-            let at = closest(x.a, x.b, y.a, y.b);
-            let (a, b) = ((x.net, code(x.kind)), (y.net, code(y.kind)));
-            let key = if a <= b { (a.0, a.1, b.0, b.1, x.l) } else { (b.0, b.1, a.0, a.1, x.l) };
-            if worst.get(&key).is_none_or(|w| d < w.d) {
-                worst.insert(key, Place { l: x.l, p: at, nets: [x.net, y.net], d, need });
-            }
+            put(x, y, closest(x.a, x.b, y.a, y.b), d, need);
         }
     }
     worst.into_values().collect()

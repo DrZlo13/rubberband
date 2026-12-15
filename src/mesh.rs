@@ -89,11 +89,26 @@ pub struct Mesh {
     /// per vertex: the ring of the board edge it lies on (an outline or a cutout; u32::MAX off the edge)
     pub edge_ring: Vec<u32>,
     pub edge_clearance: f64,
+    /// what the built copper is checked against besides copper (`check::copper`): the board's outlines,
+    /// its keepout areas as drawn and its bare holes
+    pub walls: Walls,
     /// vertices binned into VGRID mm cells, for searching vertices in a rectangle
     pub vgrid: HashMap<(i64, i64), Vec<usize>>,
 }
 
 const VGRID: f64 = 1.0;
+
+/// The board's outlines (with cutouts), keepouts and holes as exported, for the check of the built copper.
+pub struct Walls {
+    pub outline: Vec<crate::board::Poly>,
+    pub edge_clearance: f64,
+    /// keepout areas: layers, whether tracks / vias are barred, the area
+    pub keepouts: Vec<(LayerMask, [bool; 2], Vec<crate::board::Poly>)>,
+    /// holes: centre, drill, the layers their pad has no copper on (nothing of another net comes nearer
+    /// than the hole clearance to the wall there), the pad's net
+    pub holes: Vec<(Pt, f64, LayerMask, Option<usize>)>,
+    pub hole_clearance: f64,
+}
 
 /// `Pad::src` of a keepout area.
 pub const KEEPOUT: usize = usize::MAX;
@@ -621,6 +636,25 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             edge_ring[v] = k as u32;
         }
     }
+    let mask = |ls: &mut dyn Iterator<Item = &String>| ls.filter_map(|l| lidx(l)).fold(0, |m: LayerMask, l| m | 1 << l);
+    let walls = Walls {
+        outline: b.outline.clone(),
+        edge_clearance: b.rules.edge_clearance,
+        keepouts: b
+            .keepouts
+            .iter()
+            .map(|k| (mask(&mut k.layers.iter()), [k.no_tracks, k.no_vias], k.poly.clone()))
+            .filter(|k| k.0 != 0 && (k.1[0] || k.1[1]))
+            .collect(),
+        holes: b
+            .pads
+            .iter()
+            .filter(|p| p.drill > 0.0)
+            .map(|p| (p.pos, p.drill, mask(&mut layers.iter().filter(|l| !p.shapes.contains_key(*l))), net_names.iter().position(|x| *x == p.net)))
+            .filter(|h| h.2 != 0)
+            .collect(),
+        hole_clearance: b.rules.hole_clearance,
+    };
     Ok(Mesh {
         layers,
         net_names,
@@ -641,6 +675,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         vsag,
         edge_ring,
         edge_clearance: b.rules.edge_clearance,
+        walls,
         vgrid,
     })
 }
