@@ -184,6 +184,11 @@ const HIST_UNIT: f64 = 1.0;
 pub(crate) const CUT_R: f64 = 5.0;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;
+/// A negotiation ends when its state (failed nets, the conflicts, vias, length) has come back to what it was two
+/// iterations before this many times in a row: two nets taking a place from each other in turn, which no
+/// history on that place undoes (each has no way round while the other stays; on the full set such a swing
+/// never ended better).
+const SWING: usize = 10;
 /// Rounds of `hold`: the built copper checked and its places routed again.
 const HOLD_ROUNDS: usize = 3;
 /// `hold` raises the history of the edges of triangles with a corner this close to a place, mm.
@@ -2476,6 +2481,8 @@ impl Router {
         (self.p_cross, self.p_over) = (P_CROSS, P_OVER);
         // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
         let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
+        let mut states: Vec<_> = Vec::new();
+        let mut swing = 0;
         for it in 0..self.p.iters {
             for &n in &todo {
                 self.ripup(n);
@@ -2499,6 +2506,15 @@ impl Router {
             let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), self.total_length());
             if best.as_ref().is_none_or(|b| score < b.0) {
                 best = Some((score, self.snapshot(), failed.clone()));
+            }
+            let mut nets_c: Vec<usize> = c.nets.iter().copied().collect();
+            nets_c.sort_unstable();
+            let state = (failed.len(), c.tris.clone(), c.edges.clone(), c.cuts.clone(), nets_c, self.vias.iter().flatten().count(), self.total_length().to_bits());
+            swing = if states.len() >= 2 && states[states.len() - 2] == state { swing + 1 } else { 0 };
+            states.push(state);
+            if swing >= SWING {
+                log(&format!("{phase}: swinging between two states, stopped"));
+                break;
             }
             // every net in a conflict yields, not only the phase's: a pour net that crosses a signal no detour
             // of its own avoids would go round the same conflict until the iterations run out
