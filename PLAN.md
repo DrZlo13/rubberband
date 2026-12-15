@@ -118,8 +118,11 @@ end not counted, Maley pp. 310, 319).
    the band only over the stretch between its nodes' zones; a zone inside a held node's disk on its side
    is not inserted; a reverse turn of any size drops the node (drawing keeps its own tolerance); a
    half-cut through a pad holds nothing, but its neighbours still do, and a wire's end pad is that
-   wire's copper (crossed there, it counts); body zones and the zone passes gone. Spread: totals as
-   before, places at the first check 5 -> 3 (one topology defect, s9).
+   wire's copper (crossed there, it counts); body zones and the zone passes gone (merged). Then: a zone
+   the path cuts into is sized by its sector (the ray through the path's nearest point, on to the band;
+   up to the path itself it would leave out the wires the path cuts across), lost zones 29 -> 23.
+   Walls stay: they are the pad edges as segments. Pins and lost zones stay as what holds the zones'
+   margin (sag and GRAZE): the lost ones left are a wire end lying on a zone's circle, microns in.
 7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
