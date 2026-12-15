@@ -60,6 +60,9 @@ end not counted, Maley pp. 310, 319).
    pad corner twice with NET_179 and NET_51 between its legs, and the bands cross there (three places,
    `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
    inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
+   On the extended boards (full run, KiCad's DRC): interf_u 15 places and KiCad's clearance and
+   shorting_items there, also on lumenpnp-mobo and esp32-poe-l (slow list); hole and edge clearance on
+   cm5-minima, openair-max, esp32-poe-l; a net left on bm1 and cm5-minima.
 2. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
    (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
    zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
@@ -77,6 +80,10 @@ end not counted, Maley pp. 310, 319).
    whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
    search's state is already slots on edges and chords in triangles; only the price of a crossing is
    soft): first for astable's 4.
+   Time: boards that take minutes to hours (tools/extended_boards.txt: xerxes, lumenpnp-mobo,
+   esp32-poe, stickhub, coldfire 4-11 min, cm4-lvds-adapter 34 min, rp2350-pico2-bb48 83 min with 23
+   nets left; corne-cherry, lily58-pro-v2, operacake, discretesim-hwtest, emberone, tinytapeout-demo and
+   video not settled in 50 min to two hours): the negotiation does not settle there.
 4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
@@ -84,6 +91,10 @@ end not counted, Maley pp. 310, 319).
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
    Solder mask: a trace across another net's mask opening (KiCad's solder mask bridge).
+   KiCad's DRC on the extended boards shows the board's own size constraints broken by our vias and
+   tracks: drill_out_of_range, annular_width, via_diameter, track_width (esp32-poe, multichannel-mixer,
+   coldfire, openair-max): the sizes we take must be inside the board's (constraint ...) ranges; and
+   solder_mask_bridge on bm1, bm10, stickhub, cm4-lvds-adapter, openair-max.
 5. **Structure** (so that later changes stay local): the theory and geometry read
    the whole `Router` (an explicit problem and topology for them when a second search or editing needs
    it).
