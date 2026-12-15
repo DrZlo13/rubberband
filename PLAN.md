@@ -48,7 +48,11 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
+The goal: a router that routes boards without errors (KiCad's DRC clean on the full run), then the
+router on the GPU. The features that shape the core come first (they decide its data), the port last.
+
+1. **Errors on the full run** (first: KiCad's DRC clean there, with what item 2 lists of sizes and
+   the solder mask; then the rest when touching that code): placement gradient of nested parts, `set_fp`
    orientation, a keepout barring only tracks keeps via sites a via radius off (a via inside is of no
    use but in a pad there) and its holes are barred (no board has either: only all-barring and
    pour-only keepouts, none with holes), `core_min` of a pad without a net, key precision after ~40
@@ -63,28 +67,7 @@ end not counted, Maley pp. 310, 319).
    On the extended boards (full run, KiCad's DRC): interf_u 15 places and KiCad's clearance and
    shorting_items there, also on lumenpnp-mobo and esp32-poe-l (slow list); hole and edge clearance on
    cm5-minima, openair-max, esp32-poe-l; a net left on bm1 and cm5-minima.
-2. **Test set**: extended 2-layer boards (`bm*`, `discretesim-hwtest`, `stickhub`); multilayer signal
-   (`bm9`, `bm10`, through vias only); inner planes (an inner layer typed `power` or carrying a large
-   zone: vias into the plane instead of routing; start from `trellis-core`, `dual-ipex-csi-interposer`).
-   WeaveEngine's sweep (`bench/sweep/sources.txt` there: 44 open boards at fixed commits: hackrf, solo,
-   crkbd, lily58, lumenpnp, fomu, upduino, olimex-poe, KiCad's demos), each judged by KiCad's DRC
-   of the routed board against the same board stripped of its traces (only new errors count: real
-   boards fail KiCad's DRC before any routing); our own checks (cut test, clearance) stay as they are.
-
-3. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
-   with batched flips and a termination proof instead of "the innermost one" and pass limits;
-   `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
-   finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the
-   triangles under it; the oracle's budget an improvement window, not `ORACLE_ROUNDS`; which of the
-   search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
-   whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
-   search's state is already slots on edges and chords in triangles; only the price of a crossing is
-   soft): first for astable's 4.
-   Time: boards that take minutes to hours (tools/extended_boards.txt: xerxes, lumenpnp-mobo,
-   esp32-poe, stickhub, coldfire 4-11 min, cm4-lvds-adapter 34 min, rp2350-pico2-bb48 83 min with 23
-   nets left; corne-cherry, lily58-pro-v2, operacake, discretesim-hwtest, emberone, tinytapeout-demo and
-   video not settled in 50 min to two hours): the negotiation does not settle there.
-4. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
+2. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
@@ -95,20 +78,8 @@ end not counted, Maley pp. 310, 319).
    tracks: drill_out_of_range, annular_width, via_diameter, track_width (esp32-poe, multichannel-mixer,
    coldfire, openair-max): the sizes we take must be inside the board's (constraint ...) ranges; and
    solder_mask_bridge on bm1, bm10, stickhub, cm4-lvds-adapter, openair-max.
-5. **Structure** (so that later changes stay local): the theory and geometry read
-   the whole `Router` (an explicit problem and topology for them when a second search or editing needs
-   it).
-6. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
-   other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
-   Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
-   built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
-   First a mutable mesh, on a branch: a point inserted in a triangle's middle cell (the part no wire
-   cuts off, so no wire's relation to another changes) and edge flips that keep the topology (wires
-   keep the quadrilateral's outer edges; the order on the new diagonal follows from the corners they
-   cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
-   `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
-   fixed grid of via sites.
-7. **Routing quality**: ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
+3. **Pours, stitching, spreading, routing quality** (first: pours taken into account while routing, stitching
+   vias, traces spread in channels): ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
@@ -136,7 +107,51 @@ end not counted, Maley pp. 310, 319).
    "Router, justify or replace". Later: vias slid toward the line between their neighbouring corners
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
    of one net's copper (acid traps) counted and blunted.
-8. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
+4. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
+   other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
+   Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is
+   built once now) -> negotiation. Initial placement from the placer (surrogate on the 5090, on request).
+   First a mutable mesh, on a branch: a point inserted in a triangle's middle cell (the part no wire
+   cuts off, so no wire's relation to another changes) and edge flips that keep the topology (wires
+   keep the quadrilateral's outer edges; the order on the new diagonal follows from the corners they
+   cut), with a log to undo; `index_drift` and random operations as the test (WeaveEngine's sites and
+   `legalise`, design 12.2). The same primitive slides vias and branch points and may replace the
+   fixed grid of via sites.
+5. **Structure** (so that later changes stay local): the theory and geometry read
+   the whole `Router` (an explicit problem and topology for them when a second search or editing needs
+   it).
+   For the GPU: the cut test, the construction and the copper check already run per item in parallel
+   (rayon); flat arrays for the mesh, the bands and the cuts, not the whole `Router`.
+6. **Router, justify or replace**: cuts on demand instead of the `CUT_R` (5 mm) cutoff; straightening
+   with batched flips and a termination proof instead of "the innermost one" and pass limits;
+   `wrapped_by_other` (needed with cuts?); a PathFinder lower bound to compare against. A cut the core
+   finds unsafe goes to the search's cut set as a constraint, not as history on the edges of the
+   triangles under it; the oracle's budget an improvement window, not `ORACLE_ROUNDS`; which of the
+   search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
+   whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
+   search's state is already slots on edges and chords in triangles; only the price of a crossing is
+   soft): first for astable's 4.
+   Time: boards that take minutes to hours (tools/extended_boards.txt: xerxes, lumenpnp-mobo,
+   esp32-poe, stickhub, coldfire 4-11 min, cm4-lvds-adapter 34 min, rp2350-pico2-bb48 83 min with 23
+   nets left; corne-cherry, lily58-pro-v2, operacake, discretesim-hwtest, emberone, tinytapeout-demo and
+   video not settled in 50 min to two hours): the negotiation does not settle there.
+   Negotiation on a snapshot (before the GPU): every net searched at once on one state (rayon first, to
+   see that it settles), the proposals merged one by one into the orders on the edges (cheap; the
+   search is the cost), the overlaps priced as now. Risk: nets swinging between the same choices (damped
+   prices, or a part of the nets per round).
+7. **The router on the GPU** (CubeCL, or wgpu and WGSL): first what is data-parallel already (cut
+   generation and test, segment crossings, clearance, forbidden zones, the PathFinder conflict count,
+   scoring placements), then the search on a snapshot (item 6), then a wavefront search (delta-stepping,
+   frontier relaxation) over the snapshot's state graph, materialised or generated there. The mesh's
+   local edits (parts moving) stay on the CPU, their changes go up.
+8. **Test set**: the extended boards that route in minutes are in the full run (`tools/extended_boards.txt`,
+   16 of them from WeaveEngine's sweep list, fetched, not bundled; KiCad's DRC against the original
+   board). Left: the slow ones there once the negotiation settles on them; inner planes as planes (an
+   inner layer typed `power` or carrying a large zone: vias into the plane instead of routing; start
+   from `trellis-core`, `dual-ipex-csi-interposer`); fine-pitch BGA boards of the sweep (fomu,
+   upduino, solo, hackrf-one).
+
+9. **Steiner trees**: growth already branches at any tree vertex (pads, vias, empty sites). Left: a branch
    in the middle of an edge (needs splitting a run) and moving branch points toward the Weber point
    without changing topology (UCSC-CRL-91-40); moving points change the triangulation.
    Low gain, measured elsewhere (WeaveEngine, design 11): a Euclidean Steiner tree is 0.9–1.8 % shorter
