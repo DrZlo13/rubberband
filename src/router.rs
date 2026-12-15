@@ -184,6 +184,10 @@ const HIST_UNIT: f64 = 1.0;
 pub(crate) const CUT_R: f64 = 5.0;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;
+/// Rounds of `hold`: the built copper checked and its places routed again.
+const HOLD_ROUNDS: usize = 3;
+/// `hold` raises the history of the edges of triangles with a corner this close to a place, mm.
+const HOLD_R: f64 = 1.0;
 /// `undo_detours` tries the nets longest beyond their way on the empty board, at most this many, longer by
 /// more than `DETOUR_MIN` mm, with at most `DETOUR_LIFT` wires to lift.
 const DETOURS: usize = 30;
@@ -276,7 +280,7 @@ pub struct Router {
     /// pairwise clearances from the board rules
     pub clr: Clr,
     /// router net → column of the clearance tables
-    cn: Vec<usize>,
+    pub(crate) cn: Vec<usize>,
     net_pads: Vec<Vec<usize>>,
     pour_tris: HashMap<(usize, usize), Arc<Vec<bool>>>,
     crossings: Vec<Vec<(f64, u32)>>,
@@ -2222,6 +2226,54 @@ impl Router {
             self.restore(snap);
             *failed = f;
         }
+    }
+
+    /// The copper built and checked (`check::copper`); where it misses a clearance, the history of the edges
+    /// round the place goes up and the nets there are routed again, as the oracle does for unsafe cuts
+    /// (`HOLD_ROUNDS` rounds). The best state is kept (fewest failed nets, then places), with its copper.
+    pub fn hold(&mut self, log: &mut dyn FnMut(&str)) -> crate::theory::Finished {
+        let mut failed = self.failed.clone();
+        let mut best: Option<((usize, usize), Snapshot, HashSet<usize>, crate::theory::Finished)> = None;
+        for round in 0..=HOLD_ROUNDS {
+            let f = crate::theory::Finished::new(self);
+            let score = (failed.len(), f.places.len());
+            log(&format!("hold round {round}: places {}, failed {}", score.1, score.0));
+            let done = f.places.is_empty() || round == HOLD_ROUNDS;
+            let places = f.places.clone();
+            if best.as_ref().is_none_or(|b| score < b.0) {
+                best = Some((score, self.snapshot(), failed.clone(), f));
+            }
+            if done {
+                break;
+            }
+            let add = 2.0 * (round + 1) as f64;
+            let mut nets: Vec<usize> = Vec::new();
+            for pl in &places {
+                for t in 0..self.m.tris.len() {
+                    if self.m.tris[t].iter().any(|&v| dist(self.m.xy[v], pl.p) < HOLD_R) {
+                        for e in self.m.tri_edges[t] {
+                            let i = self.ie(pl.l, e);
+                            self.hist_e[i] += add;
+                        }
+                    }
+                }
+                nets.extend(pl.nets.iter().flatten().copied().filter(|&n| !self.pour[n]));
+            }
+            nets.sort_unstable();
+            nets.dedup();
+            let all = self.nets.clone();
+            if !self.negotiate("hold", &all, nets, &mut failed, log) {
+                break;
+            }
+            self.straighten(log);
+            self.drop_crossing(&mut failed, log);
+            self.drop_unsafe(&mut failed, log);
+        }
+        let (score, snap, f, built) = best.unwrap();
+        log(&format!("hold: best state (places {}, failed {})", score.1, score.0));
+        self.restore(snap);
+        self.failed = f;
+        built
     }
 
     /// Detours undone: of the nets longest beyond their way on the empty board, each in turn laid that way

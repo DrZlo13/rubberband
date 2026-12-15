@@ -1366,7 +1366,9 @@ pub struct Finished {
     pub cuts: CutReport,
     pub tracks: Vec<Track>,
     pub stats: InflateStats,
-    /// seconds of the cut test and of the construction
+    /// clearance violations of the built copper (`check::copper`)
+    pub places: Vec<crate::check::Place>,
+    /// seconds of the cut test and of the construction (with its check)
     pub check_s: f64,
     pub build_s: f64,
 }
@@ -1379,7 +1381,8 @@ impl Finished {
         let check_s = t.elapsed().as_secs_f64();
         let t = std::time::Instant::now();
         let (tracks, stats) = inflate_core(r, &sk);
-        Finished { sk, cuts, tracks, stats, check_s, build_s: t.elapsed().as_secs_f64() }
+        let places = crate::check::copper(r, &tracks);
+        Finished { sk, cuts, tracks, stats, places, check_s, build_s: t.elapsed().as_secs_f64() }
     }
 }
 

@@ -33,7 +33,9 @@ tar -C "$tmp" -czf "$tmp/boards.tgz" boards
 $SSH "if (Test-Path $DIR) { Remove-Item -Recurse -Force $DIR\\src, $DIR\\boards, $DIR\\out -ErrorAction SilentlyContinue }; New-Item -ItemType Directory -Force $DIR | Out-Null" > /dev/null
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:rbr/"
 echo "building on $REMOTE"
-$SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:RB_VERSION = '$(git rev-parse --short HEAD)$(git status --porcelain --untracked-files=no | grep -q . && echo +)'; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5"
+$SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:RB_VERSION = '$(git rev-parse --short HEAD)$(git status --porcelain --untracked-files=no | grep -q . && echo +)'; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5" | tee "$tmp/build.txt"
+# a failed build leaves no binary to route with: stop here
+if grep -q "^error" "$tmp/build.txt"; then echo "build failed on $REMOTE"; exit 1; fi
 # environment for the router (ENVS: space-separated NAME=value)
 penv=""
 for kv in ${ENVS:-}; do penv="$penv\$env:${kv%%=*} = '${kv#*=}'; "; done

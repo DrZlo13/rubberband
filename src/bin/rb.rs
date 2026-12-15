@@ -51,16 +51,16 @@ fn main() -> anyhow::Result<()> {
                         }
                         let tag = if n > 1 { format!("[{k}] ") } else { String::new() };
                         r.run(&mut |s| eprintln!("{tag}{s}"));
-                        let f = theory::Finished::new(&r);
+                        let f = r.hold(&mut |s| eprintln!("{tag}{s}"));
                         (r, f)
                     })
                     .collect()
             };
-            // the best: fewest failed nets, then band crossings, unsafe cuts (with our additions), misfits of the construction, then
+            // the best: fewest failed nets, then places of the built copper, band crossings, unsafe cuts (with our additions), then
             // copper with a via at its worth
             let key = |(r, f): &(router::Router, theory::Finished)| {
                 let vias = r.vias.iter().flatten().count() as f64;
-                (r.failed.len(), f.cuts.band_crossings.len(), f.cuts.bad_add, f.stats.squeezed, r.total_length() + r.p.via_worth * vias)
+                (r.failed.len(), f.places.len(), f.cuts.band_crossings.len(), f.cuts.bad_add, r.total_length() + r.p.via_worth * vias)
             };
             let best = (0..raced.len()).min_by(|&a, &b| {
                 let (x, y) = (key(&raced[a]), key(&raced[b]));

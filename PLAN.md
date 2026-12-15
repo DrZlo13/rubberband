@@ -111,11 +111,9 @@ end not counted, Maley pp. 310, 319).
    (a via is a mesh vertex: moving it changes the triangulation, as for branch points); acute meetings
    of one net's copper (acid traps) counted and blunted.
 6. **Construction you can trust** (before parts move: moving them is worth it only on copper that
-   holds): (a) a clearance check of the built copper in Rust (as `tools/clearance.py`: track–track,
-   track–pad by the true outlines, track–via), its places fed back to the negotiation like unsafe cuts
-   (history on the edges there, the nets rerouted) and counted by the oracle's best state and by
-   `--race`; a construction hole then becomes a conflict the search avoids, and what it catches is
-   logged and fixed at its cause; (b) construction exactly by the theory (Maley's Algorithm R, Gao88
+   holds): (a) the built copper checked and its places fed back (done, below), left: the board edge,
+   keepouts and holes in that check (`tools/clearance.py` has them), and the causes of what it catches
+   (item 2); (b) construction exactly by the theory (Maley's Algorithm R, Gao88
    Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, body zones, pins and lost
    zones), our additions as their own models on top.
 7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
@@ -146,6 +144,12 @@ end not counted, Maley pp. 310, 319).
 Numbers are public boards failed / places / deep / shorts unless said otherwise; dev is the dev set.
 
 Core and its integration:
+- The built copper held (`check::copper`, `Router::hold`): tracks with their arcs as drawn, vias and the
+  pads' true outlines checked pair by pair against the board's clearances (as `tools/clearance.py`, within
+  KiCad's 500 nm), 0.5 s on s9; where a place is left, the history of the edges round it goes up and its
+  nets are routed again (3 rounds), the best state kept with its copper; `--race` ranks by it right after
+  failed nets. Spread over every board: places 0 (0..3) → 0 in all six variants; a construction hole
+  is now a conflict the search goes round.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

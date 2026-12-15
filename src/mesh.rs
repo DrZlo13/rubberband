@@ -42,6 +42,8 @@ pub struct Pad {
     pub sag: f64,
     /// the same per edge of the ring (edge k: ring[k] to ring[k + 1])
     pub esag: Vec<f64>,
+    /// the true outlines (outer contours) by layer, as exported: what the built copper is checked against
+    pub outline: Vec<(usize, Vec<Pt>)>,
 }
 
 impl Pad {
@@ -230,6 +232,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             src: i,
             sag,
             esag,
+            outline: p.shapes.iter().filter_map(|(l, polys)| lidx(l).map(|k| (k, polys))).flat_map(|(k, polys)| polys.iter().map(move |poly| (k, poly[0].clone()))).collect(),
         });
         outl.push(p.shapes.values().flat_map(|polys| polys.iter()).map(|poly| &poly[0]).collect());
         spot.push(Some(p.pos));
@@ -254,6 +257,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
                 src: KEEPOUT,
                 sag,
                 esag,
+                // a keepout is no copper: the check of built copper takes it apart
+                outline: Vec::new(),
             });
             outl.push(vec![part]);
             spot.push(None);
