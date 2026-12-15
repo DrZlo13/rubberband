@@ -65,20 +65,26 @@ router on the GPU. The features that shape the core come first (they decide its 
    `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
    inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
    On the extended boards (full run, KiCad's DRC): KiCad's clearance and shorting_items on lumenpnp-mobo
-   and esp32-poe-l (slow list); a net left on bm1. interf_u's 15 places (nine wires between the rows of a
+   and esp32-poe-l (slow list). interf_u's 15 places (nine wires between the rows of a
    DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole
-   and edge clearance and cm5-minima's net are gone.
+   and edge clearance, cm5-minima's net and bm1's (no Default class exported) are gone.
 2. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
    KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
    `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
-   Solder mask: a trace across another net's mask opening (KiCad's solder mask bridge).
+   Solder mask drawn as graphics (KiCad's solder mask bridge): a pad's opening is in the clearance tables
+   now, but an opening drawn on F.Mask / B.Mask is not: strips of bare copper over power nets on
+   openair-max (our vias and tracks under them, and the pours KiCad refills there once the net they bared
+   is routed elsewhere), a footprint's opening under the whole part on bm10 (U50, already bridging its
+   own pads). Which net such an opening is for the board does not say; KiCad caps each check at 199
+   reports, so the pads the board bridges itself can hide ours.
    KiCad's DRC on the extended boards shows the board's own size constraints broken by our vias and
    tracks: drill_out_of_range, annular_width, via_diameter, track_width (esp32-poe, multichannel-mixer,
    coldfire, openair-max): the sizes we take must be inside the board's (constraint ...) ranges; and
-   solder_mask_bridge on bm1, bm10, stickhub, cm4-lvds-adapter, openair-max.
+   solder_mask_bridge on bm10, stickhub, cm4-lvds-adapter, openair-max (bm1's 172 gone with the pads'
+   openings).
 3. **Pours, stitching, spreading, routing quality** (first: pours taken into account while routing, stitching
    vias, traces spread in channels): ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum

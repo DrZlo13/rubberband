@@ -169,14 +169,15 @@ def check(b, r):
     for j, p in enumerate(b['pads']):
         if not p.get('drill'):
             continue
-        pc = max(max([row[0], *row[1].values()]) for L in c['pw'].values() for t in L.values() for row in [t[j]])
+        # the pad's own clearance on that layer
+        pc = {L: max(max([row[0], *row[1].values()]) for t in c['pw'][L].values() for row in [t[j]]) for L in c['pw']}
         hole = Point(p['pos'])
         for i, (l, n, g, ri, k, _) in enumerate(items):
             if k == 'pad' or l in p['shapes'] or (p['net'] and n == p['net']):
                 continue
             d = g.distance(hole) - ri - p['drill'] / 2
             key = (n, p['ref'])
-            if d < max(hc, pc) - DRC_EPS and (key not in holes or d < holes[key][0]):
+            if d < max(hc, pc[tab(l)]) - DRC_EPS and (key not in holes or d < holes[key][0]):
                 q = nearest_points(g, hole)[0]
                 holes[key] = (d, (round(q.x, 3), round(q.y, 3)))
     return worst, edge, ec, keep, holes

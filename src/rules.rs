@@ -56,7 +56,7 @@ impl Clr {
         let lt: Vec<usize> = b
             .layers
             .iter()
-            .map(|l| if j.layers.len() == 1 && j.layers[0] == "*" { 0 } else { j.layers.iter().position(|x| *x == l.name).expect("table layer") })
+            .map(|l| j.layers.iter().position(|x| *x == l.name).or_else(|| j.layers.iter().position(|x| x == "*")).expect("table layer"))
             .collect();
         let (np, nz) = (b.pads.len(), b.zones.len());
         let mut c = Clr { nb, idx, lt, ww: vec![], pw: vec![], zw: vec![], zp: vec![], npads: np, max_ww: 0.0, min_ww: f64::INFINITY };

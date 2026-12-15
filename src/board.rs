@@ -193,10 +193,11 @@ impl Board {
         crate::geom::bbox(&pts)
     }
 
-    /// The largest clearance of pad `i` to any track or via (its rows of the clearance tables).
-    fn pad_clearance(&self, i: usize) -> f64 {
+    /// The largest clearance of pad `i` to any track or via on the given layers (its rows of the clearance tables).
+    fn pad_clearance(&self, i: usize, layers: &[String]) -> f64 {
         let Some(c) = &self.clr else { return 0.0 };
-        c.pw.values().flat_map(|t| t.values()).map(|rows| &rows[i]).fold(0.0, |m, (d, x)| x.values().fold(m.max(*d), |m, v| m.max(*v)))
+        let key = |l: &String| if c.pw.contains_key(l) { l.clone() } else { "*".to_string() };
+        layers.iter().flat_map(|l| c.pw[&key(l)].values()).map(|rows| &rows[i]).fold(0.0, |m, (d, x)| x.values().fold(m.max(*d), |m, v| m.max(*v)))
     }
 
     /// Areas copper may not enter: the board's keepouts, and every hole on the layers its pad has no copper
@@ -212,7 +213,7 @@ impl Board {
             if layers.is_empty() {
                 continue;
             }
-            let r = (p.drill / 2.0 + self.rules.hole_clearance.max(self.pad_clearance(i))) / (std::f64::consts::PI / SIDES as f64).cos();
+            let r = (p.drill / 2.0 + self.rules.hole_clearance.max(self.pad_clearance(i, &layers))) / (std::f64::consts::PI / SIDES as f64).cos();
             let ring: Vec<Pt> = (0..=SIDES)
                 .map(|k| {
                     let a = std::f64::consts::TAU * (k % SIDES) as f64 / SIDES as f64;

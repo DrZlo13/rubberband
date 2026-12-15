@@ -17,14 +17,17 @@ Semantics (as DRC_ENGINE::EvalRules in KiCad):
 - the result is not less than the board minimum clearance;
 - with a via or a drilled pad in the pair, not less than the board's hole clearance from its hole either: the
   copper stands that much less out past the hole (KiCad checks both; a pad with a thin ring or none, or a hole
-  off the middle of its pad, holds the other copper further than its clearance).
+  off the middle of its pad, holds the other copper further than its clearance);
+- a track or via not less than a pad's solder mask opening from the pad, on the layer of that mask (with the
+  board's solder mask to copper clearance): copper of another net bared in it bridges to the pad.
 
 The condition language is a subset: `== != < > <= >= && || !`, parentheses, single-quoted strings
 (with `*`/`?` wildcards in `==`/`!=`, case-insensitive), numbers with units; properties Type, NetName,
 NetClass, Reference, Library_Link, Pad_Number; functions hasNetclass, memberOfFootprint,
 existsOnLayer. Anything else in a clearance rule is an error (not silently skipped).
 
-Tables (`b['clr']`): per layer (or a single key "*" if no clearance rule has `(layer ...)`):
+Tables (`b['clr']`): per layer; layers without a key of their own (no clearance rule has `(layer ...)`, and
+no pad a solder mask opening there) share the key "*":
   ww[type A + type B]: net × net, types T (track) and V (via): "TT", "TV", "VV";
   pw[type]: pad (in b['pads'] order) × net, type "T" or "V";
   zw[type]: zone (in b['zones'] order) × net; zp: zone × pad.
@@ -349,7 +352,14 @@ def ring(p):
 def clearance_tables(b, dru_text):
     rules = [(name, layer, Expr(cond) if cond else None, cmin) for name, layer, cond, cmin in parse_rules(dru_text or '')]
     layers = [l['name'] for l in b['layers']]
-    lkeys = layers if any(r[1] for r in rules) else ['*']
+    # a table per layer where the rules differ by layer; otherwise one for the layers with a pad's solder mask
+    # opening (the outer ones) and one, "*", for the rest
+    if any(r[1] for r in rules):
+        lkeys = layers
+    else:
+        lkeys = [l for l in layers if any(l in p.get('mask', {}) for p in b['pads'])]
+        if len(lkeys) < len(layers):
+            lkeys.append('*')
     nets = sorted(b['nets'])
     cls = b['classes']
     floor = b['rules'].get('min_clearance', 0.0)
@@ -370,7 +380,7 @@ def clearance_tables(b, dru_text):
             own = cls[c]['clearance']
         return {'type': 'Pad', 'net': p['net'], 'netclass': c, 'ref': p['ref'], 'num': p['num'],
                 'lib': fp.get('lib'), 'layers': p['layers'], 'own': own,
-                'ring': ring(p) if p.get('drill') else None, 'drill': p.get('drill', 0.0)}
+                'ring': ring(p) if p.get('drill') else None, 'drill': p.get('drill', 0.0), 'mask': p.get('mask', {})}
 
     def zone_item(z):
         c = b['nets'][z['net']]['class'] if z['net'] in b['nets'] else 'Default'
@@ -403,8 +413,13 @@ def clearance_tables(b, dru_text):
         c = cls[x['netclass']]
         return hc + c.get('via_drill', 0.0) / 2 - c.get('via_diameter', 0.0) / 2
 
+    def mask(x, l):
+        """A pad's solder mask opening (with the board's mask-to-copper clearance) on layer l: another net's copper
+        in it is bared beside the pad (KiCad's solder mask bridge)."""
+        return x.get('mask', {}).get(l, 0.0) if x['type'] == 'Pad' else 0.0
+
     def need(a, c, l):
-        return max(pair(a, c, l), hole(a), hole(c))
+        return max(pair(a, c, l), hole(a), hole(c), mask(a, l), mask(c, l))
 
     def row(vals):
         d = max(set(vals), key=vals.count)

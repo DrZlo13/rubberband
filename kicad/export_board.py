@@ -115,6 +115,11 @@ def main(src, dst):
                 'clearance': p.GetOwnClearance(copper[0]) * MM,
                 'local_clearance': opt_mm(p.GetLocalClearance()),
                 'orientation': p.GetOrientationDegrees(), 'spoke_angle': p.GetThermalSpokeAngleDegrees(),
+                # the solder mask opening round its copper on an outer layer, with the board's mask-to-copper
+                # clearance: another net's copper inside it is bared next to this pad (a solder mask bridge)
+                'mask': {lname(cu): (p.GetSolderMaskExpansion(mk) + ds.m_SolderMaskToCopperClearance) * MM
+                         for cu, mk in ((pcbnew.F_Cu, pcbnew.F_Mask), (pcbnew.B_Cu, pcbnew.B_Mask))
+                         if p.IsOnLayer(mk) and lname(cu) in shapes},
             })
 
     # copper graphics (lines, circles, polygons, text drawn on a copper layer; a logo in a footprint) are copper of
