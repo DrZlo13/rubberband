@@ -353,13 +353,12 @@ def clearance_tables(b, dru_text):
     nets = sorted(b['nets'])
     cls = b['classes']
     floor = b['rules'].get('min_clearance', 0.0)
-    default_clr = cls.get('Default', {}).get('clearance', 0.2)
     fp_by_ref = {f['ref']: f for f in b['footprints']}
 
     def net_item(n, typ):
         c = b['nets'][n]['class'] if n else 'Default'
         return {'type': typ, 'net': n or '', 'netclass': c, 'layers': layers,
-                'own': cls.get(c, {}).get('clearance', default_clr)}
+                'own': cls[c]['clearance']}
 
     def pad_item(p):
         fp = fp_by_ref.get(p['ref'], {})
@@ -368,14 +367,14 @@ def clearance_tables(b, dru_text):
         if own is None:
             own = fp.get('local_clearance')
         if own is None:
-            own = cls.get(c, {}).get('clearance', default_clr)
+            own = cls[c]['clearance']
         return {'type': 'Pad', 'net': p['net'], 'netclass': c, 'ref': p['ref'], 'num': p['num'],
                 'lib': fp.get('lib'), 'layers': p['layers'], 'own': own,
                 'ring': ring(p) if p.get('drill') else None, 'drill': p.get('drill', 0.0)}
 
     def zone_item(z):
         c = b['nets'][z['net']]['class'] if z['net'] in b['nets'] else 'Default'
-        own = z.get('clearance') or cls.get(c, {}).get('clearance', default_clr)
+        own = z.get('clearance') or cls[c]['clearance']
         return {'type': 'Zone', 'net': z['net'], 'netclass': c, 'layers': z['layers'], 'own': own}
 
     def layer_ok(rl, l):
@@ -401,7 +400,7 @@ def clearance_tables(b, dru_text):
             return hc + x['drill'] / 2 - x['ring']
         if x['type'] != 'Via':
             return 0.0
-        c = cls.get(x['netclass'], cls.get('Default', {}))
+        c = cls[x['netclass']]
         return hc + c.get('via_drill', 0.0) / 2 - c.get('via_diameter', 0.0) / 2
 
     def need(a, c, l):

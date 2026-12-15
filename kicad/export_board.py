@@ -60,6 +60,20 @@ def main(src, dst):
 
     classes, nets = {}, {}
     ns = ds.m_NetSettings
+
+    def size(nc):
+        # the class's sizes, inside the board's own minimums (KiCad takes the class's and flags them in DRC):
+        # track width, hole, via diameter, annular ring
+        drill = max(nc.GetViaDrill() * MM, ds.m_MinThroughDrill * MM)
+        return {
+            'clearance': nc.GetClearance() * MM,
+            'track_width': max(nc.GetTrackWidth() * MM, ds.m_TrackMinWidth * MM),
+            'via_diameter': max(nc.GetViaDiameter() * MM, ds.m_ViasMinSize * MM, drill + 2 * ds.m_ViasMinAnnularWidth * MM),
+            'via_drill': drill,
+        }
+
+    # Default even when no net has it: a pad without a net takes its clearance
+    classes['Default'] = size(ns.GetDefaultNetclass())
     # GetNetsByName is broken in KiCad 10 (swig): nets by number
     for code in range(b.GetNetCount()):
         n = b.FindNet(code)
@@ -68,15 +82,7 @@ def main(src, dst):
             continue
         nc = ns.GetEffectiveNetClass(name)
         cname = str(nc.GetName())
-        # the class's sizes, inside the board's own minimums (KiCad takes the class's and flags them in DRC):
-        # track width, hole, via diameter, annular ring
-        drill = max(nc.GetViaDrill() * MM, ds.m_MinThroughDrill * MM)
-        classes[cname] = {
-            'clearance': nc.GetClearance() * MM,
-            'track_width': max(nc.GetTrackWidth() * MM, ds.m_TrackMinWidth * MM),
-            'via_diameter': max(nc.GetViaDiameter() * MM, ds.m_ViasMinSize * MM, drill + 2 * ds.m_ViasMinAnnularWidth * MM),
-            'via_drill': drill,
-        }
+        classes[cname] = size(nc)
         nets[name] = {'class': cname}
 
     pads, footprints = [], []
