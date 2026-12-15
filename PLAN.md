@@ -48,8 +48,7 @@ end not counted, Maley pp. 310, 319).
 
 ## Open, in order
 
-1. **Structure** (so that later changes stay local): a termination argument for the zone passes of
-   construction (`ZONE_PASSES`, never short of settling on the full set); the theory and geometry read
+1. **Structure** (so that later changes stay local): the theory and geometry read
    the whole `Router` (an explicit problem and topology for them when a second search or editing needs
    it).
 2. **Smaller holes** (take when touching that code): placement gradient of nested parts, `set_fp`
@@ -114,8 +113,13 @@ end not counted, Maley pp. 310, 319).
    holds): (a) the built copper checked, board edge, keepouts and holes included, and its places fed
    back (done, below), left: the causes of what it catches (item 2); (b) (in a branch of its own, merged
    when it is no worse: places at the first check, how often `hold` is needed, the construction's code) construction exactly by the theory (Maley's Algorithm R, Gao88
-   Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, body zones, pins and lost
-   zones), our additions as their own models on top.
+   Lemmas 1–4) in place of the incremental zones (pieces of half-cuts, walls, pins and lost
+   zones), our additions as their own models on top. In the branch so far: a path segment is matched to
+   the band only over the stretch between its nodes' zones; a zone inside a held node's disk on its side
+   is not inserted; a reverse turn of any size drops the node (drawing keeps its own tolerance); a
+   half-cut through a pad holds nothing, but its neighbours still do, and a wire's end pad is that
+   wire's copper (crossed there, it counts); body zones and the zone passes gone. Spread: totals as
+   before, places at the first check 5 -> 3 (one topology defect, s9).
 7. **The router moves parts**: the topology is invariant under moving a part while its pads pass no
    other net's thread; overfull cuts push parts apart, slack and thread tension pull them together.
    Loop: topology -> shifts -> new mesh with paths transferred by homotopy (the hard part: the mesh is

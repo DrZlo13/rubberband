@@ -177,13 +177,17 @@ fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
     let a1 = (t_out[1] - c[1]).atan2(t_out[0] - c[0]);
     let tau = std::f64::consts::TAU;
     let sw = if nd.s > 0.0 { (a1 - a0).rem_euclid(tau) } else { -(a0 - a1).rem_euclid(tau) };
-    // almost a full turn: these are tangents meeting at a point in reverse order due to rounding
-    if sw.abs() > tau - 0.05 {
+    // a full turn to rounding: tangents meeting at one point
+    if sw.abs() > tau - 1e-9 {
         0.0
     } else {
         sw
     }
 }
+
+/// A turn back by less than this (rad) on a node the path keeps is drawn as a kink at the tangent points, not
+/// as a loop round the circle.
+const KINK: f64 = 0.05;
 
 /// Polyline over nodes: tangents between circles and arcs on them (chord vertices on the circumscribed
 /// circle so chords do not cut inside), with for each point the index of the node (in the input list) it
@@ -288,7 +292,8 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         let c = nd.c;
         let a0 = (t_in[1] - c[1]).atan2(t_in[0] - c[0]);
         let sw = arc_sweep(nd, t_in, t_out);
-        let sw = if pin.contains(&nd.id) && std::f64::consts::TAU - sw.abs() < PIN_REV { 0.0 } else { sw };
+        let back = std::f64::consts::TAU - sw.abs();
+        let sw = if back < KINK || pin.contains(&nd.id) && back < PIN_REV { 0.0 } else { sw };
         if dbg_flags().sw && sw.abs() > 3.0 {
             let (a, b) = tangent(nodes[k - 1], nodes[k + 1]);
             eprintln!("bigarc {:.3?} s {:.4} sweep {:.3} pin {} margin {:.4}", nd.c, nd.s, sw, pin.contains(&nd.id), seg_dist(nd.c, a, b) - r);
@@ -551,8 +556,6 @@ pub struct InflateStats {
     pub squeezed: usize,
     /// largest space deficit between circles on opposite sides of the corridor, mm
     pub deficit: f64,
-    /// the zone passes ended without the wires' zones settling
-    pub unsettled: bool,
 }
 
 /// Distance from vertex v to the copper edge of a trace of net `net`: a foreign obstacle's clearance (with
