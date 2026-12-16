@@ -6,12 +6,14 @@
 //! the pour) minus (own pads with thermal relief + thermal gap) minus board edge; then areas thinner
 //! than the minimum width are dropped (opening). A pad spoke counts if a spoke-wide corridor across
 //! the thermal gap is free of foreign copper and reaches poured copper (or the copper/thermal gap of
-//! another pad of the same net). A pad is "starved" if it has exactly one spoke: this matches KiCad
-//! DRC on the test boards.
+//! another pad of the same net). A pad is "starved" as KiCad's DRC counts it (see `check_layer`).
 
 use crate::board::{Board, Pt, Zone};
 use crate::geom::*;
 use crate::rules;
+
+/// Spokes a thermal relief needs (KiCad's min_resolved_spokes, 2 unless a rule says otherwise).
+const MIN_SPOKES: usize = 2;
 
 /// Copper that blocks or helps the pour: (net, layer, width, points) for tracks, and vias.
 pub struct Copper<'a> {
@@ -76,14 +78,14 @@ impl Grid {
         }
     }
     fn paint_capsule(&self, m: &mut [bool], a: Pt, b: Pt, r: f64, val: bool) {
-        let (i0, j0, i1, j1) = self.span(bbox(&[a, b]), r);
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                if seg_dist(self.center(i, j), a, b) < r {
-                    m[j * self.w + i] = val;
-                }
-            }
+        for k in self.capsule(a, b, r) {
+            m[k] = val;
         }
+    }
+    /// Cells closer than r to the segment.
+    fn capsule(&self, a: Pt, b: Pt, r: f64) -> impl Iterator<Item = usize> + '_ {
+        let (i0, j0, i1, j1) = self.span(bbox(&[a, b]), r);
+        (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| (i, j))).filter(move |&(i, j)| seg_dist(self.center(i, j), a, b) < r).map(|(i, j)| j * self.w + i)
     }
 }
 
@@ -141,7 +143,17 @@ pub fn check(b: &Board, cu: &Copper, res: f64, count_tracks: bool) -> PourReport
     PourReport { starved }
 }
 
-fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln: &str, count_tracks: bool) -> Vec<Starved> {
+/// A zone's pour on a layer, by cells: the poured copper (after the opening to its minimum width), the
+/// foreign copper with clearance, the thermal gaps round its own pads and their copper, and those pads.
+struct Pour {
+    fill: Vec<bool>,
+    foreign: Vec<bool>,
+    own_gap: Vec<bool>,
+    own_pad: Vec<bool>,
+    thermal: Vec<usize>,
+}
+
+fn pour_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln: &str) -> Pour {
     let n = g.w * g.h;
     // zone
     let mut fill = vec![false; n];
@@ -183,6 +195,13 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
             g.paint_capsule(&mut foreign, *pos, *pos, r, true);
         }
     }
+    // the pours of other nets filled before this one (higher priority), with the larger of the two clearances
+    for o in b.zones.iter().filter(|o| !o.net.is_empty() && o.net != z.net && o.priority > z.priority && o.layers.iter().any(|l| l == ln)) {
+        let of = morph(g, &pour_layer(b, cu, g, edge, o, ln).fill, z.clearance.max(o.clearance), false);
+        for k in 0..n {
+            foreign[k] |= of[k];
+        }
+    }
     // keepout areas the pour may not enter: like foreign copper, spokes do not cross them either
     for k in b.keepout_areas().iter().filter(|k| k.no_pour && k.layers.iter().any(|l| l == ln)) {
         for poly in &k.poly {
@@ -192,10 +211,17 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
     // own pads with thermal relief: thermal gap around them
     let mut own_gap = vec![false; n];
     let thermal: Vec<usize> = (0..b.pads.len())
-        .filter(|&pi| b.pads[pi].net == z.net && b.pads[pi].shapes.contains_key(ln) && z.pad_connection == 1)
+        .filter(|&pi| b.pads[pi].net == z.net && b.pads[pi].shapes.contains_key(ln) && (z.pad_connection == 1 || (z.pad_connection == 3 && b.pads[pi].drill > 0.0)))
         .collect();
+    let mut own_pad = vec![false; n];
     for &pi in &thermal {
         g.paint_ring(&mut own_gap, &b.pads[pi].shapes[ln][0][0], z.thermal_gap, true);
+        g.paint_poly(&mut own_pad, &b.pads[pi].shapes[ln][0], true);
+        // the hole is not poured, nor the zone's clearance round it
+        if b.pads[pi].drill > 0.0 {
+            let r = b.pads[pi].drill / 2.0 + z.clearance.max(b.rules.hole_clearance);
+            g.paint_capsule(&mut own_pad, b.pads[pi].pos, b.pads[pi].pos, r, false);
+        }
     }
     for k in 0..n {
         fill[k] = fill[k] && !foreign[k] && !own_gap[k];
@@ -203,13 +229,44 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
     // minimum width: opening with a disk of diameter min_thickness
     let r = z.min_thickness / 2.0;
     let fill = morph(g, &morph(g, &fill, r, true), r, false);
+    Pour { fill, foreign, own_gap, own_pad, thermal }
+}
 
-    // spokes
-    let mut out = Vec::new();
+fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln: &str, count_tracks: bool) -> Vec<Starved> {
+    let n = g.w * g.h;
+    let Pour { fill, foreign, own_gap, own_pad, thermal } = pour_layer(b, cu, g, edge, z, ln);
+    // pieces of the pour (4-connected): a spoke into a piece no other copper of the net reaches connects
+    // the pad to nothing (KiCad: a single-connection island) and does not count
+    let mut piece = vec![u32::MAX; n];
+    let mut pieces = 0u32;
+    for k0 in 0..n {
+        if !fill[k0] || piece[k0] != u32::MAX {
+            continue;
+        }
+        let mut stack = vec![k0];
+        piece[k0] = pieces;
+        while let Some(k) = stack.pop() {
+            let (i, j) = ((k % g.w) as i64, (k / g.w) as i64);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(q) = g.idx(i + di, j + dj) {
+                    if fill[q] && piece[q] == u32::MAX {
+                        piece[q] = pieces;
+                        stack.push(q);
+                    }
+                }
+            }
+        }
+        pieces += 1;
+    }
+    let np = b.pads.len();
+    // spokes: a spoke-wide corridor across the thermal gap, free of foreign copper, into the pour
+    // (the piece it reaches) or into the gap of another pad of the net (spokes merge)
+    let mut reach: Vec<Vec<usize>> = vec![Vec::new(); pieces as usize];
+    let mut spoke_to: Vec<Vec<Option<u32>>> = Vec::with_capacity(thermal.len());
     for &pi in &thermal {
         let p = &b.pads[pi];
         let ring = &p.shapes[ln][0][0];
-        let mut spokes = 0;
+        let mut to = Vec::new();
         for k in 0..4 {
             let a = (p.orientation + p.spoke_angle + 90.0 * k as f64).to_radians();
             // KiCad: angle counterclockwise on screen, y axis down
@@ -221,7 +278,6 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
             }
             let edge = [p.pos[0] + u[0] * t, p.pos[1] + u[1] * t];
             let end = [edge[0] + u[0] * (z.thermal_gap + g.res), edge[1] + u[1] * (z.thermal_gap + g.res)];
-            // the spoke corridor is free of foreign copper with clearance
             let half = z.spoke_width / 2.0;
             let mut free = true;
             let steps = ((z.thermal_gap + g.res) / (g.res / 2.0)).ceil() as usize;
@@ -236,41 +292,125 @@ fn check_layer(b: &Board, cu: &Copper, g: &Grid, edge: &[Vec<Pt>], z: &Zone, ln:
                     }
                 }
             }
-            let dbg = std::env::var("RB_POUR_DEBUG").is_ok_and(|v| v == format!("{}.{}", p.reference, p.num));
-            if dbg {
-                eprintln!("{}.{} {ln} dir {k} ({:.0}°): edge {:?} free {free}", p.reference, p.num, a.to_degrees(), edge);
-            }
             if !free {
                 continue;
             }
-            // the spoke reaches poured copper (look slightly past its end: the pour is taken
-            // after opening)
-            let mut hit = false;
+            // look slightly past its end: the pour is taken after opening
             for s in 0..=4 {
                 let q = [end[0] + u[0] * g.res * s as f64, end[1] + u[1] * g.res * s as f64];
                 let (i, j) = g.cell(q);
-                // pour, or copper/thermal gap of another pad of the same net (spokes merge)
-                if g.idx(i, j).is_some_and(|k| fill[k] || own_gap[k]) {
-                    hit = true;
-                    break;
+                match g.idx(i, j) {
+                    Some(k) if fill[k] => {
+                        to.push(Some(piece[k]));
+                        reach[piece[k] as usize].push(pi);
+                        break;
+                    }
+                    Some(k) if own_gap[k] => {
+                        to.push(None);
+                        break;
+                    }
+                    _ => {}
                 }
             }
-            if dbg {
-                eprintln!("   hit fill {hit}");
-            }
-            if hit {
-                spokes += 1;
+        }
+        spoke_to.push(to);
+    }
+    // what else reaches each piece, by anchors as KiCad's connectivity takes them: the ends of the net's
+    // track segments and its vias, on poured copper or on a thermal pad's copper (poured too, with the
+    // pieces its spokes go into); items numbered past the pads
+    let mut pad_at = vec![u32::MAX; n];
+    for (t, &pi) in thermal.iter().enumerate() {
+        let ring = &b.pads[pi].shapes[ln][0][0];
+        let (i0, j0, i1, j1) = g.span(bbox(ring), 0.0);
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let k = j * g.w + i;
+                if own_pad[k] && !foreign[k] && pad_at[k] == u32::MAX && in_ring(g.center(i, j), ring) {
+                    pad_at[k] = t as u32;
+                }
             }
         }
-        // KiCad also counts own-net tracks reaching the pad on this layer as spokes
-        if count_tracks {
-            spokes += cu.wires.iter().filter(|(net, l, _, pts)| {
-                *net == z.net && *l == ln && (in_ring(pts[0], ring) || in_ring(pts[pts.len() - 1], ring))
-            }).count();
+    }
+    let anchor = |q: Pt, item: usize, reach: &mut Vec<Vec<usize>>| {
+        let (i, j) = g.cell(q);
+        let Some(k) = g.idx(i, j) else { return };
+        if fill[k] {
+            reach[piece[k] as usize].push(item);
+        } else if pad_at[k] != u32::MAX {
+            for &c in spoke_to[pad_at[k] as usize].iter().flatten() {
+                reach[c as usize].push(item);
+            }
         }
-        // with no spokes at all KiCad does not call the pad "starved" (it is simply
-        // unconnected on that layer)
-        if spokes == 1 {
+    };
+    for (v, (net, pos, _)) in cu.vias.iter().enumerate() {
+        if *net == z.net {
+            anchor(*pos, np + v, &mut reach);
+        }
+    }
+    for (t, (net, l, _, pts)) in cu.wires.iter().enumerate() {
+        if *net == z.net && *l == ln {
+            for &q in pts {
+                anchor(q, np + cu.vias.len() + t, &mut reach);
+            }
+        }
+    }
+    for r in reach.iter_mut() {
+        r.sort_unstable();
+        r.dedup();
+    }
+    // KiCad's count (DRC_TEST_PROVIDER_ZONE_CONNECTIONS): spokes into pieces reached by more than this
+    // pad; when short of the minimum, own tracks from inside the pad's mid-gap outline to the pour add
+    // one each; spokes into islands count only when nothing else does; a pad with no spoke at all is
+    // not connected on this layer, not starved
+    let mut out = Vec::new();
+    for (&pi, to) in thermal.iter().zip(&spoke_to) {
+        let p = &b.pads[pi];
+        let ring = &p.shapes[ln][0][0];
+        let (mut spokes, mut island) = (0, 0);
+        for &t in to {
+            match t {
+                Some(c) if reach[c as usize].len() < 2 => island += 1,
+                _ => spokes += 1,
+            }
+        }
+        if spokes == 0 && island == 0 {
+            continue;
+        }
+        if spokes < MIN_SPOKES && count_tracks {
+            // a segment of the net from inside the pad's outline (grown by half the gap) to the pour; KiCad's
+            // fill holds the copper of its thermal pads too (clear of foreign copper), so a piece of track
+            // inside the pad counts
+            let inside = |q: Pt| in_ring(q, ring) || ring_dist(q, ring) < z.thermal_gap / 2.0;
+            let poured = |q: Pt| {
+                let (i, j) = g.cell(q);
+                g.idx(i, j).is_some_and(|k| fill[k] || (own_pad[k] && !foreign[k]))
+            };
+            for (net, l, _, pts) in &cu.wires {
+                if *net == z.net && *l == ln {
+                    spokes += pts
+                        .windows(2)
+                        .filter(|s| (in_ring(s[0], ring) || in_ring(s[1], ring)) && if inside(s[0]) { poured(s[1]) } else { inside(s[1]) && poured(s[0]) })
+                        .count();
+                }
+            }
+        }
+        if std::env::var("RB_POUR_DEBUG").is_ok_and(|v| v == format!("{}.{}", p.reference, p.num)) {
+            eprintln!("{}.{} {ln}: to {:?} reach {:?} spokes {spokes} island {island}", p.reference, p.num, to, to.iter().flatten().map(|&c| reach[c as usize].clone()).collect::<Vec<_>>());
+            for (net, l, _, pts) in &cu.wires {
+                if *net == z.net && *l == ln {
+                    for s in pts.windows(2) {
+                        if in_ring(s[0], ring) || in_ring(s[1], ring) {
+                            let pc = |q: Pt| { let (i, j) = g.cell(q); g.idx(i, j).map(|k| (fill[k], foreign[k], own_gap[k], piece[k])) };
+                            eprintln!("  seg {:?} {:?}: {:?} {:?}", s[0], s[1], pc(s[0]), pc(s[1]));
+                        }
+                    }
+                }
+            }
+        }
+        if spokes == 0 {
+            spokes = island;
+        }
+        if spokes < MIN_SPOKES {
             out.push(Starved { reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
         }
     }

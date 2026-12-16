@@ -90,6 +90,15 @@ router on the GPU. The features that shape the core come first (they decide its 
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
+   Thermal reliefs (KiCad's starved_thermal, the full run: castor-mainboard 5 pads, interf_u 3,
+   sweep-bling-lp 1): the raster pour model (`src/pour.rs`) counts as KiCad's DRC does now (at least two
+   spokes, none into a piece of pour nothing else of the net reaches by its anchors, pieces of track from
+   inside the pad into the pour, the pours of higher priority by their fill, holes out with the zone's
+   clearance). Against KiCad on the boards as their authors routed them: 11 pads found, 27 not KiCad's
+   (the model before: 12 and 46); on our routes 4 of 9, no others. Left before it goes into `hold`
+   (starved pads as places, the nets past their spokes routed again): the fill by polygons rather than a
+   0.05 mm raster (narrow necks split pieces KiCad keeps whole, spokes blocked that KiCad lays), a pad's own
+   zone connection, and time (10 s on castor-mainboard per check).
    Vias and length, in order (the spread and the metrics are done, below): (c) the via price, compared over the spread: above the cap of the congestion price,
    so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
    1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that

@@ -93,9 +93,13 @@ pub struct Zone {
     pub thermal_gap: f64,
     #[serde(default)]
     pub spoke_width: f64,
-    /// pad connection to the zone (KiCad ZONE_CONNECTION): 1 = thermal relief
+    /// pad connection to the zone (KiCad ZONE_CONNECTION): 1 = thermal relief, 2 = solid, 3 = thermal relief for
+    /// drilled pads only
     #[serde(default)]
     pub pad_connection: i32,
+    /// a zone of higher priority is filled first, and one of lower keeps its clearance from it
+    #[serde(default)]
+    pub priority: i32,
 }
 
 /// A rule area (KiCad keepout) on copper layers: what may not enter it.
