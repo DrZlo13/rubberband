@@ -64,8 +64,12 @@ router on the GPU. The features that shape the core come first (they decide its 
    pad corner twice with NET_179 and NET_51 between its legs, and the bands cross there (three places,
    `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
    inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
-   On the extended boards (full run, KiCad's DRC): KiCad's clearance and shorting_items on lumenpnp-mobo
-   and esp32-poe-l (slow list). interf_u's 15 places (nine wires between the rows of a
+   On the slow extended boards (by hand, KiCad's DRC): esp32-poe-e's +3.3VLAN goes down to a via past
+   LAN_CON1.1's corner and back on its other side with wires between its legs, and the construction runs
+   off (8 places; `rb build` replays it in a second): the sketch above. starved_thermal on esp32-poe-l (5)
+   and -e (2): the model sees them, `hold` does not clear them in its rounds. The shorts on lumenpnp-mobo
+   and esp32-poe-l are gone (a round pad grazing a square one dropped from the mesh; thermal vias along an
+   exposed pad's edge with no ring of their own inside). interf_u's 15 places (nine wires between the rows of a
    DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole
    and edge clearance, cm5-minima's net and bm1's (no Default class exported) are gone.
 2. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
@@ -80,11 +84,10 @@ router on the GPU. The features that shape the core come first (they decide its 
    openair-max 38 -> 2: left are two strips the original covers with SW1 / SW2 tracks and vias (bare copper
    of that net); without them PGND's pour floods the strip next to SW's own zone. Which net an opening is
    for the board does not say beyond the copper drawn there; KiCad caps each check at 199 reports.
-   KiCad's DRC on the extended boards shows the board's own size constraints broken by our vias and
-   tracks: drill_out_of_range, annular_width, via_diameter, track_width (esp32-poe, multichannel-mixer,
-   coldfire, openair-max): the sizes we take must be inside the board's (constraint ...) ranges; and
-   solder_mask_bridge on bm10, stickhub, cm4-lvds-adapter, openair-max (bm1's 172 gone with the pads'
-   openings).
+   The board's size constraints (drill_out_of_range, annular_width, via_diameter, track_width) hold on the
+   full run and the slow boards. solder_mask_bridge left on cm4-lvds-adapter: KiCad pairs U3.65 (8 mm GND
+   exposed pad, mask margin -2.35, the board's mask-to-copper 0) with a tented via and tracks 0.15-0.2 mm
+   off its copper; its mask provider's collision tests do not give this from the shapes in Python.
 3. **Pours, stitching, spreading, routing quality** (first: pours taken into account while routing, stitching
    vias, traces spread in channels): ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum
