@@ -77,8 +77,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    latest run the oracle kept a state with 17 unsafe cuts, `drop_unsafe` took GND, +3V3 and one signal off
    and no `hold` round got back below 11 failed nets (the previous run: 1). Scoring the oracle's states by
    the nets the drops would take (instead of crossings first) changes nothing there: every round loses 3-7
-   nets, the unsafe cuts grow 5 -> 13 -> 15 -> 17 as the history goes up; the oracle does not converge on
-   this board, which is the thing to look at. The shorts on lumenpnp-mobo
+   nets. The cause was the router's cut set: a cut walked from U8.21's thermal vias (inside the new
+   mask-opening keepout) to C24 stopped at the keepout's triangles as at copper, so the router never saw
+   the 0.38 mm gap one wire does not fit and every oracle round sent another net there. Cuts run across
+   keepouts now: GND and +3V3 stay, starved 27 -> 2, 4 signal nets failed (left: the oracle's best state
+   still has crossings and an overflowing via cut, plain non-convergence). The shorts on lumenpnp-mobo
    and esp32-poe-l are gone (a round pad grazing a square one dropped from the mesh; thermal vias along an
    exposed pad's edge with no ring of their own inside). interf_u's 15 places (nine wires between the rows of a
    DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole

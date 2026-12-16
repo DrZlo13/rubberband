@@ -714,7 +714,7 @@ impl Router {
             .into_par_iter()
             .map(|i| {
                 let (l, u) = (i / nv, i % nv);
-                let blocked = |t: usize| this.in_pad(t, l);
+                let blocked = |t: usize| this.in_copper_tri(t, l);
                 let mut near: Vec<usize> = Vec::new();
                 for &t in &m.vert_tris[u] {
                     near.extend(m.tris[t]);
@@ -1087,7 +1087,7 @@ impl Router {
 
     pub fn diag_cuts(&self, l: usize, p: Pt, r: f64, maxlen: f64) -> Vec<(f64, bool, usize, usize, f64, Vec<String>)> {
         let m = &self.m;
-        let blocked = |t: usize| self.in_pad(t, l);
+        let blocked = |t: usize| self.in_copper_tri(t, l);
         let near: Vec<usize> = (0..m.xy.len()).filter(|&v| dist(m.xy[v], p) <= maxlen).collect();
         let have: HashSet<(usize, usize)> = self.cutset.cuts.iter().filter(|c| c.l as usize == l).map(|c| (c.u as usize, c.v as usize)).collect();
         let mut out = Vec::new();
@@ -1305,6 +1305,11 @@ impl Router {
     }
     fn in_pad(&self, t: usize, l: usize) -> bool {
         self.m.pad_at(t, l).is_some()
+    }
+    /// In a pad's copper, not a keepout: a keepout is no copper, a cut runs across it (a pad inside one still
+    /// needs its clearance across it)
+    fn in_copper_tri(&self, t: usize, l: usize) -> bool {
+        self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].src != crate::mesh::KEEPOUT)
     }
     fn edge_in_pad(&self, e: usize, l: usize) -> bool {
         self.m.edge_tris[e].iter().flatten().any(|&t| self.in_pad(t, l))
