@@ -527,8 +527,9 @@ impl Ctx<'_> {
             }
             if spokes < b.rules.min_spokes {
                 let blocked = pr.blocked.iter().filter(|(q, _)| *q == pi).map(|x| x.1).collect();
-                // where the spoke's end lies in the pour as filled (a track from the pad to there counts)
-                let poured = |q: Pt| pr.fill.0.iter().any(|pc| Euclidean.distance(pc, &Point::new(q[0], q[1])) < 1e-4);
+                // where the spoke's end lies in the pour as filled, on a piece more than this pad reaches (a track
+                // from the pad to there counts; into a single-connection island it would add an island's spoke)
+                let poured = |q: Pt| pr.fill.0.iter().zip(&pr.reach).any(|(pc, who)| who.len() != 1 && Euclidean.distance(pc, &Point::new(q[0], q[1])) < 1e-4);
                 let landed = pr.landed.iter().filter(|(q, ax, _)| *q == pi && poured(ax[1])).map(|x| (x.1, x.2)).collect();
                 out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes, blocked, landed });
             }

@@ -90,6 +90,16 @@ def main(src, dst):
         classes[cname] = size(nc)
         nets[name] = {'class': cname}
 
+    # how far KiCad's solder mask bridge test looks from an item (DRC_TEST_PROVIDER_SOLDER_MASK's
+    # m_largestClearance: twice the largest mask expansion of the pads and graphics, the web width, at least the
+    # mask-to-copper and silk clearances; the routed board's tracks have none): its R-tree finds copper only
+    # that near, and the test then compares squared distances, so a pad's negative clearance (a mask margin
+    # under its copper) bars copper within that reach as a positive one would
+    shapes_of = lambda: [d for fp in b.GetFootprints() for d in fp.GraphicalItems()] + list(b.GetDrawings())
+    widest = max([p.GetSolderMaskExpansion(pcbnew.PADSTACK.ALL_LAYERS) for p in b.GetPads()]
+                 + [d.GetSolderMaskExpansion() for d in shapes_of() if d.Type() == pcbnew.PCB_SHAPE_T] + [0])
+    mask_reach = max(2 * widest + ds.m_SolderMaskMinWidth, ds.m_SolderMaskToCopperClearance, ds.m_SilkClearance) * MM
+
     pads, footprints = [], []
     for fp in b.GetFootprints():
         fp.BuildCourtyardCaches()
@@ -126,8 +136,9 @@ def main(src, dst):
                 'thermal_gap': opt_mm(p.GetLocalThermalGapOverride(None)),
                 'spoke_width': opt_mm(p.GetLocalThermalSpokeWidthOverride()),
                 # the solder mask opening round its copper on an outer layer, with the board's mask-to-copper
-                # clearance: another net's copper inside it is bared next to this pad (a solder mask bridge)
-                'mask': {lname(cu): (p.GetSolderMaskExpansion(mk) + ds.m_SolderMaskToCopperClearance) * MM
+                # clearance: another net's copper inside it is bared next to this pad (a solder mask bridge), by
+                # KiCad's test: the size of that clearance, within its reach
+                'mask': {lname(cu): min(abs(p.GetSolderMaskExpansion(mk) + ds.m_SolderMaskToCopperClearance) * MM, mask_reach)
                          for cu, mk in ((pcbnew.F_Cu, pcbnew.F_Mask), (pcbnew.B_Cu, pcbnew.B_Mask))
                          if p.IsOnLayer(mk) and lname(cu) in shapes},
             })

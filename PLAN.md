@@ -78,7 +78,9 @@ router on the GPU. The features that shape the core come first (they decide its 
    track of the net from the pad into the pour, which KiCad counts as a spoke; the build lays one along
    each spoke that lands, as many as are missing (none where it would break a clearance, none into an
    island). KiCad: esp32-poe-l 4 -> 1, esp32-poe-e 0. Left: U5.9 on -l, a heatsink zone of its own net
-   that two foreign wires cut through (the original keeps them out); routing has to keep them off. esp32-poe-e is a draw: on the
+   that two foreign wires cut through (the original keeps them out), and on the full run a draw of
+   interf_u's `hold` (U8.12, or U9.G2 the original shares): a pad whose only pour round it is an island
+   other nets' wires cut off. Routing has to keep them off (pours taken into account while routing). esp32-poe-e is a draw: on the
    latest run the oracle kept a state with 17 unsafe cuts, `drop_unsafe` took GND, +3V3 and one signal off
    and no `hold` round got back below 11 failed nets (the previous run: 1). Scoring the oracle's states by
    the nets the drops would take (instead of crossings first) changes nothing there: every round loses 3-7
@@ -104,9 +106,13 @@ router on the GPU. The features that shape the core come first (they decide its 
    of that net); without them PGND's pour floods the strip next to SW's own zone. Which net an opening is
    for the board does not say beyond the copper drawn there; KiCad caps each check at 199 reports.
    The board's size constraints (drill_out_of_range, annular_width, via_diameter, track_width) hold on the
-   full run and the slow boards. solder_mask_bridge left on cm4-lvds-adapter: KiCad pairs U3.65 (8 mm GND
-   exposed pad, mask margin -2.35, the board's mask-to-copper 0) with a tented via and tracks 0.15-0.2 mm
-   off its copper; its mask provider's collision tests do not give this from the shapes in Python.
+   full run and the slow boards. cm4-lvds-adapter's solder_mask_bridge (U3.65, an 8 mm GND exposed pad with
+   mask margin -2.35, and a via and tracks 0.15-0.2 mm off its copper) is KiCad's test as written: it finds
+   copper near a pad's copper with its R-tree within m_largestClearance (twice the largest mask expansion of
+   the board's pads and graphics plus the web width, at least the mask-to-copper and silk clearances: 0.18
+   there), then compares squared distances against mask-to-copper plus the pad's expansion, so a negative
+   one bars as much as a positive one. A pad's mask need is now |mask-to-copper + expansion| within that
+   reach: cm4-lvds-adapter is clean in KiCad's DRC.
    A pad's mask opening on a side with no copper (esp32-poe-e's U8.21, lumenpnp-mobo's apertures over an
    exposed pad) is such an opening too, a keepout for other nets: its pad's net, or for a netless aperture
    the one net of the copper it bares, may lie in it.
