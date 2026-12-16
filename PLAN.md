@@ -64,12 +64,10 @@ router on the GPU. The features that shape the core come first (they decide its 
    pad corner twice with NET_179 and NET_51 between its legs, and the bands cross there (three places,
    `hold` clears them): the sketch above. The short on s10 (`--growth 1.17`), 0.156/0.2 on s9, the slack
    inner wire in a channel (s9 NET_1056/1059) and 4 µm on tht_db25 are gone.
-   On the slow extended boards (by hand, KiCad's DRC): esp32-poe-e's +3.3VLAN turns back round a foreign
-   via (Net-(ACT1-Pad2)'s, whose wire runs out between the legs) past LAN_CON1.1's corner, and the
-   construction runs off (8 places; `rb build` replays it in a second). The zones agree (leg 1, the ACT1
-   wire, leg 2, the pad, with room); the disk path does not: features outside leg 1 get zones on leg 2 too
-   (their half-cuts cross leg 1), and a wall of one of them (v1777) with the pad's corners puts a second wrap
-   of it right after the turn, ahead of the pad's corners, and leg 2 loops west round them. starved_thermal on esp32-poe-l (5)
+   On the slow extended boards (by hand, KiCad's DRC): esp32-poe-e's +3.3VLAN turning back round a foreign
+   via past LAN_CON1.1's corner ran off (8 places): a corner the band passes twice took one place along it
+   for both passes, the nearest point of the whole band, and the second pass the first one's side; corners
+   now take their places in the band's order. starved_thermal on esp32-poe-l (5)
    and -e (2): the model sees them, `hold` does not clear them in its rounds. The shorts on lumenpnp-mobo
    and esp32-poe-l are gone (a round pad grazing a square one dropped from the mesh; thermal vias along an
    exposed pad's edge with no ring of their own inside). interf_u's 15 places (nine wires between the rows of a

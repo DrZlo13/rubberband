@@ -704,24 +704,6 @@ fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
     d1 * d2 <= eps * sc * sc && d3 * d4 <= eps * sa * sa
 }
 
-/// Point of a polyline nearest to c: (distance, point, segment index, path length to the point).
-pub(crate) fn nearest_on(c: Pt, pl: &[Pt]) -> (f64, Pt, usize, f64) {
-    let mut best = (f64::INFINITY, c, 0, 0.0);
-    let mut acc = 0.0;
-    for (k, w) in pl.windows(2).enumerate() {
-        let ab = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
-        let l2 = ab[0] * ab[0] + ab[1] * ab[1];
-        let t = if l2 < 1e-18 { 0.0 } else { (((c[0] - w[0][0]) * ab[0] + (c[1] - w[0][1]) * ab[1]) / l2).clamp(0.0, 1.0) };
-        let q = [w[0][0] + t * ab[0], w[0][1] + t * ab[1]];
-        let d = dist(c, q);
-        if d < best.0 {
-            best = (d, q, k, acc + t * l2.sqrt());
-        }
-        acc += l2.sqrt();
-    }
-    best
-}
-
 /// Net of the vertex itself (pad, via): its traces at the vertex are part of the obstacle.
 fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
     r.vnet(v, l)

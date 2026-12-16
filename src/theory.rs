@@ -32,7 +32,7 @@ use rayon::prelude::*;
 
 use crate::board::Pt;
 use crate::geom::{dist, in_ring};
-use crate::geometry::{dedup_path, disk_path_keep, Arc, DUP, HAIR, is_obstacle, nearest_on, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
+use crate::geometry::{dedup_path, disk_path_keep, Arc, DUP, HAIR, is_obstacle, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
 use crate::router::{Router, EPS};
 
@@ -1695,6 +1695,24 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         }
         // a corner of the band takes the zone of the passage it lies in
         let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
+        // the place of each corner along the band, in the band's order: the band runs through each corner a
+        // hair off it, the first such point after the corner before; a corner it passes twice (a wire turning
+        // back past it) has two places, and the nearest point of the whole band would give both the same one
+        let corner_at: Vec<f64> = {
+            let mut at = vec![0.0];
+            for w in bpts.windows(2) {
+                at.push(at[at.len() - 1] + dist(w[0], w[1]));
+            }
+            let mut prev = 0.0;
+            band.nodes
+                .iter()
+                .map(|nd| {
+                    let a = (0..bpts.len()).find(|&k| at[k] >= prev && dist(bpts[k], nd.c) <= nd.s.abs() + 1e-6).map_or_else(|| along_in(nd.c, bpts, prev, total), |k| at[k]);
+                    prev = a;
+                    a
+                })
+                .collect()
+        };
         // start from the corners of the band, with their zones, on the sides the band wraps them
         // the ends slide over the end copper: they start where the band leaves it
         let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false }];
@@ -1702,12 +1720,13 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         let mut corners: Vec<(Nd, f64)> = band
             .nodes
             .iter()
-            .filter(|nd| nd.v != usize::MAX)
-            .filter_map(|nd| match zone_at(nd.v, nearest_on(nd.c, bpts).3) {
+            .zip(&corner_at)
+            .filter(|(nd, _)| nd.v != usize::MAX)
+            .filter_map(|(nd, &a)| match zone_at(nd.v, a) {
                 Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
                 // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
                 // (the end slides over it)
-                None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, nearest_on(nd.c, bpts).3)),
+                None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, a)),
             })
             .collect();
         corners.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1951,8 +1970,8 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         if show {
             eprintln!("core {} l{l}: zones {} nodes {} rounds {rounds} over {over}", m.net_names[net], cand.len(), kept.len());
             eprintln!("  band {:.3?}", band.pts);
-            for nd in &band.nodes {
-                eprintln!("  hair v{} {:.3?} s {:.4} {:?} zone {:?}", nd.v, nd.c, nd.s, m.kind.get(nd.v), zone_at(nd.v, nearest_on(nd.c, bpts).3).map(|i| cand[i].0.s));
+            for (nd, &a) in band.nodes.iter().zip(&corner_at) {
+                eprintln!("  hair v{} {:.3?} s {:.4} {:?} zone {:?}", nd.v, nd.c, nd.s, m.kind.get(nd.v), zone_at(nd.v, a).map(|i| cand[i].0.s));
             }
             for nd in &kept {
                 eprintln!("  node v{} {:.3?} s {:.3}", nd.v, nd.c, nd.s);
