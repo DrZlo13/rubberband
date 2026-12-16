@@ -73,7 +73,12 @@ router on the GPU. The features that shape the core come first (they decide its 
    piece holding the passage's nearest point takes it now. A keepout shut half-cuts across it like a pad
    (C12 short of Earth's clearance): it is no copper, a pad in it still needs its clearance. starved_thermal
    on esp32-poe-l (5) and -e (2): `hold` now raises the cost only along the spokes that do not land
-   (lanes of the spoke's width), not over a disk round the pad; -l 7 -> 5. esp32-poe-e is a draw: on the
+   (lanes of the spoke's width), not over a disk round the pad; -l 7 -> 5. Where a pad's spokes cannot
+   land (fine-pitch neighbours, a keepout, the zone's edge: U1.8, LAN_CON1.0) the original board lays a
+   track of the net from the pad into the pour, which KiCad counts as a spoke; the build lays one along
+   each spoke that lands, as many as are missing (none where it would break a clearance, none into an
+   island). KiCad: esp32-poe-l 4 -> 1, esp32-poe-e 0. Left: U5.9 on -l, a heatsink zone of its own net
+   that two foreign wires cut through (the original keeps them out); routing has to keep them off. esp32-poe-e is a draw: on the
    latest run the oracle kept a state with 17 unsafe cuts, `drop_unsafe` took GND, +3V3 and one signal off
    and no `hold` round got back below 11 failed nets (the previous run: 1). Scoring the oracle's states by
    the nets the drops would take (instead of crossings first) changes nothing there: every round loses 3-7

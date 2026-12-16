@@ -1448,9 +1448,36 @@ impl Finished {
         let cuts = check(r, &sk);
         let check_s = t.elapsed().as_secs_f64();
         let t = std::time::Instant::now();
-        let (tracks, stats) = inflate_core(r, &sk);
-        let places = crate::check::copper(r, &tracks);
-        let starved = starved(r, b, &tracks);
+        let (mut tracks, stats) = inflate_core(r, &sk);
+        let mut starved = starved(r, b, &tracks);
+        // a pad short of spokes (none into an island) where a spoke lands: the net's track along it, from the
+        // pad's centre into the pour, as a designer lays one (KiCad counts a track from the pad into the pour
+        // as a spoke); one per spoke that lands, as many as are missing
+        let m = &r.m;
+        let stubs: Vec<Track> = starved
+            .iter()
+            .filter(|s| s.islands.is_empty())
+            .filter_map(|s| Some((s, m.net_id(&b.pads[s.pad].net)?, m.layers.iter().position(|x| *x == s.layer)?)))
+            .flat_map(|(s, net, layer)| {
+                s.landed.iter().take(b.rules.min_spokes.saturating_sub(s.spokes)).map(move |&(ax, w)| Track { net, layer, width: w, pts: ax.to_vec(), arcs: vec![None] })
+            })
+            .collect();
+        let base = tracks.len();
+        tracks.extend(stubs);
+        let mut places = crate::check::copper(r, &tracks);
+        if tracks.len() > base {
+            // one that comes nearer other copper than its clearance (where the pour's clearance trims the spoke)
+            // stays out
+            let near = |t: &Track| places.iter().any(|pl| pl.l == t.layer && pl.nets.contains(&Some(t.net)) && crate::geometry::seg_dist(pl.p, t.pts[0], t.pts[1]) <= t.width / 2.0 + pl.need + 1e-6);
+            let bad: Vec<usize> = (base..tracks.len()).filter(|&i| near(&tracks[i])).collect();
+            for &i in bad.iter().rev() {
+                tracks.remove(i);
+            }
+            if !bad.is_empty() {
+                places = crate::check::copper(r, &tracks);
+            }
+            starved = self::starved(r, b, &tracks);
+        }
         Finished { sk, cuts, tracks, stats, places, starved, check_s, build_s: t.elapsed().as_secs_f64() }
     }
 }
