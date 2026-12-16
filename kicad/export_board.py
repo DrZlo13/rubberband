@@ -191,6 +191,22 @@ def main(src, dst):
                           'pad_connection': int(z.GetPadConnection()),
                           'islands': int(z.GetIslandRemovalMode()), 'min_island_area': z.GetMinIslandArea() * MM * MM})
 
+    # solder mask openings drawn as graphics that bare no pad: copper of two nets in one bridges (KiCad's solder
+    # mask bridge), so tracks and vias keep out of it on its copper layer (with the board's mask-to-copper
+    # clearance); one that bares pads is the footprint's own
+    for g in list(b.GetDrawings()) + [g for fp in b.GetFootprints() if not fp.AllowSolderMaskBridges() for g in fp.GraphicalItems()]:
+        for mk, cu in ((pcbnew.F_Mask, pcbnew.F_Cu), (pcbnew.B_Mask, pcbnew.B_Cu)):
+            if g.GetClass() != 'PCB_SHAPE' or not g.IsOnLayer(mk) or lname(cu) not in [lname(l) for l in copper]:
+                continue
+            ps = pcbnew.SHAPE_POLY_SET()
+            g.TransformShapeToPolygon(ps, mk, g.GetSolderMaskExpansion() + ds.m_SolderMaskToCopperClearance, ds.m_MaxError,
+                                      pcbnew.ERROR_OUTSIDE)
+            if any(p.IsOnLayer(cu) and ps.Collide(p.GetEffectiveShape(cu)) for fp in b.GetFootprints() for p in fp.Pads()):
+                continue
+            fp = g.GetParentFootprint()
+            keepouts.append({'name': f"mask opening {fp.GetReference() if fp else 'board'}", 'layers': [lname(cu)],
+                             'poly': polyset(ps), 'no_tracks': True, 'no_vias': True, 'no_pour': False})
+
     out = {
         'source': src,
         'layers': [{'name': lname(l), 'type': pcbnew.LAYER.ShowType(b.GetLayerType(l))} for l in copper],

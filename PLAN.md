@@ -74,12 +74,12 @@ router on the GPU. The features that shape the core come first (they decide its 
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
-   Solder mask drawn as graphics (KiCad's solder mask bridge): a pad's opening is in the clearance tables
-   now, but an opening drawn on F.Mask / B.Mask is not: strips of bare copper over power nets on
-   openair-max (our vias and tracks under them, and the pours KiCad refills there once the net they bared
-   is routed elsewhere), a footprint's opening under the whole part on bm10 (U50, already bridging its
-   own pads). Which net such an opening is for the board does not say; KiCad caps each check at 199
-   reports, so the pads the board bridges itself can hide ours.
+   Solder mask drawn as graphics (KiCad's solder mask bridge): an opening drawn on F.Mask / B.Mask that
+   bares no pad is a keepout for tracks and vias (with the mask-to-copper clearance); one inside a footprint
+   that already bridges its own pads on the original board (bm10's U50) is the footprint's, not counted.
+   openair-max 38 -> 2: left are two strips the original covers with SW1 / SW2 tracks and vias (bare copper
+   of that net); without them PGND's pour floods the strip next to SW's own zone. Which net an opening is
+   for the board does not say beyond the copper drawn there; KiCad caps each check at 199 reports.
    KiCad's DRC on the extended boards shows the board's own size constraints broken by our vias and
    tracks: drill_out_of_range, annular_width, via_diameter, track_width (esp32-poe, multichannel-mixer,
    coldfire, openair-max): the sizes we take must be inside the board's (constraint ...) ranges; and

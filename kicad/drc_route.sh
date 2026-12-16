@@ -22,7 +22,12 @@ skip = ('lib_footprint_issues', 'lib_footprint_mismatch', 'text_thickness', 'tex
 # has tracks on another layer): not part of the violation
 key = lambda x: (x['type'], tuple(sorted(i['description'] for i in x['items'] if not i['description'].startswith('Rule Area'))))
 base = {key(x) for x in json.load(open(f'{out}/drc_base.json'))['violations']}
-fresh = [x for x in d['violations'] if x['type'] not in skip and not x['type'].startswith('silk') and key(x) not in base]
+# a solder mask opening that bridges nets on the original board (pads of several nets bared in a footprint's own
+# opening) bridges any track to those pads too: the footprint's, not the routing's
+bridging = {i['description'] for x in json.load(open(f'{out}/drc_base.json'))['violations'] if x['type'] == 'solder_mask_bridge'
+            for i in x['items'] if i['description'].endswith(('on F.Mask', 'on B.Mask'))}
+inherent = lambda x: x['type'] == 'solder_mask_bridge' and any(i['description'] in bridging for i in x['items'])
+fresh = [x for x in d['violations'] if x['type'] not in skip and not x['type'].startswith('silk') and key(x) not in base and not inherent(x)]
 # errors are the places; warnings (a sliver of pour, a dangling track) are counted apart
 new = [x for x in fresh if x['severity'] == 'error']
 v = collections.Counter(x['type'] for x in new)
