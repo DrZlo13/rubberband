@@ -1431,13 +1431,15 @@ pub struct Finished {
     pub stats: InflateStats,
     /// clearance violations of the built copper (`check::copper`)
     pub places: Vec<crate::check::Place>,
+    /// thermal reliefs short of spokes in the pours round the built copper (`crate::pour`)
+    pub starved: Vec<crate::pour::Starved>,
     /// seconds of the cut test and of the construction (with its check)
     pub check_s: f64,
     pub build_s: f64,
 }
 
 impl Finished {
-    pub fn new(r: &Router) -> Finished {
+    pub fn new(r: &Router, b: &crate::board::Board) -> Finished {
         let t = std::time::Instant::now();
         let sk = Sketch::new(r);
         let cuts = check(r, &sk);
@@ -1445,8 +1447,20 @@ impl Finished {
         let t = std::time::Instant::now();
         let (tracks, stats) = inflate_core(r, &sk);
         let places = crate::check::copper(r, &tracks);
-        Finished { sk, cuts, tracks, stats, places, check_s, build_s: t.elapsed().as_secs_f64() }
+        let starved = starved(r, b, &tracks);
+        Finished { sk, cuts, tracks, stats, places, starved, check_s, build_s: t.elapsed().as_secs_f64() }
     }
+}
+
+/// The pour model over the built copper.
+fn starved(r: &Router, b: &crate::board::Board, tracks: &[Track]) -> Vec<crate::pour::Starved> {
+    if b.zones.is_empty() {
+        return Vec::new();
+    }
+    let m = &r.m;
+    let wires = tracks.iter().map(|t| (m.net_names[t.net].as_str(), m.layers[t.layer].as_str(), t.width, crate::check::axis(t))).collect();
+    let vias = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_d[n as usize]))).collect();
+    crate::pour::check(b, &crate::pour::Copper { wires, vias }).starved
 }
 
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.

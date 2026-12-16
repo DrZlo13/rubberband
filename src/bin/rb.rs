@@ -51,16 +51,16 @@ fn main() -> anyhow::Result<()> {
                         }
                         let tag = if n > 1 { format!("[{k}] ") } else { String::new() };
                         r.run(&mut |s| eprintln!("{tag}{s}"));
-                        let f = r.hold(&mut |s| eprintln!("{tag}{s}"));
+                        let f = r.hold(&b, &mut |s| eprintln!("{tag}{s}"));
                         (r, f)
                     })
                     .collect()
             };
-            // the best: fewest failed nets, then places of the built copper, band crossings, unsafe cuts (with our additions), then
-            // copper with a via at its worth
+            // the best: fewest failed nets, then places of the built copper and starved pads, band crossings, unsafe cuts (with our
+            // additions), then copper with a via at its worth
             let key = |(r, f): &(router::Router, theory::Finished)| {
                 let vias = r.vias.iter().flatten().count() as f64;
-                (r.failed.len(), f.places.len(), f.cuts.band_crossings.len(), f.cuts.bad_add, r.total_length() + r.p.via_worth * vias)
+                (r.failed.len(), f.places.len() + f.starved.len(), f.cuts.band_crossings.len(), f.cuts.bad_add, r.total_length() + r.p.via_worth * vias)
             };
             let best = (0..raced.len()).min_by(|&a, &b| {
                 let (x, y) = (key(&raced[a]), key(&raced[b]));
@@ -121,7 +121,7 @@ fn main() -> anyhow::Result<()> {
             let p = router::Params { via_cost: run["via_cost"].as_f64().unwrap_or(d.via_cost), growth: run["growth"].as_f64().unwrap_or(d.growth), iters: run["iters"].as_u64().map_or(d.iters, |x| x as usize), ..d };
             let mut r = router::Router::new(m.clone(), &b, p);
             r.set_topology(&serde_json::from_value(rt["topology"].clone())?)?;
-            let f = theory::Finished::new(&r);
+            let f = theory::Finished::new(&r, &b);
             debug_paths(&r);
             let t0 = Instant::now();
             let alone = r.alone_lengths();
@@ -292,7 +292,7 @@ fn main() -> anyhow::Result<()> {
             let t0 = Instant::now();
             let (m, r) = ev.route(&out.board).ok_or_else(|| anyhow::anyhow!("the best placement does not route"))?;
             let search = t0.elapsed().as_secs_f64();
-            let f = theory::Finished::new(&r);
+            let f = theory::Finished::new(&r, &b);
             let t0 = Instant::now();
             let alone = r.alone_lengths();
             let t = report::Times { mesh: 0.0, search, alone: t0.elapsed().as_secs_f64() };
@@ -357,6 +357,12 @@ fn main() -> anyhow::Result<()> {
 /// Clearance violations left in the built copper, said aloud: the copper is written as it is, and each of
 /// them has to be fixed by hand (or the board routed again).
 fn warn_places(m: &mesh::Mesh, f: &theory::Finished) {
+    if !f.starved.is_empty() {
+        eprintln!("WARNING: {} thermal relief(s) short of spokes:", f.starved.len());
+        for s in &f.starved {
+            eprintln!("  {}.{} on {}: {} spoke(s)", s.reference, s.num, s.layer, s.spokes);
+        }
+    }
     if f.places.is_empty() {
         return;
     }

@@ -2234,18 +2234,36 @@ impl Router {
         }
     }
 
-    /// The copper built and checked (`check::copper`); where it misses a clearance, the history of the edges
-    /// round the place goes up and the nets there are routed again, as the oracle does for unsafe cuts
-    /// (`HOLD_ROUNDS` rounds). The best state is kept (fewest failed nets, then places), with its copper.
-    pub fn hold(&mut self, log: &mut dyn FnMut(&str)) -> crate::theory::Finished {
+    /// The copper built and checked (`check::copper`) and the pours round it (`crate::pour`); where the copper
+    /// misses a clearance, or a thermal relief is short of spokes, the history of the edges round the place
+    /// goes up and the nets there are routed again (at a starved pad: the other nets' copper where its spokes
+    /// would run), as the oracle does for unsafe cuts (`HOLD_ROUNDS` rounds). The best state is kept (fewest
+    /// failed nets, then places and starved pads), with its copper.
+    pub fn hold(&mut self, b: &crate::board::Board, log: &mut dyn FnMut(&str)) -> crate::theory::Finished {
         let mut failed = self.failed.clone();
         let mut best: Option<((usize, usize), Snapshot, HashSet<usize>, crate::theory::Finished)> = None;
         for round in 0..=HOLD_ROUNDS {
-            let f = crate::theory::Finished::new(self);
-            let score = (failed.len(), f.places.len());
-            log(&format!("hold round {round}: places {}, failed {}", score.1, score.0));
-            let done = f.places.is_empty() || round == HOLD_ROUNDS;
-            let places = f.places.clone();
+            let f = crate::theory::Finished::new(self, b);
+            let score = (failed.len(), f.places.len() + f.starved.len());
+            log(&format!("hold round {round}: places {}, starved {}, failed {}", f.places.len(), f.starved.len(), score.0));
+            let done = score.1 == 0 || round == HOLD_ROUNDS;
+            // (layer, centre, radius, nets to route again)
+            let mut spots: Vec<(usize, Pt, f64, Vec<usize>)> = f.places.iter().map(|pl| (pl.l, pl.p, HOLD_R, pl.nets.iter().flatten().copied().collect())).collect();
+            for s in &f.starved {
+                let (p, z) = (&b.pads[s.pad], &b.zones[s.zone]);
+                let Some(l) = self.m.layers.iter().position(|x| *x == s.layer) else { continue };
+                let rp = p.shapes[&s.layer][0][0].iter().map(|&q| dist(q, p.pos)).fold(0.0, f64::max);
+                let reach = rp + z.pad(s.pad).1 + z.min_thickness + z.clearance;
+                let own = self.m.net_names.iter().position(|n| *n == p.net);
+                let mut nets: Vec<usize> = f
+                    .tracks
+                    .iter()
+                    .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| seg_dist(p.pos, w[0], w[1]) < reach + t.width / 2.0))
+                    .map(|t| t.net)
+                    .collect();
+                nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && dist(self.m.xy[v], p.pos) < reach + self.via_d[n] / 2.0)));
+                spots.push((l, p.pos, reach, nets));
+            }
             if best.as_ref().is_none_or(|b| score < b.0) {
                 best = Some((score, self.snapshot(), failed.clone(), f));
             }
@@ -2254,16 +2272,16 @@ impl Router {
             }
             let add = 2.0 * (round + 1) as f64;
             let mut nets: Vec<usize> = Vec::new();
-            for pl in &places {
+            for (l, c, rad, ns) in spots {
                 for t in 0..self.m.tris.len() {
-                    if self.m.tris[t].iter().any(|&v| dist(self.m.xy[v], pl.p) < HOLD_R) {
+                    if self.m.tris[t].iter().any(|&v| dist(self.m.xy[v], c) < rad) {
                         for e in self.m.tri_edges[t] {
-                            let i = self.ie(pl.l, e);
+                            let i = self.ie(l, e);
                             self.hist_e[i] += add;
                         }
                     }
                 }
-                nets.extend(pl.nets.iter().flatten().copied().filter(|&n| !self.pour[n]));
+                nets.extend(ns.into_iter().filter(|&n| !self.pour[n]));
             }
             nets.sort_unstable();
             nets.dedup();
@@ -2276,7 +2294,7 @@ impl Router {
             self.drop_unsafe(&mut failed, log);
         }
         let (score, snap, f, built) = best.unwrap();
-        log(&format!("hold: best state (places {}, failed {})", score.1, score.0));
+        log(&format!("hold: best state (places and starved {}, failed {})", score.1, score.0));
         self.restore(snap);
         self.failed = f;
         built

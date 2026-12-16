@@ -62,6 +62,9 @@ impl<'a> Copper<'a> {
 
 #[derive(Debug, Clone)]
 pub struct Starved {
+    /// the pad (in `Board::pads`) and the zone (in `Board::zones`)
+    pub pad: usize,
+    pub zone: usize,
     pub reference: String,
     pub num: String,
     pub layer: String,
@@ -503,7 +506,7 @@ impl Ctx<'_> {
                 spokes = island;
             }
             if spokes < b.rules.min_spokes {
-                out.push(Starved { reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
+                out.push(Starved { pad: pi, zone: zi, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
             }
         }
         out

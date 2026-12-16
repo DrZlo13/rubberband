@@ -105,12 +105,12 @@ fn route_with(b: &Board, p: router::Params) -> Routed {
     // the router's incremental indexes are those its paths give
     let drift = r.index_drift();
     assert!(drift.is_empty(), "{drift:?}");
-    let tr = theory::Finished::new(&r).tracks;
+    let tr = theory::Finished::new(&r, b).tracks;
     // the topology written and laid again on a fresh router builds the same copper
     let topo: router::Topology = serde_json::from_value(serde_json::to_value(r.topology()).unwrap()).unwrap();
     let mut again = router::Router::new(m.clone(), b, router::Params { pin_neck: r.p.pin_neck, ..Default::default() });
     again.set_topology(&topo).unwrap();
-    let tr2 = theory::Finished::new(&again).tracks;
+    let tr2 = theory::Finished::new(&again, b).tracks;
     assert!(tr.len() == tr2.len() && tr.iter().zip(&tr2).all(|(a, b)| a.net == b.net && a.layer == b.layer && a.pts == b.pts), "replayed topology builds other copper");
     assert_eq!(again.failed, r.failed);
     Routed {

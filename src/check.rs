@@ -56,7 +56,8 @@ struct Item {
 
 /// The axis of a track: its points, with the chords under its drawn arcs replaced by points on the arcs
 /// (chords bulging less than `SAG` from them).
-fn axis(t: &Track) -> Vec<Pt> {
+/// A track's middle line, arcs by chords.
+pub fn axis(t: &Track) -> Vec<Pt> {
     let arcs = t.drawn_arcs();
     let mut out = vec![t.pts[0]];
     let mut k = 0;

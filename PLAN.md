@@ -99,8 +99,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    (KiCad refilling): all 9 found, 1 not KiCad's (rp2040-minimal U3.22, a spoke stub where two pours of the
    net meet; kept, it errs to the safe side); a tip of a spoke against the pad's outline turns on
    micrometres, matched to 0.1 um on castor. The base DRC of the original boards does not refill, so they
-   are no measure. Left before it goes into `hold` (starved pads as places, the nets past their spokes routed
-   again): time (12 s on castor-mainboard per check); DRU zone rules with `(layer ...)` are an export error.
+   are no measure. In `hold` (the full run): a starved pad is a place, the other nets' copper where its
+   spokes would run routed again; KiCad's starved pads 9 -> 2 (castor-mainboard 1, interf_u 1, both a spoke
+   into a piece only the pad reaches), 16 vias more on the three boards. Left: the two (what blocks the
+   piece), time (the model per hold round, 12 s on castor-mainboard); DRU zone rules with `(layer ...)` are
+   an export error.
    Vias and length, in order (the spread and the metrics are done, below): (c) the via price, compared over the spread: above the cap of the congestion price,
    so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
    1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that
