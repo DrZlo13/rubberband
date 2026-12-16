@@ -131,7 +131,7 @@ pub fn copper(r: &Router, tracks: &[Track]) -> Vec<Place> {
     for (a, b) in w.outline.iter().flatten().flat_map(|r| sides(r)) {
         walls(all, a, b, 0.0, Kind::Edge);
     }
-    for (k, (mask, _, area)) in w.keepouts.iter().enumerate() {
+    for (k, (mask, _, area, _)) in w.keepouts.iter().enumerate() {
         for (a, b) in area.iter().flatten().flat_map(|r| sides(r)) {
             walls(*mask, a, b, 0.0, Kind::Keep(k));
         }
@@ -153,7 +153,7 @@ pub fn copper(r: &Router, tracks: &[Track]) -> Vec<Place> {
     let copper = |k: Kind| matches!(k, Kind::Track(_) | Kind::Via(_) | Kind::Pad(_));
     // tracks and vias always have a net; a pad may have none
     let it = |k: Kind| if matches!(k, Kind::Via(_)) { It::Via } else { It::Track };
-    let barred = |x: &Item, k: usize| w.keepouts[k].0 & 1 << x.l != 0 && w.keepouts[k].1[matches!(x.kind, Kind::Via(_)) as usize];
+    let barred = |x: &Item, k: usize| w.keepouts[k].0 & 1 << x.l != 0 && w.keepouts[k].1[matches!(x.kind, Kind::Via(_)) as usize] && (x.net.is_none() || x.net != w.keepouts[k].3);
     let need = |x: &Item, y: &Item| -> f64 {
         match y.kind {
             Kind::Pad(p) => r.clr.pad(x.l, m.pads[p].src, it(x.kind), r.cn[x.net.unwrap()]),

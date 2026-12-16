@@ -206,6 +206,33 @@ def main(src, dst):
             fp = g.GetParentFootprint()
             keepouts.append({'name': f"mask opening {fp.GetReference() if fp else 'board'}", 'layers': [lname(cu)],
                              'poly': polyset(ps), 'no_tracks': True, 'no_vias': True, 'no_pour': False})
+    # a pad's mask opening on a side where it has no copper (an exposed pad on the back opened on the front over
+    # its thermal vias): an opening by itself there, foreign copper in it bridges to the pad's own
+    for fp in b.GetFootprints():
+        if fp.AllowSolderMaskBridges():
+            continue
+        for p in fp.Pads():
+            for mk, cu in ((pcbnew.F_Mask, pcbnew.F_Cu), (pcbnew.B_Mask, pcbnew.B_Cu)):
+                if not p.IsOnLayer(mk) or p.IsOnLayer(cu) or lname(cu) not in [lname(l) for l in copper]:
+                    continue
+                ps = pcbnew.SHAPE_POLY_SET()
+                p.TransformShapeToPolygon(ps, mk, p.GetSolderMaskExpansion(mk) + ds.m_SolderMaskToCopperClearance, ds.m_MaxError,
+                                          pcbnew.ERROR_OUTSIDE)
+                # a netless one (an aperture over an exposed pad) bares the copper under it: that copper's net
+                # may lie in it, if one net only (of more the board bridges them itself)
+                net = p.GetNetname() or None
+                if net is None:
+                    box, bared = ps.BBox(), set()
+                    for q in b.GetPads():
+                        if q.IsOnLayer(cu) and q.GetNetname() and q.GetBoundingBox().Intersects(box):
+                            qs = pcbnew.SHAPE_POLY_SET()
+                            q.TransformShapeToPolygon(qs, cu, 0, ds.m_MaxError, pcbnew.ERROR_INSIDE)
+                            qs.BooleanIntersection(ps)
+                            if qs.OutlineCount():
+                                bared.add(q.GetNetname())
+                    net = bared.pop() if len(bared) == 1 else None
+                keepouts.append({'name': f"mask opening {fp.GetReference()} {p.GetNumber()}", 'layers': [lname(cu)],
+                                 'poly': polyset(ps), 'no_tracks': True, 'no_vias': True, 'no_pour': False, 'net': net})
 
     out = {
         'source': src,

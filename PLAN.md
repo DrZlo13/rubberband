@@ -67,8 +67,15 @@ router on the GPU. The features that shape the core come first (they decide its 
    On the slow extended boards (by hand, KiCad's DRC): esp32-poe-e's +3.3VLAN turning back round a foreign
    via past LAN_CON1.1's corner ran off (8 places): a corner the band passes twice took one place along it
    for both passes, the nearest point of the whole band, and the second pass the first one's side; corners
-   now take their places in the band's order. starved_thermal on esp32-poe-l (5)
-   and -e (2): the model sees them, `hold` does not clear them in its rounds. The shorts on lumenpnp-mobo
+   now take their places in the band's order. Its +3V3 passing a foreign via the other way (a change of
+   homotopy) took the zone of the first piece of the passage, placed at the end of that piece's stretch,
+   ahead of the corner before it: the path could not hold it there and the zone was lost (3 shorts); the
+   piece holding the passage's nearest point takes it now. A keepout shut half-cuts across it like a pad
+   (C12 short of Earth's clearance): it is no copper, a pad in it still needs its clearance. starved_thermal
+   on esp32-poe-l (5) and -e (2): `hold` now raises the cost only along the spokes that do not land
+   (lanes of the spoke's width), not over a disk round the pad; -l 7 -> 5. esp32-poe-e is a draw: on the
+   latest run the oracle kept a state with 17 unsafe cuts, `drop_unsafe` took GND, +3V3 and one signal off
+   and no `hold` round got back below 11 failed nets (the previous run: 1). The shorts on lumenpnp-mobo
    and esp32-poe-l are gone (a round pad grazing a square one dropped from the mesh; thermal vias along an
    exposed pad's edge with no ring of their own inside). interf_u's 15 places (nine wires between the rows of a
    DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole
@@ -89,6 +96,9 @@ router on the GPU. The features that shape the core come first (they decide its 
    full run and the slow boards. solder_mask_bridge left on cm4-lvds-adapter: KiCad pairs U3.65 (8 mm GND
    exposed pad, mask margin -2.35, the board's mask-to-copper 0) with a tented via and tracks 0.15-0.2 mm
    off its copper; its mask provider's collision tests do not give this from the shapes in Python.
+   A pad's mask opening on a side with no copper (esp32-poe-e's U8.21, lumenpnp-mobo's apertures over an
+   exposed pad) is such an opening too, a keepout for other nets: its pad's net, or for a netless aperture
+   the one net of the copper it bares, may lie in it.
 3. **Pours, stitching, spreading, routing quality** (first: pours taken into account while routing, stitching
    vias, traces spread in channels): ground integrity (cost of splitting a plane; a "largest ground piece, mm²"
    metric), stitching vias at ground pins, spreading traces in channels (maximum rather than minimum

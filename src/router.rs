@@ -2249,20 +2249,25 @@ impl Router {
             let done = score.1 == 0 || round == HOLD_ROUNDS;
             // (layer, centre, radius, nets to route again)
             let mut spots: Vec<(usize, Pt, f64, Vec<usize>)> = f.places.iter().map(|pl| (pl.l, pl.p, HOLD_R, pl.nets.iter().flatten().copied().collect())).collect();
+            // (layer, axis, half width, nets to route again)
+            let mut lanes: Vec<(usize, [Pt; 2], f64, Vec<usize>)> = Vec::new();
             for s in &f.starved {
                 let (p, z) = (&b.pads[s.pad], &b.zones[s.zone]);
                 let Some(l) = self.m.layers.iter().position(|x| *x == s.layer) else { continue };
-                let rp = p.shapes[&s.layer][0][0].iter().map(|&q| dist(q, p.pos)).fold(0.0, f64::max);
-                let reach = rp + z.pad(s.pad).1 + z.min_thickness + z.clearance;
                 let own = self.m.net_names.iter().position(|n| *n == p.net);
-                let mut nets: Vec<usize> = f
-                    .tracks
-                    .iter()
-                    .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| seg_dist(p.pos, w[0], w[1]) < reach + t.width / 2.0))
-                    .map(|t| t.net)
-                    .collect();
-                nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && dist(self.m.xy[v], p.pos) < reach + self.via_d[n] / 2.0)));
-                spots.push((l, p.pos, reach, nets));
+                // the lanes of its spokes that do not reach the pour: the other nets' copper across them (a
+                // spoke and its clearance each side), not all round the pad, where wires to its neighbours pass
+                let half = z.pad(s.pad).2 / 2.0 + z.clearance;
+                for &[a, q] in &s.blocked {
+                    let mut nets: Vec<usize> = f
+                        .tracks
+                        .iter()
+                        .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| seg_seg_dist(a, q, w[0], w[1]) < half + t.width / 2.0))
+                        .map(|t| t.net)
+                        .collect();
+                    nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && seg_dist(self.m.xy[v], a, q) < half + self.via_d[n] / 2.0)));
+                    lanes.push((l, [a, q], half, nets));
+                }
                 // a piece of pour cut off from the rest: the other nets' copper along its edge
                 for ring in &s.islands {
                     let x = bbox(ring);
@@ -2294,6 +2299,16 @@ impl Router {
                             let i = self.ie(l, e);
                             self.hist_e[i] += add;
                         }
+                    }
+                }
+                nets.extend(ns.into_iter().filter(|&n| !self.pour[n]));
+            }
+            for (l, [a, q], half, ns) in lanes {
+                for e in 0..self.m.edges.len() {
+                    let [u, v] = self.m.edges[e];
+                    if seg_seg_dist(a, q, self.m.xy[u], self.m.xy[v]) < half {
+                        let i = self.ie(l, e);
+                        self.hist_e[i] += add;
                     }
                 }
                 nets.extend(ns.into_iter().filter(|&n| !self.pour[n]));

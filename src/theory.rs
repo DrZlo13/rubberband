@@ -582,7 +582,8 @@ impl Sketch {
         let m = &r.m;
         let mut out = Vec::new();
         for p in self.pads[l].along(a, b) {
-            if skip.contains(&p) {
+            // a keepout is no copper: it holds nothing beyond it, a pad in it still needs its clearance across it
+            if skip.contains(&p) || m.pads[p].src == crate::mesh::KEEPOUT {
                 continue;
             }
             let ring = &m.pads[p].ring;
@@ -1418,6 +1419,8 @@ struct Sect {
     stack: Vec<u32>,
     skip: Option<(usize, u32)>,
     open: [bool; 2],
+    /// the piece holding the passage's nearest point: the passage's place along the band
+    home: bool,
 }
 
 /// A zone: node, place along the band, the stretch of the band it owns.
@@ -1587,7 +1590,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
                     cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, neck: necked(w) }, along, lo, hi));
-                    sect.push(Sect { src: Src::Feat(w), stack: crossed, skip: None, open });
+                    sect.push(Sect { src: Src::Feat(w), stack: crossed, skip: None, open, home: along == ps.along });
                 }
             }
         }
@@ -1627,7 +1630,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                         // a terminal of this net is this wire's copper, unless other wires run between
                         let Some((rr, tight, nr)) = size(Src::Term(ti), c, &stack, open) else { continue };
-                        let z = Sect { src: Src::Term(ti), stack: crossed, skip: Some((t.band, end_seg)), open };
+                        let z = Sect { src: Src::Term(ti), stack: crossed, skip: Some((t.band, end_seg)), open, home: along == ps.along };
                         if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                             eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                         }
@@ -1816,10 +1819,12 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let rr = nd.s.abs();
                 // the path may also clear the zone by passing the feature on the other side: the band and
                 // the path over that stretch then wind round the feature (a change of homotopy, as deep as
-                // the zone and the distance together)
+                // the zone and the distance together). That is the passage's, not a piece's: its piece at the
+                // passage's place takes it (another piece, placed at the end of its stretch, would go in
+                // among the nodes away from the feature and the path could not hold it there)
                 let pen = if dmin < rr - 1e-4 {
                     rr - dmin
-                } else if !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
+                } else if z.home && !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
                     // the distance of that part of the path, wherever along the band its points lie nearest
                     rr + over.iter().map(|&j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1])).fold(f64::INFINITY, f64::min)
                 } else {

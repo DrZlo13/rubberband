@@ -146,6 +146,10 @@ pub struct Keepout {
     pub no_vias: bool,
     #[serde(default)]
     pub no_pour: bool,
+    /// the net whose copper may lie in it (a pad's mask opening on a side it has no copper: only another net's
+    /// copper there bridges to it)
+    #[serde(default)]
+    pub net: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -256,7 +260,7 @@ impl Board {
                     [p.pos[0] + r * a.cos(), p.pos[1] + r * a.sin()]
                 })
                 .collect();
-            out.push(Keepout { name: format!("hole {} {}", p.reference, p.num), layers, poly: vec![vec![ring]], no_tracks: true, no_vias: true, no_pour: true });
+            out.push(Keepout { name: format!("hole {} {}", p.reference, p.num), layers, poly: vec![vec![ring]], no_tracks: true, no_vias: true, no_pour: true, net: None });
         }
         out
     }

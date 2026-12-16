@@ -71,6 +71,8 @@ pub struct Starved {
     pub num: String,
     pub layer: String,
     pub spokes: usize,
+    /// axes of its spokes that do not reach the pour (from the pad's centre on past the spoke's end)
+    pub blocked: Vec<[Pt; 2]>,
 }
 
 pub struct PourReport {
@@ -184,6 +186,8 @@ struct Pour {
     fill: MultiPolygon<f64>,
     /// pads with a thermal relief to it
     thermal: Vec<usize>,
+    /// spokes whose end does not land in the pour: (pad, axis from the pad's centre to past the end)
+    blocked: Vec<(usize, [Pt; 2])>,
     /// per piece of the fill: the items of the net whose anchors are on it
     reach: Vec<Vec<usize>>,
 }
@@ -209,7 +213,7 @@ impl Ctx<'_> {
         let obb = {
             let r: Vec<Pt> = outline.0.iter().flat_map(ring).collect();
             if r.is_empty() {
-                return Pour { fill: MultiPolygon(vec![]), thermal: vec![], reach: vec![] };
+                return Pour { fill: MultiPolygon(vec![]), thermal: vec![], blocked: vec![], reach: vec![] };
             }
             bbox(&r)
         };
@@ -291,7 +295,8 @@ impl Ctx<'_> {
             let t = fill.difference(&holes).difference(&zones);
             if half > EPS { grow(&shrink(&t, half), half) } else { t }
         };
-        let mut spokes: Vec<(Polygon<f64>, Pt)> = Vec::new();
+        // (spoke, its end, pad, axis)
+        let mut spokes: Vec<(Polygon<f64>, Pt, usize, [Pt; 2])> = Vec::new();
         for &pi in &thermal {
             let p = &b.pads[pi];
             // the pad's box unrotated, round its own centre
@@ -331,19 +336,25 @@ impl Ctx<'_> {
                         [p.pos[0] + o[0] + q[0], p.pos[1] + o[1] + q[1]]
                     })
                     .collect();
-                // counterclockwise, as the boolean operations take an outer ring
-                spokes.push((Polygon::new(ls(&pts), vec![]).orient(Direction::Default), pts[3]));
+                // counterclockwise, as the boolean operations take an outer ring; the axis on to where the end
+                // needs pour of the minimum width
+                let o = rot(c, p.orientation);
+                let from = [p.pos[0] + o[0], p.pos[1] + o[1]];
+                let d = dist(from, pts[3]).max(1e-9);
+                let to = [pts[3][0] + (pts[3][0] - from[0]) / d * z.min_thickness, pts[3][1] + (pts[3][1] - from[1]) / d * z.min_thickness];
+                spokes.push((Polygon::new(ls(&pts), vec![]).orient(Direction::Default), pts[3], pi, [from, to]));
             }
         }
-        let kept: Vec<Polygon<f64>> = spokes
+        let lands: Vec<bool> = spokes
             .iter()
             .enumerate()
-            .filter(|(i, (s, e))| {
+            .map(|(i, (s, e, ..))| {
                 test.contains(&Point::new(e[0], e[1]))
-                    || spokes.iter().enumerate().any(|(j, (o, oe))| j != *i && o.contains(&Point::new(e[0], e[1])) && s.contains(&Point::new(oe[0], oe[1])))
+                    || spokes.iter().enumerate().any(|(j, (o, oe, ..))| j != i && o.contains(&Point::new(e[0], e[1])) && s.contains(&Point::new(oe[0], oe[1])))
             })
-            .map(|(_, (s, _))| s.clone())
             .collect();
+        let kept: Vec<Polygon<f64>> = spokes.iter().zip(&lands).filter(|(_, k)| **k).map(|((s, ..), _)| s.clone()).collect();
+        let blocked: Vec<(usize, [Pt; 2])> = spokes.iter().zip(&lands).filter(|(_, k)| !**k).map(|((_, _, pi, ax), _)| (*pi, *ax)).collect();
         if !kept.is_empty() {
             fill = fill.union(&geo::unary_union(&kept));
         }
@@ -403,7 +414,7 @@ impl Ctx<'_> {
                 r
             })
             .collect();
-        Pour { fill, thermal, reach }
+        Pour { fill, thermal, blocked, reach }
     }
 
     /// The pour as filled, before islands go.
@@ -435,7 +446,7 @@ impl Ctx<'_> {
             };
             let (fill, reach): (Vec<Polygon<f64>>, Vec<Vec<usize>>) =
                 raw.fill.0.iter().zip(&raw.reach).filter(|(pc, r)| keep(pc, r)).map(|(pc, r)| (pc.clone(), r.clone())).unzip();
-            Rc::new(Pour { fill: MultiPolygon(fill), thermal: raw.thermal.clone(), reach })
+            Rc::new(Pour { fill: MultiPolygon(fill), thermal: raw.thermal.clone(), blocked: raw.blocked.clone(), reach })
         };
         self.settled.insert((zi, li), p.clone());
         p
@@ -510,7 +521,8 @@ impl Ctx<'_> {
                 spokes = island;
             }
             if spokes < b.rules.min_spokes {
-                out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
+                let blocked = pr.blocked.iter().filter(|(q, _)| *q == pi).map(|x| x.1).collect();
+                out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes, blocked });
             }
         }
         out

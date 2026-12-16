@@ -103,7 +103,8 @@ pub struct Walls {
     pub outline: Vec<crate::board::Poly>,
     pub edge_clearance: f64,
     /// keepout areas: layers, whether tracks / vias are barred, the area
-    pub keepouts: Vec<(LayerMask, [bool; 2], Vec<crate::board::Poly>)>,
+    /// (layers, barring tracks / vias, area, the net whose copper may lie in it)
+    pub keepouts: Vec<(LayerMask, [bool; 2], Vec<crate::board::Poly>, Option<usize>)>,
     /// holes: centre, drill, the layers their pad has no copper on (nothing of another net comes nearer
     /// than the hole clearance to the wall there), the pad's net
     pub holes: Vec<(Pt, f64, LayerMask, Option<usize>)>,
@@ -663,7 +664,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         keepouts: b
             .keepouts
             .iter()
-            .map(|k| (mask(&mut k.layers.iter()), [k.no_tracks, k.no_vias], k.poly.clone()))
+            .map(|k| (mask(&mut k.layers.iter()), [k.no_tracks, k.no_vias], k.poly.clone(), k.net.as_deref().and_then(|n| net_names.iter().position(|x| x == n))))
             .filter(|k| k.0 != 0 && (k.1[0] || k.1[1]))
             .collect(),
         holes: b

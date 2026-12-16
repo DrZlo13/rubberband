@@ -150,13 +150,14 @@ def check(b, r):
         if d < ec - DRC_EPS and (n not in edge or d < edge[n][0]):
             p = nearest_points(g, edge_line)[0]
             edge[n] = (d, (round(p.x, 3), round(p.y, 3)))
-    # keepout areas: a track (no_tracks) or via (no_vias) on a layer of the area overlapping it
+    # keepout areas: a track (no_tracks) or via (no_vias) on a layer of the area overlapping it, but for the
+    # area's own net (a pad's solder mask opening with no copper under it bars only other nets)
     keep = {}
     for ko in b.get('keepouts', []):
         bar = {'track': ko.get('no_tracks'), 'via': ko.get('no_vias')}
         area_k = unary_union([Polygon(poly[0], poly[1:]) for poly in ko['poly']])
         for i, (l, n, g, ri, k, _) in enumerate(items):
-            if k == 'pad' or not bar[k] or l not in ko['layers'] or (n, ko['name']) in keep:
+            if k == 'pad' or not bar[k] or l not in ko['layers'] or (n, ko['name']) in keep or n is not None and n == ko.get('net'):
                 continue
             x = geoms[i].intersection(area_k)
             if x.area > 1e-6:
