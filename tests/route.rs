@@ -798,3 +798,44 @@ fn the_checks_see_a_gap_and_a_short() {
     r.vias.push(("B".into(), [6.0, 5.3], 0.6));
     assert!(shortfall(&b, &r) > 0.1);
 }
+
+/// Thermal vias along the edge of an exposed pad: on the inner layer only the vias are copper, each
+/// its own obstacle (the pad's square, on the front only, does not hide them), a foreign wire passing
+/// between and beside them keeps the clearance from their round outlines.
+#[test]
+fn past_thermal_vias_on_an_exposed_pad_edge() {
+    for (ya, yb) in [(3.0, 3.0), (2.9, 7.1), (3.4, 6.6), (5.0, 3.1)] {
+        let mut pads = vec![
+            p("A1", "A", [2.0, ya], rect(1.5, ya - 0.3, 2.5, ya + 0.3)).on("In1.Cu"),
+            p("A2", "A", [18.0, yb], rect(17.5, yb - 0.3, 18.5, yb + 0.3)).on("In1.Cu"),
+            p("U1", "G", [10.0, 5.0], rect(8.0, 3.0, 12.0, 7.0)).on("F.Cu"),
+        ];
+        for x in [8.3, 10.0, 11.7] {
+            for y in [3.3, 6.7] {
+                pads.push(p("U1", "G", [x, y], circle([x, y], 0.3, 24)));
+            }
+        }
+        let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "In1.Cu"], pads, json!([]));
+        let r = route(&b);
+        assert_eq!(r.failed, 0, "{ya} {yb}");
+        clean(&b, &r);
+    }
+}
+
+
+/// A round through pad grazing a square pad of its net on the back at one point: two pieces, not one
+/// outline (the round one was dropped from the mesh on every layer and a wire on the front ran across it).
+#[test]
+fn past_a_round_pad_grazing_a_square_one() {
+    for y in [4.4, 5.0, 5.6] {
+        let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+            p("A1", "A", [2.0, y], rect(1.5, y - 0.3, 2.5, y + 0.3)).on("F.Cu"),
+            p("A2", "A", [18.0, y], rect(17.5, y - 0.3, 18.5, y + 0.3)).on("F.Cu"),
+            p("C1", "S", [10.0, 5.0], circle([10.0, 5.0], 0.76, 32)),
+            p("R1", "S", [10.0, 6.5], rect(9.0, 5.76, 11.0, 7.3)).on("B.Cu"),
+        ], json!([]));
+        let r = route(&b);
+        assert_eq!(r.failed, 0, "{y}");
+        clean(&b, &r);
+    }
+}

@@ -291,7 +291,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             spot.push(None);
         }
     }
-    // pads overlapping or touching on a shared layer form one ring in the mesh
+    // pads overlapping or touching on a shared layer form one ring in the mesh, when their union is one
+    // piece (a circle grazing a square at a point, or a hair apart, is two: one ring would drop a pad; two
+    // rings sharing the point are both constraints)
     let mut parent: Vec<usize> = (0..pads.len()).collect();
     fn root(p: &mut [usize], mut i: usize) -> usize {
         while p[i] != i {
@@ -316,7 +318,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             if (pads[a].src == KEEPOUT) != (pads[c].src == KEEPOUT) {
                 continue;
             }
-            if pads[a].layers & pads[c].layers != 0 && (rings_overlap(&pads[a].ring, &pads[c].ring) || rings_dist(&pads[a].ring, &pads[c].ring) < 1e-3) {
+            if pads[a].layers & pads[c].layers != 0 && (rings_overlap(&pads[a].ring, &pads[c].ring) || rings_dist(&pads[a].ring, &pads[c].ring) < 1e-3) && one_piece(&pads[a].ring, &pads[c].ring) {
                 let (ra, rc) = (root(&mut parent, a), root(&mut parent, c));
                 parent[ra.max(rc)] = ra.min(rc);
             }
@@ -421,9 +423,11 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for g in &groups {
         group_ring.push(if g.len() == 1 { pads[g[0]].ring.clone() } else { union_rings(g.iter().map(|&i| &pads[i].ring)) });
     }
-    // a pad inside its group's outline, on a layer where no other pad of the group covers it (thermal vias in
-    // an exposed pad: their rings on the back lie inside the front square), gets its own ring too: else on that
-    // layer it is a bare center, a point with no size for cuts and zones
+    // a pad inside its group's outline (touching it or not: thermal vias along an exposed pad's edge), on a
+    // layer where no other pad of the group covers it (their rings on the inner layers and the back lie inside
+    // the front square), gets its own ring too: else on that layer it is a bare center, a point with no size
+    // for cuts and zones. Its ring is clipped to the outline (both are simplified: a touching pad may stick
+    // out by the tolerance and cross it); a pad that is the outline itself (no point inside it) needs none
     let ng = groups.len();
     let mut ring_pad: Vec<Option<usize>> = vec![None; ng];
     for (gi, g) in groups.iter().enumerate() {
@@ -432,11 +436,13 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         }
         for &i in g {
             let gr = &group_ring[gi];
-            let hidden = pads[i].ring.iter().all(|&q| in_ring(q, gr) && ring_dist(q, gr) > 1e-3);
+            let hidden = pads[i].ring.iter().any(|&q| in_ring(q, gr) && ring_dist(q, gr) > RING_TOL);
             let bare = (0..layers.len()).any(|l| pads[i].on(l) && !g.iter().any(|&j| j != i && pads[j].on(l) && pads[i].ring.iter().all(|&q| in_ring(q, &pads[j].ring))));
             if hidden && bare {
-                group_ring.push(pads[i].ring.clone());
-                ring_pad.push(Some(i));
+                for r in clip_ring(&pads[i].ring, gr) {
+                    group_ring.push(r);
+                    ring_pad.push(Some(i));
+                }
             }
         }
     }
@@ -459,7 +465,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         }
         g
     };
-    for (k, ring) in group_ring.iter_mut().enumerate() {
+    // (group rings only: a hidden pad's ring shares the outline's sides, and split_crossing takes the outline's
+    // feet into them; feet of its own would land a hair off the outline's)
+    for (k, ring) in group_ring.iter_mut().enumerate().take(ng) {
         let gi = ring_group[k];
         let bb = bbox(ring);
         let (x0, y0, x1, y1) = (((bb[0] - PAD_FEET) / PAD_FEET).floor() as i64, ((bb[1] - PAD_FEET) / PAD_FEET).floor() as i64, ((bb[2] + PAD_FEET) / PAD_FEET).floor() as i64, ((bb[3] + PAD_FEET) / PAD_FEET).floor() as i64);
@@ -752,6 +760,7 @@ fn with_feet(ring: &[Pt], pts: &[Pt], maxd: f64) -> Vec<Pt> {
 /// one ring lying on a side of another go into both, with identical coordinates.
 fn split_crossing(rings: &mut [Vec<Pt>]) {
     const EPS: f64 = 1e-6;
+    merge_near(rings, EPS);
     let n = rings.len();
     let bbs: Vec<[f64; 4]> = rings.iter().map(|r| bbox(r)).collect();
     // insertions: (ring, side) -> (param along the side, point)
@@ -829,6 +838,29 @@ fn split_crossing(rings: &mut [Vec<Pt>]) {
         }
         *r = out;
     }
+    // crossings of several rings through one point, each pair's a hair from the others'
+    merge_near(rings, EPS);
+}
+
+/// Points of different rings closer than eps are one point (each ring's from its own boolean op, a
+/// crossing computed per pair of sides): else two vertices a hair apart cross each other's sides.
+fn merge_near(rings: &mut [Vec<Pt>], eps: f64) {
+    let mut seen: HashMap<(i64, i64), Vec<Pt>> = HashMap::new();
+    let cell = |q: Pt| ((q[0] / eps).floor() as i64, (q[1] / eps).floor() as i64);
+    for r in rings.iter_mut() {
+        for q in r.iter_mut() {
+            let (cx, cy) = cell(*q);
+            let near = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).flat_map(|k| seen.get(&k).into_iter().flatten()).find(|&&p| dist(p, *q) < eps).copied();
+            match near {
+                Some(p) => *q = p,
+                None => seen.entry((cx, cy)).or_default().push(*q),
+            }
+        }
+        r.dedup();
+        while r.len() > 1 && r.first() == r.last() {
+            r.pop();
+        }
+    }
 }
 
 /// How far a simplified pad or keepout ring may leave the true one (mm).
@@ -871,7 +903,7 @@ fn clip_to_board(b: &Board, area: &[crate::board::Poly]) -> Vec<Vec<Pt>> {
 /// `Mesh::vsag`).
 pub const RING_TOL: f64 = 0.01;
 
-fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
+fn union_mp<'a>(rs: impl Iterator<Item = &'a [Pt]>) -> geo::MultiPolygon<f64> {
     use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon};
     let mut acc: Option<MultiPolygon<f64>> = None;
     for r in rs {
@@ -882,11 +914,43 @@ fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
             Some(a) => a.union(&mp),
         });
     }
-    let mp = acc.unwrap();
-    let best = mp.0.iter().max_by(|a, c| {
-        let ar = |p: &Polygon<f64>| geo::Area::unsigned_area(p);
-        ar(a).total_cmp(&ar(c))
-    }).unwrap();
-    let ring: Vec<Pt> = best.exterior().coords().map(|c| [c.x, c.y]).collect();
-    simplify_ring(&open_ring(&ring), RING_TOL)
+    acc.unwrap()
+}
+
+/// Is the union of two rings one piece.
+fn one_piece(a: &Vec<Pt>, c: &Vec<Pt>) -> bool {
+    union_mp([a.as_slice(), c.as_slice()].into_iter()).0.len() == 1
+}
+
+/// A ring cut to inside another: its pieces.
+fn clip_ring(r: &[Pt], by: &[Pt]) -> Vec<Vec<Pt>> {
+    use geo::{BooleanOps, Coord, LineString, Polygon};
+    let poly = |r: &[Pt]| Polygon::new(r.iter().map(|p| Coord { x: p[0], y: p[1] }).collect::<LineString<f64>>(), vec![]);
+    poly(r).intersection(&poly(by)).0.iter().map(|p| exact(p.exterior(), &[r, by])).filter(|r| r.len() >= 3).collect()
+}
+
+/// A boolean op's ring with the points of its inputs as they were: it moves them by ~1e-7, and a vertex a
+/// hair off its pad's outline lies inside or outside it (a half-cut from the corner crosses the pad's own side).
+fn exact(ls: &geo::LineString<f64>, src: &[&[Pt]]) -> Vec<Pt> {
+    const EPS: f64 = 1e-6;
+    let mut out: Vec<Pt> = Vec::new();
+    for c in ls.coords() {
+        let q = [c.x, c.y];
+        let q = src.iter().flat_map(|r| r.iter()).copied().find(|&p| dist(p, q) < EPS).unwrap_or(q);
+        if out.last() != Some(&q) {
+            out.push(q);
+        }
+    }
+    while out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+fn union_rings<'a>(rs: impl Iterator<Item = &'a Vec<Pt>>) -> Vec<Pt> {
+    let rs: Vec<&[Pt]> = rs.map(|r| r.as_slice()).collect();
+    // a group joins pads pairwise in one piece, so its union is one
+    let mp = union_mp(rs.iter().copied());
+    debug_assert_eq!(mp.0.len(), 1);
+    simplify_ring(&exact(mp.0[0].exterior(), &rs), RING_TOL)
 }
