@@ -2263,6 +2263,21 @@ impl Router {
                     .collect();
                 nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && dist(self.m.xy[v], p.pos) < reach + self.via_d[n] / 2.0)));
                 spots.push((l, p.pos, reach, nets));
+                // a piece of pour cut off from the rest: the other nets' copper along its edge
+                for ring in &s.islands {
+                    let x = bbox(ring);
+                    let c = [(x[0] + x[2]) / 2.0, (x[1] + x[3]) / 2.0];
+                    let edge = z.clearance + z.min_thickness;
+                    let near = |a: Pt, q: Pt, w: f64| (0..ring.len()).any(|k| seg_seg_dist(a, q, ring[k], ring[(k + 1) % ring.len()]) < edge + w / 2.0);
+                    let mut ns: Vec<usize> = f
+                        .tracks
+                        .iter()
+                        .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| near(w[0], w[1], t.width)))
+                        .map(|t| t.net)
+                        .collect();
+                    ns.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && near(self.m.xy[v], self.m.xy[v], self.via_d[n]))));
+                    spots.push((l, c, dist(c, [x[0], x[1]]) + edge, ns));
+                }
             }
             if best.as_ref().is_none_or(|b| score < b.0) {
                 best = Some((score, self.snapshot(), failed.clone(), f));

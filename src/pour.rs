@@ -65,6 +65,8 @@ pub struct Starved {
     /// the pad (in `Board::pads`) and the zone (in `Board::zones`)
     pub pad: usize,
     pub zone: usize,
+    /// outlines of the pieces of pour its spokes run into that nothing else of the net reaches
+    pub islands: Vec<Vec<Pt>>,
     pub reference: String,
     pub num: String,
     pub layer: String,
@@ -467,6 +469,7 @@ impl Ctx<'_> {
             let pring = ring(po);
             let pb = bbox(&pring);
             let (mut spokes, mut island) = (0, 0);
+            let mut islands: Vec<Vec<Pt>> = Vec::new();
             for ((r, x), who) in rings.iter().zip(&pr.reach) {
                 if x[0] > pb[2] || x[2] < pb[0] || x[1] > pb[3] || x[3] < pb[1] {
                     continue;
@@ -475,6 +478,7 @@ impl Ctx<'_> {
                 if n >= 2 {
                     if who.len() == 1 {
                         island += n / 2;
+                        islands.push(r[0].clone());
                     } else {
                         spokes += n / 2;
                     }
@@ -506,7 +510,7 @@ impl Ctx<'_> {
                 spokes = island;
             }
             if spokes < b.rules.min_spokes {
-                out.push(Starved { pad: pi, zone: zi, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
+                out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes });
             }
         }
         out
