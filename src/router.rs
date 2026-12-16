@@ -179,6 +179,8 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
 
 /// Cost of one unit of cut history, mm of path.
 const HIST_UNIT: f64 = 1.0;
+/// Cost of a mesh edge across the lane of a spoke another net's thermal pad would land in its pour, mm of path.
+const LANE: f64 = 2.0;
 /// Longest cut negotiated, mm: between potential obstacles, and between two via sites (both must be
 /// occupied for it to matter). A bound on cost alone: the oracle's test (`theory::check`) has none, and a
 /// longer cut over its room (a wide bundle between the rows of a DIP) is routed again from there.
@@ -289,6 +291,9 @@ pub struct Router {
     pub(crate) cn: Vec<usize>,
     net_pads: Vec<Vec<usize>>,
     pour_tris: HashMap<(usize, usize), Arc<Vec<bool>>>,
+    /// mesh edges (`ie`) across the lanes of spokes that land in their pour on the board without wires, with
+    /// the nets of those pads: another net's wire there takes a spoke (`pour::lanes`)
+    lanes: Arc<HashMap<usize, Vec<u32>>>,
     crossings: Vec<Vec<(f64, u32)>>,
     chords: Vec<Vec<(u32, f64, f64)>>,
     pub vias: Vec<Option<u32>>,
@@ -487,6 +492,31 @@ impl Router {
         let ne = m.edges.len();
         let nt = m.tris.len();
         let nv = m.xy.len();
+        let mut lanes: HashMap<usize, Vec<u32>> = HashMap::default();
+        if !b.zones.is_empty() {
+            for ln in crate::pour::lanes(b) {
+                let (Some(l), Some(n)) = (m.layers.iter().position(|x| *x == b.layers[ln.layer].name), m.net_id(&ln.net)) else { continue };
+                let [a, q] = ln.axis;
+                // edges near enough to cross it: from the vertices round it (the mesh is fine by the pads)
+                let reach = ln.half + 2.0;
+                let mut es: Vec<usize> = m
+                    .verts_near(a[0].min(q[0]) - reach, a[1].min(q[1]) - reach, a[0].max(q[0]) + reach, a[1].max(q[1]) + reach)
+                    .into_iter()
+                    .flat_map(|v| m.vert_tris[v].iter().flat_map(|&t| m.tri_edges[t]))
+                    .collect();
+                es.sort_unstable();
+                es.dedup();
+                for e in es {
+                    let [u, v] = m.edges[e];
+                    if seg_seg_dist(a, q, m.xy[u], m.xy[v]) < ln.half {
+                        let ns = lanes.entry(l * ne + e).or_default();
+                        if !ns.contains(&(n as u32)) {
+                            ns.push(n as u32);
+                        }
+                    }
+                }
+            }
+        }
         let pour_via_cost = p.via_cost * p.pour_via_factor;
         let via_price = p.via_cost;
         let mut r = Router {
@@ -500,6 +530,7 @@ impl Router {
             cn,
             net_pads,
             pour_tris: pour_tris.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+            lanes: Arc::new(lanes),
             crossings: vec![Vec::new(); nl * ne],
             chords: vec![Vec::new(); nl * nt],
             vias: vec![None; nv],
@@ -1686,11 +1717,12 @@ impl Router {
             let he = self.hist_e[self.ie(l, e)];
             // edge history as an additive term (PathFinder), as for cuts
             let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * HIST_UNIT };
+            let lane = if self.lanes.get(&self.ie(l, e)).is_some_and(|ns| ns.iter().any(|&n| n as usize != net)) { LANE } else { 0.0 };
             let c1 = self.coord_edge(t, e, key);
             out.push((
                 S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
                 Some(t),
-                pen_over + self.crossing_cost(l, t, c0, c1, net),
+                pen_over + lane + self.crossing_cost(l, t, c0, c1, net),
             ));
         }
     }

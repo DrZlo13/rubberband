@@ -557,11 +557,45 @@ impl Ctx<'_> {
     }
 }
 
-/// Pads whose thermal reliefs KiCad's DRC finds short of spokes.
-pub fn check(b: &Board, cu: &Copper) -> PourReport {
+fn ctx<'a>(b: &'a Board, cu: &'a Copper<'a>) -> Ctx<'a> {
     let board = MultiPolygon(b.outline.iter().map(|p| poly(p)).collect());
     let board = if b.rules.edge_clearance > 0.0 { grow(&board, -b.rules.edge_clearance) } else { board };
-    let mut cx = Ctx { b, cu, clr: rules::Clr::from_board(b), board, raw: HashMap::new(), settled: HashMap::new() };
+    Ctx { b, cu, clr: rules::Clr::from_board(b), board, raw: HashMap::new(), settled: HashMap::new() }
+}
+
+/// A spoke that lands in its pour on the board without wires: (layer in `Board::layers`, the zone's net, axis
+/// from the pad's centre to the spoke's end, half its width with the zone's clearance). Another net's wire
+/// across it takes a spoke the pad would have.
+pub struct Lane {
+    pub layer: usize,
+    pub net: String,
+    pub axis: [Pt; 2],
+    pub half: f64,
+}
+
+/// The spokes that land with no wires on the board, of the thermal pads that need all of them.
+pub fn lanes(b: &Board) -> Vec<Lane> {
+    let cu = Copper { wires: Vec::new(), vias: Vec::new() };
+    let mut cx = ctx(b, &cu);
+    let mut out = Vec::new();
+    for (zi, z) in b.zones.iter().enumerate() {
+        if z.net.is_empty() || b.rules.min_spokes == 0 {
+            continue;
+        }
+        for ln in &z.layers {
+            let Some(li) = b.layers.iter().position(|l| &l.name == ln) else { continue };
+            let pr = cx.settled(zi, li);
+            // only a pad with no spoke to spare: one with more loses a spoke to a wire and still has enough
+            let count = |pi: usize| pr.landed.iter().filter(|x| x.0 == pi).count();
+            out.extend(pr.landed.iter().filter(|x| count(x.0) <= b.rules.min_spokes).map(|&(_, axis, w)| Lane { layer: li, net: z.net.clone(), axis, half: w / 2.0 + z.clearance }));
+        }
+    }
+    out
+}
+
+/// Pads whose thermal reliefs KiCad's DRC finds short of spokes.
+pub fn check(b: &Board, cu: &Copper) -> PourReport {
+    let mut cx = ctx(b, cu);
     let mut starved = Vec::new();
     for (zi, z) in b.zones.iter().enumerate() {
         if z.net.is_empty() {

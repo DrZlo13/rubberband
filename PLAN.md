@@ -80,11 +80,17 @@ router on the GPU. The features that shape the core come first (they decide its 
    island). KiCad: esp32-poe-l 4 -> 1, esp32-poe-e 0. Left: U5.9 on -l, a heatsink zone of its own net
    that two foreign wires cut through (the original keeps them out), and on the full run a draw of
    interf_u's `hold` (U8.12, or U9.G2 the original shares): a pad whose only pour round it is an island
-   other nets' wires cut off. Routing has to keep them off (pours taken into account while routing). A cost
-   on mesh edges across the spokes that land on the empty board (2 mm an edge, hold rerouting pour nets
-   there too) fixed nothing on the full set (+35 vias) nor U5.9: the band stays on the same side of the
-   pad and only too close to it, so a cost on the topology cannot move it; the spokes a pad needs would
-   have to be obstacles to the construction. The pour model now matches KiCad on -l's routed boards
+   other nets' wires cut off. Routing has to keep them off (pours taken into account while routing). The
+   router prices a mesh edge across a spoke that lands on the empty board at 2 mm, for the pads whose every
+   such spoke is needed (no more of them than `min_spokes`): esp32-poe-l starved 2-4 -> 1 over the six
+   variants of a spread of the pour boards, vias 914 (884..932) -> 925 (908..943); on all spokes it was
+   980 (955..985) for the same. `hold` rerouting the pour nets across the spokes too changed nothing.
+   Left: U5.9, the band stays on the pad's side and only too close to it, which a price on the topology
+   cannot move. Spokes as keepouts for other nets (the construction keeps off them) were tried and
+   dropped: next to other nets' pads they shut those pads' exits, without them the starved pads move to
+   the ones left out, and GND failed (esp32-poe-l). The spread showed a construction slip on a local board
+   (one variant): a wire doubles back near its end and passes another net's via 3 um short (triage:
+   addition). The pour model now matches KiCad on -l's routed boards
    (C27.2 found, EXT1.3 no longer): a piece touching an earlier pour of its net (old teardrop zones) is
    connected through it (KiCad's zone-to-zone connectivity), and a pad's or its footprint's own clearance
    overrides rules, net class and the zone's clearance (EvalRules' local override), so KiCad's spoke past
