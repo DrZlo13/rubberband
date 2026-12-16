@@ -80,7 +80,15 @@ router on the GPU. The features that shape the core come first (they decide its 
    island). KiCad: esp32-poe-l 4 -> 1, esp32-poe-e 0. Left: U5.9 on -l, a heatsink zone of its own net
    that two foreign wires cut through (the original keeps them out), and on the full run a draw of
    interf_u's `hold` (U8.12, or U9.G2 the original shares): a pad whose only pour round it is an island
-   other nets' wires cut off. Routing has to keep them off (pours taken into account while routing). esp32-poe-e is a draw: on the
+   other nets' wires cut off. Routing has to keep them off (pours taken into account while routing). A cost
+   on mesh edges across the spokes that land on the empty board (2 mm an edge, hold rerouting pour nets
+   there too) fixed nothing on the full set (+35 vias) nor U5.9: the band stays on the same side of the
+   pad and only too close to it, so a cost on the topology cannot move it; the spokes a pad needs would
+   have to be obstacles to the construction. The pour model now matches KiCad on -l's routed boards
+   (C27.2 found, EXT1.3 no longer): a piece touching an earlier pour of its net (old teardrop zones) is
+   connected through it (KiCad's zone-to-zone connectivity), and a pad's or its footprint's own clearance
+   overrides rules, net class and the zone's clearance (EvalRules' local override), so KiCad's spoke past
+   a pad of 0.05 mm clearance lands. esp32-poe-e is a draw: on the
    latest run the oracle kept a state with 17 unsafe cuts, `drop_unsafe` took GND, +3V3 and one signal off
    and no `hold` round got back below 11 failed nets (the previous run: 1). Scoring the oracle's states by
    the nets the drops would take (instead of crossings first) changes nothing there: every round loses 3-7

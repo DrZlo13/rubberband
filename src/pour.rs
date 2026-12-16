@@ -15,8 +15,9 @@
 //!   the outline, less the thermal pads' holes;
 //! - less the pours of other nets filled before this one (higher priority, or equal and a greater uuid),
 //!   pruned again; less the outlines of the net's pours of higher priority;
-//! - pieces no copper of the net reaches dropped by the zone's island mode, unless none on any of its
-//!   layers is reached; a piece one item alone reaches is a single-connection island.
+//! - pieces no copper of the net reaches (pads, vias, track segments, pieces of the net's pours filled
+//!   before it that touch it) dropped by the zone's island mode, unless none on any of its layers is
+//!   reached; a piece one item alone reaches is a single-connection island.
 //!
 //! Clearance holes are cut as KiCad cuts them, arcs by chords outside, and the pruning grows back by
 //! chords inside: at a spoke's tip the counts turn on micrometres.
@@ -36,6 +37,8 @@ use std::rc::Rc;
 
 /// KiCad's slack on the minimum width (features of exactly that width survive).
 const EPS: f64 = 0.001;
+/// Items of `Pour::reach` past this are pieces of the net's other pours.
+const POUR_ITEM: usize = usize::MAX / 2;
 /// KiCad's maximum error of arcs (5 um by default), added to the spokes' reach.
 const MAX_ERROR: f64 = 0.005;
 /// Join and cap angle of arcs in grown shapes (radians; the sagitta is under 1 um at 0.2 mm).
@@ -406,14 +409,30 @@ impl Ctx<'_> {
                 }
             }
         }
+        // the pieces of the net's pours filled before this one, touching (KiCad connects zone pieces of a net where
+        // a vertex of one lies in the other, edge included); later ones are left out, which keeps the recursion
+        // going up the fill order
+        let mut pours: Vec<(Polygon<f64>, [f64; 4], usize)> = Vec::new();
+        for (oi, o) in b.zones.iter().enumerate() {
+            if o.net == z.net && o.above(z) && on(o) {
+                let of = self.settled(oi, li);
+                for (k, pc) in of.fill.0.iter().enumerate() {
+                    let x = bbox(&ring(pc));
+                    if near(&[[x[0], x[1]], [x[2], x[3]]], 0.0) {
+                        pours.push((pc.clone(), x, POUR_ITEM + 100_000 * oi + k));
+                    }
+                }
+            }
+        }
         let reach: Vec<Vec<usize>> = fill
             .0
             .iter()
             .map(|pc| {
                 let x = bbox(&ring(pc));
-                let over = |y: &[f64; 4]| y[0] <= x[2] && y[2] >= x[0] && y[1] <= x[3] && y[3] >= x[1];
+                let over = |y: &[f64; 4]| y[0] <= x[2] + 1e-4 && y[2] >= x[0] - 1e-4 && y[1] <= x[3] + 1e-4 && y[3] >= x[1] - 1e-4;
                 let one = MultiPolygon(vec![pc.clone()]);
                 let mut r: Vec<usize> = shapes.iter().filter(|(m, y, _)| over(y) && !m.intersection(&one).0.is_empty()).map(|x| x.2).collect();
+                r.extend(pours.iter().filter(|(o, y, _)| over(y) && Euclidean.distance(o, pc) < 1e-4).map(|x| x.2));
                 r.sort_unstable();
                 r.dedup();
                 r

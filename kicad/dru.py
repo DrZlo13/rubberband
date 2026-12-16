@@ -375,13 +375,11 @@ def clearance_tables(b, dru_text):
     def pad_item(p):
         fp = fp_by_ref.get(p['ref'], {})
         c = b['nets'][p['net']]['class'] if p['net'] else 'Default'
-        own = p.get('local_clearance')
-        if own is None:
-            own = fp.get('local_clearance')
-        if own is None:
-            own = cls[c]['clearance']
+        local = p.get('local_clearance')
+        if local is None:
+            local = fp.get('local_clearance')
         return {'type': 'Pad', 'net': p['net'], 'netclass': c, 'ref': p['ref'], 'num': p['num'],
-                'lib': fp.get('lib'), 'layers': p['layers'], 'own': own,
+                'lib': fp.get('lib'), 'layers': p['layers'], 'own': cls[c]['clearance'], 'override': local,
                 'ring': ring(p) if p.get('drill') else None, 'drill': p.get('drill', 0.0), 'mask': p.get('mask', {})}
 
     def zone_item(z):
@@ -399,6 +397,11 @@ def clearance_tables(b, dru_text):
         return wild(l, rl)
 
     def pair(a, c, l):
+        # a pad's (or its footprint's) local clearance overrides everything but the board minimum, the larger of
+        # two (DRC_ENGINE::EvalRules: GetClearanceOverrides; none at 0)
+        over = [x['override'] for x in (a, c) if x.get('override')]
+        if over:
+            return max(max(over), floor)
         for _, rl, cond, cmin in reversed(rules):
             if layer_ok(rl, l) and (cond is None or cond.eval(a, c) or cond.eval(c, a)):
                 return max(cmin, floor)
