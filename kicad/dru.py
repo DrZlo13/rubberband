@@ -26,6 +26,8 @@ The condition language is a subset: `== != < > <= >= && || !`, parentheses, sing
 NetClass, Reference, Library_Link, Pad_Number; functions hasNetclass, memberOfFootprint,
 existsOnLayer. Anything else in a clearance rule is an error (not silently skipped).
 
+Zones also get `pads`: how each pad of their net connects to them where it is not the zone's way (`zone_pads`).
+
 Tables (`b['clr']`): per layer; layers without a key of their own (no clearance rule has `(layer ...)`, and
 no pad a solder mask opening there) share the key "*":
   ww[type A + type B]: net × net, types T (track) and V (via): "TT", "TV", "VV";
@@ -438,6 +440,84 @@ def clearance_tables(b, dru_text):
             'rules': [{'name': r[0], 'layer': r[1], 'condition': r[2].src if r[2] else None, 'min': r[3]} for r in rules]}
 
 
+ZONE_CONNECTION = {'none': 0, 'thermal_reliefs': 1, 'solid': 2}
+
+
+def parse_zone_rules(text):
+    """Zone connection rules: [(condition or None, constraint, value)] for zone_connection (as KiCad's
+    ZONE_CONNECTION), thermal_relief_gap and thermal_spoke_width (mm)."""
+    out = []
+    for it in sexpr(text):
+        if not isinstance(it, list) or not it or it[0] != 'rule':
+            continue
+        cond, cons = None, []
+        for sub in it[2:]:
+            if not isinstance(sub, list):
+                continue
+            if sub[0] == 'condition':
+                cond = sub[1]
+            elif sub[0] == 'constraint' and sub[1] == 'zone_connection':
+                cons.append(('zone_connection', ZONE_CONNECTION[sub[2]]))
+            elif sub[0] == 'constraint' and sub[1] in ('thermal_relief_gap', 'thermal_spoke_width'):
+                for q in sub[2:]:
+                    if isinstance(q, list) and q[0] in ('min', 'opt'):
+                        cons.append((sub[1], length(' '.join(q[1:]))))
+                        break
+        for c in cons:
+            if any(isinstance(sub, list) and sub[0] == 'layer' for sub in it[2:]):
+                raise ValueError(f'rule {it[1]!r}: {c[0]} with (layer ...) is not supported')
+            out.append((cond,) + c)
+    return out
+
+
+def zone_pads(b, dru_text):
+    """Per zone, `pads`: {pad index: [connection, thermal gap, spoke width]} for the pads of its net that do not take
+    the zone's own, resolved as DRC_ENGINE::EvalRules does: the pad's local setting, else the last matching rule
+    with the pad as A or B and the zone as the other, else the same with the pad's footprint, else the footprint's
+    local setting (connection only), else the zone's."""
+    rules = [(Expr(c) if c else None, k, v) for c, k, v in parse_zone_rules(dru_text or '')]
+    layers = [l['name'] for l in b['layers']]
+    fps = {f['ref']: f for f in b['footprints']}
+
+    def cls(n):
+        return b['nets'][n]['class'] if n in b['nets'] else 'Default'
+
+    def rule(kind, x, z):
+        for cond, k, v in reversed(rules):
+            if k == kind and (cond is None or cond.eval(x, z) or cond.eval(z, x)):
+                return v
+        return None
+
+    for z in b['zones']:
+        zi = {'type': 'Zone', 'net': z['net'], 'netclass': cls(z['net']), 'layers': z['layers']}
+        z['pads'] = {}
+        if not z['net']:
+            continue
+        own = {'zone_connection': z.get('pad_connection', 1), 'thermal_relief_gap': z.get('thermal_gap', 0.0),
+               'thermal_spoke_width': z.get('spoke_width', 0.0)}
+        local = {'zone_connection': 'zone_connection', 'thermal_relief_gap': 'thermal_gap',
+                 'thermal_spoke_width': 'spoke_width'}
+        for i, p in enumerate(b['pads']):
+            if p['net'] != z['net'] or p.get('graphic'):
+                continue
+            fp = fps.get(p['ref'], {})
+            pi = {'type': 'Pad', 'net': p['net'], 'netclass': cls(p['net']), 'ref': p['ref'], 'num': p['num'],
+                  'lib': fp.get('lib'), 'layers': p['layers']}
+            fi = {'type': 'Footprint', 'ref': p['ref'], 'lib': fp.get('lib'), 'layers': layers}
+            val = []
+            for kind in ('zone_connection', 'thermal_relief_gap', 'thermal_spoke_width'):
+                v = p.get(local[kind])
+                if v is None:
+                    v = rule(kind, pi, zi)
+                if v is None:
+                    v = rule(kind, fi, zi)
+                if v is None and kind == 'zone_connection':
+                    v = fp.get('zone_connection')
+                val.append(own[kind] if v is None else v)
+            if val != [own[k] for k in ('zone_connection', 'thermal_relief_gap', 'thermal_spoke_width')]:
+                z['pads'][str(i)] = val
+
+
 def lookup(row, j):
     """Value of a table row for column j."""
     return row[1].get(str(j), row[0])
@@ -447,6 +527,7 @@ def main(path):
     b = json.load(open(path))
     b['clr'] = clearance_tables(b, b.get('dru', ''))
     b['width_rules'] = width_rules(b, b.get('dru', ''))
+    zone_pads(b, b.get('dru', ''))
     json.dump(b, open(path, 'w'), ensure_ascii=False)
     print(f"{path}: clearance rules {len(b['clr']['rules'])}, nets {len(b['clr']['nets'])}")
 

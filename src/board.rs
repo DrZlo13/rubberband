@@ -24,6 +24,13 @@ pub struct Rules {
     pub min_drill: f64,
     pub edge_clearance: f64,
     pub hole_clearance: f64,
+    /// spokes a thermal relief needs (KiCad's min_resolved_spokes)
+    #[serde(default = "two")]
+    pub min_spokes: usize,
+}
+
+fn two() -> usize {
+    2
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -100,6 +107,31 @@ pub struct Zone {
     /// a zone of higher priority is filled first, and one of lower keeps its clearance from it
     #[serde(default)]
     pub priority: i32,
+    /// KiCad's tie-break between zones of equal priority
+    #[serde(default)]
+    pub uuid: String,
+    /// pieces no pad reaches (KiCad ISLAND_REMOVAL_MODE): 0 removed, 1 kept, 2 removed under `min_island_area`
+    #[serde(default)]
+    pub islands: i32,
+    /// mm^2
+    #[serde(default)]
+    pub min_island_area: f64,
+    /// pads of its net that connect to it otherwise (own setting, a rule or their footprint's): pad index ->
+    /// (connection as `pad_connection`, thermal gap, spoke width)
+    #[serde(default)]
+    pub pads: BTreeMap<usize, (i32, f64, f64)>,
+}
+
+impl Zone {
+    /// Filled before `o` (KiCad's ZONE::HigherPriority): a higher priority, or the same and a greater uuid.
+    pub fn above(&self, o: &Zone) -> bool {
+        (self.priority, &self.uuid) > (o.priority, &o.uuid)
+    }
+
+    /// How pad `pi` of the zone's net connects to it: (connection, thermal gap, spoke width).
+    pub fn pad(&self, pi: usize) -> (i32, f64, f64) {
+        self.pads.get(&pi).copied().unwrap_or((self.pad_connection, self.thermal_gap, self.spoke_width))
+    }
 }
 
 /// A rule area (KiCad keepout) on copper layers: what may not enter it.

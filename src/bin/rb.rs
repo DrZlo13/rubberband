@@ -320,9 +320,8 @@ fn main() -> anyhow::Result<()> {
             std::fs::write(&args[3], serde_json::to_string(&raw)?)?;
         }
         "pourcheck" => {
-            let res = opt("--res", 0.05);
             let t0 = Instant::now();
-            let rep = rubberband::pour::check(&b, &rubberband::pour::Copper::from_board(&b), res, !args.contains(&"--no-tracks".to_string()));
+            let rep = rubberband::pour::check(&b, &rubberband::pour::Copper::from_board(&b));
             eprintln!("pour check {:.2} s, starved {}:", t0.elapsed().as_secs_f64(), rep.starved.len());
             for s in &rep.starved {
                 println!("{} {}.{} spokes {}", s.layer, s.reference, s.num, s.spokes);

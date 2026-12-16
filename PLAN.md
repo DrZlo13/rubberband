@@ -91,14 +91,16 @@ router on the GPU. The features that shape the core come first (they decide its 
    clearance), forbidding crossings of rail pairs (a net-pair constraint), intermediate stub widths.
    45/90° on top of the topology: the user's decision, not now.
    Thermal reliefs (KiCad's starved_thermal, the full run: castor-mainboard 5 pads, interf_u 3,
-   sweep-bling-lp 1): the raster pour model (`src/pour.rs`) counts as KiCad's DRC does now (at least two
-   spokes, none into a piece of pour nothing else of the net reaches by its anchors, pieces of track from
-   inside the pad into the pour, the pours of higher priority by their fill, holes out with the zone's
-   clearance). Against KiCad on the boards as their authors routed them: 11 pads found, 27 not KiCad's
-   (the model before: 12 and 46); on our routes 4 of 9, no others. Left before it goes into `hold`
-   (starved pads as places, the nets past their spokes routed again): the fill by polygons rather than a
-   0.05 mm raster (narrow necks split pieces KiCad keeps whole, spokes blocked that KiCad lays), a pad's own
-   zone connection, and time (10 s on castor-mainboard per check).
+   sweep-bling-lp 1): the pour model (`src/pour.rs`) fills by polygons in KiCad 10's order (the net's
+   overlapping pours as the start, spokes kept by their ends, clearance holes cut with arcs outside, the
+   minimum width pruned before and after the other nets' pours, equal priorities by uuid, islands by the
+   zone's mode) and counts as its DRC does (the board's min_resolved_spokes, a pad's own zone connection, gap
+   and spoke width from the pad, a rule or its footprint, tracks to the pad on any layer). On our routes
+   (KiCad refilling): all 9 found, 1 not KiCad's (rp2040-minimal U3.22, a spoke stub where two pours of the
+   net meet; kept, it errs to the safe side); a tip of a spoke against the pad's outline turns on
+   micrometres, matched to 0.1 um on castor. The base DRC of the original boards does not refill, so they
+   are no measure. Left before it goes into `hold` (starved pads as places, the nets past their spokes routed
+   again): time (12 s on castor-mainboard per check); DRU zone rules with `(layer ...)` are an export error.
    Vias and length, in order (the spread and the metrics are done, below): (c) the via price, compared over the spread: above the cap of the congestion price,
    so a wire changes layer only if its one-layer way stays overfull at the highest price (WeaveEngine:
    1.7 times the cap, a third fewer vias, half the spread), against a price by the wire's span that

@@ -42,6 +42,11 @@ def outline_of(item, layer, err):
     return polyset(ps)
 
 
+def conn(c):
+    """KiCad ZONE_CONNECTION -> int, None for inherited."""
+    return None if int(c) == int(pcbnew.ZONE_CONNECTION_INHERITED) else int(c)
+
+
 def opt_mm(v):
     """KiCad local clearance (optional or a number, 0 = not set) -> mm or None."""
     if hasattr(v, 'has_value'):
@@ -99,6 +104,7 @@ def main(src, dst):
             'pos': pt(fp.GetPosition()), 'orientation': fp.GetOrientationDegrees(),
             'side': 'B' if fp.IsFlipped() else 'F', 'locked': fp.IsLocked(),
             'courtyard': crt, 'pads': [], 'local_clearance': opt_mm(fp.GetLocalClearance()),
+            'zone_connection': conn(fp.GetLocalZoneConnection()),
         })
         for p in fp.Pads():
             footprints[-1]['pads'].append(len(pads))
@@ -115,6 +121,10 @@ def main(src, dst):
                 'clearance': p.GetOwnClearance(copper[0]) * MM,
                 'local_clearance': opt_mm(p.GetLocalClearance()),
                 'orientation': p.GetOrientationDegrees(), 'spoke_angle': p.GetThermalSpokeAngleDegrees(),
+                # local overrides of the zones' connection to it (None: inherited)
+                'zone_connection': conn(p.GetLocalZoneConnection()),
+                'thermal_gap': opt_mm(p.GetLocalThermalGapOverride(None)),
+                'spoke_width': opt_mm(p.GetLocalThermalSpokeWidthOverride()),
                 # the solder mask opening round its copper on an outer layer, with the board's mask-to-copper
                 # clearance: another net's copper inside it is bared next to this pad (a solder mask bridge)
                 'mask': {lname(cu): (p.GetSolderMaskExpansion(mk) + ds.m_SolderMaskToCopperClearance) * MM
@@ -174,11 +184,12 @@ def main(src, dst):
             clr = z.GetLocalClearance()
             clr = clr.value() if hasattr(clr, 'value') else clr
             zones.append({'name': z.GetZoneName(), 'net': z.GetNetname(), 'layers': layers,
-                          'poly': poly, 'priority': z.GetAssignedPriority(),
+                          'poly': poly, 'priority': z.GetAssignedPriority(), 'uuid': z.m_Uuid.AsString(),
                           'clearance': (clr or 0) * MM, 'min_thickness': z.GetMinThickness() * MM,
                           'thermal_gap': z.GetThermalReliefGap() * MM,
                           'spoke_width': z.GetThermalReliefSpokeWidth() * MM,
-                          'pad_connection': int(z.GetPadConnection())})
+                          'pad_connection': int(z.GetPadConnection()),
+                          'islands': int(z.GetIslandRemovalMode()), 'min_island_area': z.GetMinIslandArea() * MM * MM})
 
     out = {
         'source': src,
@@ -190,7 +201,7 @@ def main(src, dst):
                   # the outline's arcs are chords with their ends on the arc, up to the board's max error off it
                   # (out of the board on a concave arc): copper keeps that much further from the outline
                   'edge_clearance': (ds.m_CopperEdgeClearance + ds.m_MaxError) * MM,
-                  'hole_clearance': ds.m_HoleClearance * MM},
+                  'hole_clearance': ds.m_HoleClearance * MM, 'min_spokes': ds.m_MinResolvedSpokes},
         'classes': classes, 'nets': nets, 'pads': pads, 'tracks': tracks, 'vias': vias,
         'zones': zones, 'keepouts': keepouts, 'footprints': footprints,
     }
@@ -200,6 +211,7 @@ def main(src, dst):
     import dru as dru_mod
     out['clr'] = dru_mod.clearance_tables(out, out['dru'])
     out['width_rules'] = dru_mod.width_rules(out, out['dru'])
+    dru_mod.zone_pads(out, out['dru'])
     with open(dst, 'w') as f:
         json.dump(out, f, ensure_ascii=False)
     print(f'{len(pads)} pads, {len(nets)} nets, {len(tracks)} tracks, {len(vias)} vias, '

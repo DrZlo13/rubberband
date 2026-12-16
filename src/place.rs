@@ -342,14 +342,14 @@ impl Evaluator {
     }
 }
 
-/// "Starved" pads from a rough routing (raster pour model, 0.1 mm step).
+/// "Starved" pads from a rough routing (the pour model, `crate::pour`).
 pub fn starved_count(b: &Board, m: &Mesh, r: &Router) -> usize {
     let sk = r.sketch();
     let wires = sk.iter().map(|(n, l, pts)| (m.net_names[*n].as_str(), m.layers[*l].as_str(), r.width[*n], pts.clone())).collect();
     let vias = r.vias.iter().enumerate()
         .filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_d[n as usize])))
         .collect();
-    crate::pour::check(b, &crate::pour::Copper { wires, vias }, 0.1, true).starved.len()
+    crate::pour::check(b, &crate::pour::Copper { wires, vias }).starved.len()
 }
 
 struct Rng(u64);
