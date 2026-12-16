@@ -2237,14 +2237,14 @@ impl Router {
     /// The copper built and checked (`check::copper`) and the pours round it (`crate::pour`); where the copper
     /// misses a clearance, or a thermal relief is short of spokes, the history of the edges round the place
     /// goes up and the nets there are routed again (at a starved pad: the other nets' copper where its spokes
-    /// would run), as the oracle does for unsafe cuts (`HOLD_ROUNDS` rounds). The best state is kept (fewest
-    /// failed nets, then places and starved pads), with its copper.
+    /// would run), as the oracle does for unsafe cuts (`HOLD_ROUNDS` rounds), the vias tidied after each. The
+    /// best state is kept (fewest failed nets, then places and starved pads, then vias), with its copper.
     pub fn hold(&mut self, b: &crate::board::Board, log: &mut dyn FnMut(&str)) -> crate::theory::Finished {
         let mut failed = self.failed.clone();
-        let mut best: Option<((usize, usize), Snapshot, HashSet<usize>, crate::theory::Finished)> = None;
+        let mut best: Option<((usize, usize, usize), Snapshot, HashSet<usize>, crate::theory::Finished)> = None;
         for round in 0..=HOLD_ROUNDS {
             let f = crate::theory::Finished::new(self, b);
-            let score = (failed.len(), f.places.len() + f.starved.len());
+            let score = (failed.len(), f.places.len() + f.starved.len(), self.vias.iter().flatten().count());
             log(&format!("hold round {round}: places {}, starved {}, failed {}", f.places.len(), f.starved.len(), score.0));
             let done = score.1 == 0 || round == HOLD_ROUNDS;
             // (layer, centre, radius, nets to route again)
@@ -2307,9 +2307,10 @@ impl Router {
             self.straighten(log);
             self.drop_crossing(&mut failed, log);
             self.drop_unsafe(&mut failed, log);
+            self.tidy_vias(&failed, log);
         }
         let (score, snap, f, built) = best.unwrap();
-        log(&format!("hold: best state (places and starved {}, failed {})", score.1, score.0));
+        log(&format!("hold: best state (places and starved {}, failed {}, vias {})", score.1, score.0, score.2));
         self.restore(snap);
         self.failed = f;
         built
