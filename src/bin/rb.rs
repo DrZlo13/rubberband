@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 // SPDX-License-Identifier: AGPL-3.0-only
 //! rb route board.json route.json [--via-cost 4] [--via-worth 8] [--growth 1.2] [--site-step 1.0] [--iters 80] [--race 1]
-//!          [--no-wires In1.Cu,In2.Cu]
-//!   --no-wires: layers kept free of wires, vias pass through them
 //!   --race N: N variants of the via price and the price growth routed at once, the best kept
 //! rb build board.json route.json out.json — copper and cut test of route.json's topology, no search
 //! rb place board.json outdir [--fix REF*]... [--fix-lib LIB*]... [--rounds 40] [--cand 20]
@@ -36,7 +34,7 @@ fn main() -> anyhow::Result<()> {
             let sites = m.kind.iter().filter(|k| **k == mesh::Kind::Site).count();
             eprintln!("mesh: {} vertices ({} via sites), {} triangles, {} edges, {mesh_s:.2} s",
                 m.xy.len(), sites, m.tris.len(), m.edges.len());
-            let p = router::Params { via_cost: opt("--via-cost", 4.0), via_worth: opt("--via-worth", 8.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), no_wires: many("--no-wires").iter().flat_map(|x| x.split(',').map(str::to_string)).collect(), ..Default::default() };
+            let p = router::Params { via_cost: opt("--via-cost", 4.0), via_worth: opt("--via-worth", 8.0), iters: opt("--iters", 80.0) as usize, growth: opt("--growth", 1.2), ..Default::default() };
             // variants of the race: the via price and the growth of the congestion prices a few per cent off
             const RACE: [(f64, f64); 6] = [(1.0, 1.0), (0.95, 1.0), (1.05, 1.0), (1.0, 0.975), (1.0, 1.025), (0.975, 1.017)];
             let n = (opt("--race", 1.0) as usize).clamp(1, RACE.len());
@@ -120,7 +118,7 @@ fn main() -> anyhow::Result<()> {
             let mesh_s = t0.elapsed().as_secs_f64();
             // the search's parameters as recorded: not used without a search, written back as they were
             let d = router::Params::default();
-            let p = router::Params { via_cost: run["via_cost"].as_f64().unwrap_or(d.via_cost), growth: run["growth"].as_f64().unwrap_or(d.growth), iters: run["iters"].as_u64().map_or(d.iters, |x| x as usize), no_wires: serde_json::from_value(run["no_wires"].clone()).unwrap_or_default(), ..d };
+            let p = router::Params { via_cost: run["via_cost"].as_f64().unwrap_or(d.via_cost), growth: run["growth"].as_f64().unwrap_or(d.growth), iters: run["iters"].as_u64().map_or(d.iters, |x| x as usize), ..d };
             let mut r = router::Router::new(m.clone(), &b, p);
             r.set_topology(&serde_json::from_value(rt["topology"].clone())?)?;
             let f = theory::Finished::new(&r, &b);

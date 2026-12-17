@@ -296,8 +296,8 @@ def width_rules(b, dru_text):
     out = []
     layers = [l['name'] for l in b['layers']]
     for name, cond, wmin, wopt in parse_width_rules(dru_text or ''):
-        if cond is None:
-            raise ValueError(f'width rule {name!r} without a condition (board-wide) is not supported')
+        if cond is None or 'intersectsCourtyard' not in cond:
+            continue  # a net's own width: net_rules
         e = Expr(cond)
         pats = []
 
@@ -319,6 +319,88 @@ def width_rules(b, dru_text):
         if len(pats) != 1:
             raise ValueError(f'width rule {name!r}: exactly one intersectsCourtyard required, got {pats}')
         out.append({'name': name, 'courtyard': pats[0], 'min': wmin, 'opt': wopt, 'nets': nets})
+    return out
+
+
+# ---- pairs, widths, layers barred to tracks
+
+def complement(name):
+    """KiCad's DRC_ENGINE::MatchDpSuffix: (the coupled net's name, polarity 1 for P / -1 for N, base name) or
+    None. The last of + - P N past trailing digits and underscores."""
+    k = len(name)
+    while k > 0 and (name[k - 1].isdigit() or name[k - 1] == '_'):
+        k -= 1
+    if k == 0 or name[k - 1] not in '+-PN':
+        return None
+    other, pol = {'+': ('-', 1), '-': ('+', -1), 'P': ('N', 1), 'N': ('P', -1)}[name[k - 1]]
+    return name[:k - 1] + other + name[k:], pol, name[:k - 1]
+
+
+def parse_net_rules(text):
+    """Rules with a pair gap, a track width or barring tracks: [(name, layer, condition, {constraint: (min, opt) or True})]."""
+    out = []
+    for it in sexpr(text):
+        if not isinstance(it, list) or not it or it[0] != 'rule':
+            continue
+        layer, cond, cons = None, None, {}
+        for sub in it[2:]:
+            if not isinstance(sub, list):
+                continue
+            if sub[0] == 'layer':
+                layer = sub[1]
+            elif sub[0] == 'condition':
+                cond = sub[1]
+            elif sub[0] == 'constraint' and sub[1] in ('diff_pair_gap', 'track_width'):
+                v = {q[0]: length(' '.join(q[1:])) for q in sub[2:] if isinstance(q, list) and q[0] in ('min', 'opt')}
+                cons[sub[1]] = (v.get('min'), v.get('opt'))
+            elif sub[0] == 'constraint' and sub[1] == 'disallow' and 'track' in sub[2:]:
+                cons['disallow_track'] = True
+        if cons:
+            out.append((it[1], layer, cond, cons))
+    return out
+
+
+def net_rules(b, dru_text):
+    """What the rules say of each net as a track (KiCad: the last matching rule of a constraint wins):
+    - pairs: nets KiCad pairs by name (`complement`) that a `diff_pair_gap` rule holds, with the gap (opt, else
+      min); a pair is a pair only where the board says so;
+    - width: a net's track width by a `track_width` rule without `intersectsCourtyard` (opt, else no less than min);
+    - no_track: per layer, the nets a `disallow track` rule bars from it (without `(layer ...)`: all layers)."""
+    names = set(b['nets'])
+    layers = [l['name'] for l in b['layers']]
+    FUNCS['inDiffPair'] = lambda it, p: (lambda c: c is not None and c[0] in names and (wild(c[2], p) or c[2].endswith('_') and wild(c[2][:-1], p)))(complement(it['net']))
+    FUNCS['isCoupledDiffPair'] = lambda it: (lambda c: c is not None and c[0] in names)(complement(it['net']))
+    rules = [(name, layer, Expr(cond) if cond else None, cons) for name, layer, cond, cons in parse_net_rules(dru_text or '')
+             if not (cond and 'intersectsCourtyard' in cond)]
+    for name, layer, _, _ in rules:
+        if layer is not None and layer not in layers:
+            raise ValueError(f'rule {name!r}: layer {layer!r} is not a copper layer of the board')
+
+    def item(n, l=None):
+        return {'type': 'Track', 'net': n, 'netclass': b['nets'][n]['class'], 'layers': [l] if l else layers}
+
+    def last(kind, n):
+        for name, layer, e, cons in reversed(rules):
+            if kind in cons and layer is None and (e is None or e.eval(item(n), None)):
+                return cons[kind]
+        return None
+    out = {'pairs': [], 'width': {}, 'no_track': {}}
+    for n in sorted(names):
+        w = last('track_width', n)
+        if w:
+            cls = b['classes'][b['nets'][n]['class']]['track_width']
+            out['width'][n] = w[1] if w[1] is not None else max(cls, w[0] or 0.0)
+        c = complement(n)
+        if c and c[1] == 1 and c[0] in names:
+            g = last('diff_pair_gap', n)
+            if g:
+                out['pairs'].append({'p': n, 'n': c[0], 'gap': g[1] if g[1] is not None else g[0]})
+    for l in layers:
+        barred = [n for n in sorted(names) if any('disallow_track' in cons and layer in (None, l) and (e is None or e.eval(item(n, l), None))
+                                                  for _, layer, e, cons in rules)]
+        if barred:
+            out['no_track'][l] = barred
+    del FUNCS['inDiffPair'], FUNCS['isCoupledDiffPair']
     return out
 
 
@@ -530,6 +612,7 @@ def main(path):
     b = json.load(open(path))
     b['clr'] = clearance_tables(b, b.get('dru', ''))
     b['width_rules'] = width_rules(b, b.get('dru', ''))
+    b['net_rules'] = net_rules(b, b.get('dru', ''))
     zone_pads(b, b.get('dru', ''))
     json.dump(b, open(path, 'w'), ensure_ascii=False)
     print(f"{path}: clearance rules {len(b['clr']['rules'])}, nets {len(b['clr']['nets'])}")

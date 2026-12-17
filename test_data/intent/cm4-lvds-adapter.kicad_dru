@@ -1,0 +1,9 @@
+(version 1)
+(rule "pair 100Ohm-diff_DSI"
+  (condition "A.inDiffPair('/Antmicro CM4 Baseboard DSI Connector /DSI.CLK_') || A.inDiffPair('/Antmicro CM4 Baseboard DSI Connector /DSI.D0_') || A.inDiffPair('/Antmicro CM4 Baseboard DSI Connector /DSI.D1_') || A.inDiffPair('/Antmicro CM4 Baseboard DSI Connector /DSI.D2_') || A.inDiffPair('/Antmicro CM4 Baseboard DSI Connector /DSI.D3_')")
+  (constraint track_width (opt 0.15))
+  (constraint diff_pair_gap (opt 0.15)))
+(rule "pair 100Ohm-diff_LVDS"
+  (condition "A.inDiffPair('/DSI to LVDS/LVDS.CLK_') || A.inDiffPair('/DSI to LVDS/LVDS.D0_') || A.inDiffPair('/DSI to LVDS/LVDS.D1_') || A.inDiffPair('/DSI to LVDS/LVDS.D2_') || A.inDiffPair('/DSI to LVDS/LVDS.D3_')")
+  (constraint track_width (opt 0.15))
+  (constraint diff_pair_gap (opt 0.15)))

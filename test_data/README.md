@@ -23,6 +23,10 @@ Categories:
 - `cypress/`: the NVlabs Cypress placement benchmarks `small-1…10` (unrouted, SMD on both sides),
   renamed `s1…s10`, with a board outline added by `kicad/add_outline.py`.
 
+`intent/<board>.kicad_dru`: the designer's intent a board's own rules leave out (which nets are
+differential pairs, with their width and gap from the board's net classes), as KiCad rules that
+`export_board.py` appends to the board's (`tools/remote.sh` and `tools/bench.sh` pass them).
+
 Re-audit (KiCad's Python):
 
     "$PY" tools/audit_boards.py test_data --json out/audit.json

@@ -7,7 +7,7 @@
 
 Takes `tracks` (tracks with width; their `arcs` are written as arcs, the chords under them dropped); old tracks and vias are removed, zones are refilled. Via drill comes from
 the net class (from board.json: in KiCad 10 the board settings are not accessible from Python). .kicad_pro/.kicad_dru
-are copied alongside.
+are copied alongside; with board.json its rules (intent included) are the .kicad_dru.
 """
 import json
 import os
@@ -86,6 +86,9 @@ def main():
         s = os.path.splitext(src)[0] + ext
         if os.path.exists(s):
             shutil.copy(s, os.path.splitext(out)[0] + ext)
+    # the rules routed by (the board's own and the intent appended on export) are the ones checked
+    if bj and bj.get('dru'):
+        open(os.path.splitext(out)[0] + '.kicad_dru', 'w').write(bj['dru'])
     pcbnew.SaveBoard(out, b)
     print('tracks', ns, 'arcs', na, 'vias', len(r['vias']), '→', out)
     sys.stdout.flush()

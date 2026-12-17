@@ -31,8 +31,10 @@ for b in json.load(open('test_data/manifest.json'))['boards']:
   for n in $(grep -v '^#' tools/extended_boards.txt); do
     pcb=$(ls test_data/extended/*/$n/$n.kicad_pcb 2>/dev/null | head -1)
     [ -n "$pcb" ] || continue
-    if [ ! -f out/td/$n.json ] || [ "$pcb" -nt out/td/$n.json ] || [ kicad/export_board.py -nt out/td/$n.json ]; then
-      "$PY" kicad/export_board.py "$pcb" out/td/$n.json > /dev/null 2>&1 || { echo "$n EXPORT FAILED" >&2; continue; }
+    intent=test_data/intent/$n.kicad_dru; [ -f $intent ] || intent=
+    if [ ! -f out/td/$n.json ] || [ "$pcb" -nt out/td/$n.json ] || [ kicad/export_board.py -nt out/td/$n.json ] \
+       || { [ -n "$intent" ] && [ $intent -nt out/td/$n.json ]; }; then
+      "$PY" kicad/export_board.py "$pcb" out/td/$n.json $intent > /dev/null 2>&1 || { echo "$n EXPORT FAILED" >&2; continue; }
     fi
     boards="$boards out/td/$n.json"
   done

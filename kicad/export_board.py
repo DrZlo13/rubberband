@@ -4,13 +4,17 @@
 """KiCad board -> JSON for the router core. Run with KiCad's Python (needs pcbnew).
 
     PY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3
-    "$PY" kicad/export_board.py board.kicad_pcb out/board.json
+    "$PY" kicad/export_board.py board.kicad_pcb out/board.json [intent.kicad_dru]
+
+intent.kicad_dru: KiCad rules appended to the board's own (test_data/intent/ has them for test boards whose
+designers left their pairs or planes unsaid).
 
 All lengths in mm. Polygons are lists of contours [[x, y], ...]: the first is the outer one, the rest are holes.
 .kicad_pro must be next to the board: net classes come from it.
 """
 import json
 import os
+import re
 import sys
 
 import pcbnew
@@ -54,7 +58,7 @@ def opt_mm(v):
     return v * MM if v else None
 
 
-def main(src, dst):
+def main(src, dst, intent=None):
     b = pcbnew.LoadBoard(src)
     copper = [l for l in b.GetEnabledLayers().CuStack()]
     lname = b.GetLayerName
@@ -68,19 +72,13 @@ def main(src, dst):
 
     def size(nc):
         # the class's sizes, inside the board's own minimums (KiCad takes the class's and flags them in DRC):
-        # track width, hole, via diameter, annular ring; a differential pair's width, gap and gap at its vias
-        # (unset in a class: the Default class's, as KiCad's effective class takes them)
+        # track width, hole, via diameter, annular ring
         drill = max(nc.GetViaDrill() * MM, ds.m_MinThroughDrill * MM)
-        dflt = ns.GetDefaultNetclass()
-        dp = lambda get: (get(nc) if get(nc) >= 0 else get(dflt)) * MM
         return {
             'clearance': nc.GetClearance() * MM,
             'track_width': max(nc.GetTrackWidth() * MM, ds.m_TrackMinWidth * MM),
             'via_diameter': max(nc.GetViaDiameter() * MM, ds.m_ViasMinSize * MM, drill + 2 * ds.m_ViasMinAnnularWidth * MM),
             'via_drill': drill,
-            'diff_pair_width': max(dp(lambda c: c.GetDiffPairWidth()), ds.m_TrackMinWidth * MM),
-            'diff_pair_gap': dp(lambda c: c.GetDiffPairGap()),
-            'diff_pair_via_gap': dp(lambda c: c.GetDiffPairViaGap()),
         }
 
     # Default even when no net has it: a pad without a net takes its clearance
@@ -267,10 +265,16 @@ def main(src, dst):
     }
     dru = os.path.splitext(src)[0] + '.kicad_dru'
     out['dru'] = open(dru).read() if os.path.exists(dru) else ''
+    if intent:
+        # the designer's intent the board's own rules leave out (which nets are pairs, a layer kept whole), as
+        # KiCad rules after the board's: the last matching rule wins
+        extra = re.sub(r'^\s*\(version \d+\)', '', open(intent).read())
+        out['dru'] = (out['dru'] or '(version 1)\n') + '\n' + extra
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import dru as dru_mod
     out['clr'] = dru_mod.clearance_tables(out, out['dru'])
     out['width_rules'] = dru_mod.width_rules(out, out['dru'])
+    out['net_rules'] = dru_mod.net_rules(out, out['dru'])
     dru_mod.zone_pads(out, out['dru'])
     with open(dst, 'w') as f:
         json.dump(out, f, ensure_ascii=False)
@@ -281,4 +285,4 @@ def main(src, dst):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)

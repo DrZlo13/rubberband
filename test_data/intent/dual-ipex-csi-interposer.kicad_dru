@@ -1,0 +1,5 @@
+(version 1)
+(rule "pair 100Ohm-diff_MIPI"
+  (condition "A.inDiffPair('CAM1_CSI_CLK_') || A.inDiffPair('CAM1_CSI_D0_') || A.inDiffPair('CAM1_CSI_D1_') || A.inDiffPair('CAM1_CSI_D2_') || A.inDiffPair('CAM1_CSI_D3_') || A.inDiffPair('CAM2_CSI_CLK_') || A.inDiffPair('CAM2_CSI_D0_') || A.inDiffPair('CAM2_CSI_D1_') || A.inDiffPair('CAM2_CSI_D2_') || A.inDiffPair('CAM2_CSI_D3_')")
+  (constraint track_width (opt 0.15))
+  (constraint diff_pair_gap (opt 0.19)))

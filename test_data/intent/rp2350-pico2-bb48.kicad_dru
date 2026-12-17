@@ -1,0 +1,5 @@
+(version 1)
+(rule "pair Zdiff=90R"
+  (condition "A.inDiffPair('/D') || A.inDiffPair('/USB_D')")
+  (constraint track_width (opt 0.1778))
+  (constraint diff_pair_gap (opt 0.1524)))

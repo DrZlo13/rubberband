@@ -1,0 +1,5 @@
+(version 1)
+(rule "pair USB_DIFF_PAIR"
+  (condition "A.inDiffPair('/FTDI/FTDI_D') || A.inDiffPair('/USB_D')")
+  (constraint track_width (opt 0.158242))
+  (constraint diff_pair_gap (opt 0.2032)))

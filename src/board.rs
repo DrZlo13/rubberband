@@ -39,13 +39,6 @@ pub struct NetClass {
     pub track_width: f64,
     pub via_diameter: f64,
     pub via_drill: f64,
-    /// a differential pair's track width, gap between its tracks and between its vias (`crate::pairs`)
-    #[serde(default)]
-    pub diff_pair_width: f64,
-    #[serde(default)]
-    pub diff_pair_gap: f64,
-    #[serde(default)]
-    pub diff_pair_via_gap: f64,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -205,9 +198,32 @@ pub struct Board {
     pub vias: Vec<Via>,
     #[serde(default)]
     pub width_rules: Vec<WidthRule>,
+    /// what the `.kicad_dru` rules say of each net as a track (`kicad/dru.py`'s `net_rules`)
+    #[serde(default)]
+    pub net_rules: NetRules,
     /// pairwise clearance tables from KiCad rules (`kicad/dru.py`); see [`crate::rules::Clr`]
     #[serde(default)]
     pub clr: Option<ClrJson>,
+}
+
+/// A differential pair the board's rules declare: a `diff_pair_gap` rule holding two nets KiCad pairs by name.
+#[derive(Deserialize, Debug, Clone)]
+pub struct PairRule {
+    pub p: String,
+    pub n: String,
+    pub gap: f64,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct NetRules {
+    #[serde(default)]
+    pub pairs: Vec<PairRule>,
+    /// a net's track width by a `track_width` rule
+    #[serde(default)]
+    pub width: BTreeMap<String, f64>,
+    /// per layer, the nets a `disallow track` rule bars from it
+    #[serde(default)]
+    pub no_track: BTreeMap<String, Vec<String>>,
 }
 
 /// A clearance table row: default value and exceptions by column index.

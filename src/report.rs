@@ -21,7 +21,7 @@ pub const SWITCHES: [&str; 2] = ["RB_CORE_OFF", "RB_PIN_NECK"];
 /// How the route was made: code version, mesh step, the search's parameters, the result-changing switches.
 pub fn run_json(site_step: f64, p: &crate::router::Params) -> Value {
     let env: serde_json::Map<String, Value> = SWITCHES.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), json!(v)))).collect();
-    json!({"version": env!("RB_VERSION"), "site_step": site_step, "via_cost": p.via_cost, "via_worth": p.via_worth, "growth": p.growth, "iters": p.iters, "no_wires": p.no_wires, "env": env})
+    json!({"version": env!("RB_VERSION"), "site_step": site_step, "via_cost": p.via_cost, "via_worth": p.via_worth, "growth": p.growth, "iters": p.iters, "env": env})
 }
 
 /// The route as JSON: only what `r` and `f` already hold, nothing is computed again.

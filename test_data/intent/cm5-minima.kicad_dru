@@ -1,0 +1,9 @@
+(version 1)
+(rule "pair 100ohm"
+  (condition "A.inDiffPair('/CM5/DPHY0_P.C_') || A.inDiffPair('/CM5/DPHY0_P.D0_') || A.inDiffPair('/CM5/DPHY0_P.D1_') || A.inDiffPair('/CM5/DPHY0_P.D2_') || A.inDiffPair('/CM5/DPHY0_P.D3_') || A.inDiffPair('/CM5/ETH_PI.TRD0_') || A.inDiffPair('/CM5/ETH_PI.TRD1_') || A.inDiffPair('/CM5/ETH_PI.TRD2_') || A.inDiffPair('/CM5/ETH_PI.TRD3_') || A.inDiffPair('/CM5/HDMI_PI.CK_') || A.inDiffPair('/CM5/HDMI_PI.D0_') || A.inDiffPair('/CM5/HDMI_PI.D1_') || A.inDiffPair('/CM5/HDMI_PI.D2_')")
+  (constraint track_width (opt 0.13))
+  (constraint diff_pair_gap (opt 0.25)))
+(rule "pair 90ohm"
+  (condition "A.inDiffPair('/CM5/PCIE_PI.CLK_') || A.inDiffPair('/CM5/PCIE_PI.RX_') || A.inDiffPair('/CM5/PCIE_PI.TX_') || A.inDiffPair('/CM5/USB2P.D_') || A.inDiffPair('/USB_C.D_')")
+  (constraint track_width (opt 0.14))
+  (constraint diff_pair_gap (opt 0.154)))

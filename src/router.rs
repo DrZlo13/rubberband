@@ -181,6 +181,9 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
 const HIST_UNIT: f64 = 1.0;
 /// Cost of a mesh edge across the lane of a spoke another net's thermal pad would land in its pour, mm of path.
 const LANE: f64 = 2.0;
+/// Extra price of a differential pair net's path, per mm, where it does not run beside its partner (the two
+/// crossing an edge with nothing between them): 1 doubles the length apart.
+const APART: f64 = 1.0;
 /// Longest cut negotiated, mm: between potential obstacles, and between two via sites (both must be
 /// occupied for it to matter). A bound on cost alone: the oracle's test (`theory::check`) has none, and a
 /// longer cut over its room (a wide bundle between the rows of a DIP) is routed again from there.
@@ -224,9 +227,6 @@ pub struct Params {
     pub pin_neck: PinNeck,
     /// growth of the prices of a crossing and of an overflow per negotiation round
     pub growth: f64,
-    /// layers kept free of wires (vias pass through them): a plane the designer wants whole, which KiCad's
-    /// layer type does not say (designers route on layers typed `power`)
-    pub no_wires: Vec<String>,
 }
 
 /// Neck-down at fine-pitch pins (our addition): off, down to the board's minimum track width, or below it.
@@ -263,7 +263,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2, no_wires: Vec::new() }
+        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
     }
 }
 
@@ -284,12 +284,15 @@ pub struct Router {
     pub m: Arc<Mesh>,
     pub p: Params,
     nl: usize,
-    /// per layer: no wires on it (`Params::no_wires`)
+    /// per layer and net (`l * nets + n`): a `disallow track` rule bars the net's wires from the layer (vias pass)
     no_wire: Vec<bool>,
     /// routing order: signals by size, then pour nets
     pub nets: Vec<usize>,
     pub pour: Vec<bool>,
     pub width: Vec<f64>,
+    /// a differential pair net's partner (`crate::pairs`) and the gap the two keep
+    partner: Vec<Option<usize>>,
+    pair_gap: Vec<f64>,
     pub via_d: Vec<f64>,
     /// pairwise clearances from the board rules
     pub clr: Clr,
@@ -399,7 +402,6 @@ impl Router {
     pub fn new(m: Arc<Mesh>, b: &Board, p: Params) -> Router {
         let nn = m.net_names.len();
         let nl = m.layers.len();
-        let no_wire: Vec<bool> = m.layers.iter().map(|l| p.no_wires.contains(l)).collect();
         let mut net_pads = vec![Vec::new(); nn];
         // copper graphics are copper of their net, never a wire's end
         for pad in m.pads.iter().filter(|p| p.src == crate::mesh::KEEPOUT || !b.pads[p.src].graphic) {
@@ -420,6 +422,15 @@ impl Router {
             if let Some(c) = b.nets.get(name).and_then(|i| b.classes.get(&i.class)) {
                 width[n] = c.track_width;
                 via_d[n] = c.via_diameter;
+            }
+            if let Some(&w) = b.net_rules.width.get(name) {
+                width[n] = w;
+            }
+        }
+        let mut no_wire = vec![false; nl * nn];
+        for (l, name) in m.layers.iter().enumerate() {
+            for n in b.net_rules.no_track.get(name).into_iter().flatten().filter_map(|x| m.net_id(x)) {
+                no_wire[l * nn + n] = true;
             }
         }
         // neck-down by width rules: footprint courtyards matching a pattern (KiCad's `intersectsCourtyard`: a
@@ -526,6 +537,14 @@ impl Router {
                 }
             }
         }
+        // differential pairs: the gap between the two (no less than their clearance)
+        let (mut partner, mut pair_gap) = (vec![None; nn], vec![0.0; nn]);
+        for pr in crate::pairs::pairs(b) {
+            if let (Some(a), Some(c)) = (m.net_id(&pr.p), m.net_id(&pr.n)) {
+                (partner[a], partner[c]) = (Some(c), Some(a));
+                (pair_gap[a], pair_gap[c]) = (pr.gap, pr.gap);
+            }
+        }
         let pour_via_cost = p.via_cost * p.pour_via_factor;
         let via_price = p.via_cost;
         let mut r = Router {
@@ -535,6 +554,8 @@ impl Router {
             nets,
             pour,
             width,
+            partner,
+            pair_gap,
             via_d,
             clr,
             cn,
@@ -1343,7 +1364,7 @@ impl Router {
 
     // ---- rules
     fn blocked(&self, t: usize, l: usize, net: usize) -> bool {
-        self.no_wire[l] || self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].net != Some(net))
+        self.no_wire[l * self.paths.len() + net] || self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].net != Some(net))
     }
     fn in_pad(&self, t: usize, l: usize) -> bool {
         self.m.pad_at(t, l).is_some()
@@ -1528,7 +1549,18 @@ impl Router {
 
     /// Clearance between traces of nets a and b on layer l (per board rules).
     pub(crate) fn cw(&self, l: usize, a: usize, b: usize) -> f64 {
-        self.clr.ww(l, (It::Track, self.cn[a]), (It::Track, self.cn[b]))
+        let c = self.clr.ww(l, (It::Track, self.cn[a]), (It::Track, self.cn[b]));
+        if self.partner[a] == Some(b) { c.max(self.pair_gap[a]) } else { c }
+    }
+
+    /// A pair net's crossing of edge e at `key` runs beside its partner's: the partner crosses there with no
+    /// other net's crossing between them.
+    fn beside(&self, l: usize, e: usize, key: f64, net: usize, q: usize) -> bool {
+        let cs = &self.crossings[self.ie(l, e)];
+        cs.iter().filter(|c| c.1 as usize == q).any(|&(k, _)| {
+            let (lo, hi) = if k < key { (k, key) } else { (key, k) };
+            !cs.iter().any(|&(x, n)| n as usize != q && n as usize != net && lo < x && x < hi)
+        })
     }
 
     /// Largest clearance from net `net` to the traces in the list (room for a new trace in a cut where its
@@ -1565,8 +1597,13 @@ impl Router {
             return 0.0;
         }
         let mut v: Vec<(f64, usize)> = cs.iter().map(|&(k, n)| (k, n as usize)).collect();
+        // a pair net's candidate crossing where its partner does not cross yet keeps the partner's room
+        let mut reserve = 0.0;
         if let Some((n, k)) = extra {
             v.push((k, n));
+            if let Some(q) = self.partner[n].filter(|&q| !cs.iter().any(|c| c.1 as usize == q)) {
+                reserve = self.w_at(q, self.m.edges[e][0]) + self.cw(l, n, q);
+            }
         }
         v.sort_by(|x, y| x.0.total_cmp(&y.0));
         v.dedup_by(|x, y| x.1 == y.1);
@@ -1587,7 +1624,7 @@ impl Router {
         }
         let free = self.m.elen[e] - self.vclr_for(a, l, v[0].1) - self.vclr_for(b, l, v[v.len() - 1].1);
         // a wire narrows across the edge where one of its ends lies in a neck-down zone, as across a cut
-        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).min(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS;
+        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).min(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS + reserve;
         (need - free).max(0.0)
     }
 
@@ -1753,6 +1790,8 @@ impl Router {
         let hk = if self.pour[net] { self.p.pour_discount } else { 1.0 };
         let h = |p: Pt| hk * tpts.iter().map(|&q| dist(p, q)).fold(f64::INFINITY, f64::min);
         let tset: HashSet<S> = targets.iter().copied().collect();
+        // a pair net follows its partner once that is routed
+        let follow = self.partner[net].filter(|&q| !self.paths[q].is_empty());
         let mut heap = BinaryHeap::new();
         for &s in sources {
             g.insert(s, (0.0, None));
@@ -1786,6 +1825,11 @@ impl Router {
             for &(s2, t, pen) in &nb {
                 let p2 = self.pos(&s2);
                 let mut step = dist(p0, p2);
+                if let (Some(q), S::E { l, e, key, .. }) = (follow, s2) {
+                    if !self.beside(l as usize, e as usize, key_f(key), net, q) {
+                        step *= 1.0 + APART;
+                    }
+                }
                 if let (Some(pt), Some(t)) = (&pt, t) {
                     if pt[t] {
                         step *= self.p.pour_discount;

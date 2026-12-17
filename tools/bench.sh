@@ -25,8 +25,10 @@ for p in $boards; do
   name=$(basename "$p")
   pcb=test_data/$p/$name.kicad_pcb
   src=out/td/$name.json
-  if [ ! -f "$src" ] || [ "$pcb" -nt "$src" ] || [ kicad/export_board.py -nt "$src" ]; then
-    "$PY" kicad/export_board.py "$pcb" "$src" > /dev/null 2>&1 || { echo "$name EXPORT FAILED"; fail=$((fail+1)); continue; }
+  intent=test_data/intent/$name.kicad_dru; [ -f $intent ] || intent=
+  if [ ! -f "$src" ] || [ "$pcb" -nt "$src" ] || [ kicad/export_board.py -nt "$src" ] \
+     || { [ -n "$intent" ] && [ $intent -nt "$src" ]; }; then
+    "$PY" kicad/export_board.py "$pcb" "$src" $intent > /dev/null 2>&1 || { echo "$name EXPORT FAILED"; fail=$((fail+1)); continue; }
   fi
   out=out/td/${TAG}rub_$name.json
   log=out/td/${TAG}rub_$name.log

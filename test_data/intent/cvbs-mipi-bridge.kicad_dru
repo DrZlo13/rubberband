@@ -1,0 +1,5 @@
+(version 1)
+(rule "pair 100Ohm-diff-CSI"
+  (condition "A.inDiffPair('/CSI_A_CLK_') || A.inDiffPair('/CSI_A_D0_')")
+  (constraint track_width (opt 0.182))
+  (constraint diff_pair_gap (opt 0.26)))

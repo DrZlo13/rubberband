@@ -121,8 +121,14 @@ router on the GPU. The features that shape the core come first (they decide its 
    DIP, 6 mm apart, past the 5 mm the cut test looked: it now looks as far as free space goes), the hole
    and edge clearance, cm5-minima's net and bm1's (no Default class exported) are gone.
 2. **KiCad's design constraints**: what the board already says beyond clearance and width, checked by
-   KiCad's own DRC. Diff pairs (by name, `_P`/`_N` or `+`/`-`; width and gap from the net class or
-   `diff_pair_gap`): one band of the pair's width, split at the pins. Length and skew (`(constraint length
+   KiCad's own DRC. Intent comes from the board's rules (`.kicad_dru`) only, never guessed from names or
+   classes: a pair is a pair where a `diff_pair_gap` rule holds it (KiCad pairs the names, `_P`/`_N` or
+   `+`/`-`), its width is the `track_width` rule's opt; a layer kept whole is a `disallow track` rule on it.
+   Test boards whose designers left that unsaid get it from `test_data/intent/<board>.kicad_dru`, appended
+   to the board's rules on export and written next to the routed copy, so KiCad's DRC checks the same
+   rules. Pairs are routed as two wires, the second kept beside the first at the pair's gap (a step off it
+   costs more); coupled length is reported. Next: pair vias (two at the via gap), polarity swaps, pair nets
+   with a third pad (ESD). Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).

@@ -1,0 +1,5 @@
+(version 1)
+(rule "pair 90Ω"
+  (condition "A.inDiffPair('/USBtoSerial/1D') || A.inDiffPair('/USBtoSerial/2D') || A.inDiffPair('/USBtoSerial/3D') || A.inDiffPair('/USBtoSerial/4D')")
+  (constraint track_width (opt 0.267208))
+  (constraint diff_pair_gap (opt 0.2032)))
