@@ -255,6 +255,7 @@ struct Snapshot {
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
     cut_nets: Vec<Vec<u32>>,
+    stitch: Vec<(usize, u32)>,
 }
 
 impl Default for Params {
@@ -297,6 +298,10 @@ pub struct Router {
     crossings: Vec<Vec<(f64, u32)>>,
     chords: Vec<Vec<(u32, f64, f64)>>,
     pub vias: Vec<Option<u32>>,
+    /// via sites holding a via of a pour net on no wire, set by `hold`: a piece of its pour that only one item
+    /// reaches (an island, KiCad drops its spokes) joined to the net's pour on another layer (rerouting first
+    /// to join it cost castor-mainboard 15 vias and did not)
+    stitch: Vec<(usize, u32)>,
     pub paths: Vec<Vec<Vec<S>>>,
     /// triangle of the chord between adjacent path states (None: a layer change)
     path_tris: Vec<Vec<Vec<Option<u32>>>>,
@@ -342,6 +347,9 @@ pub struct Topology {
     /// net name, its paths, the triangle of each chord of each path
     pub nets: Vec<(String, Vec<Vec<S>>, Vec<Vec<Option<u32>>>)>,
     pub failed: Vec<String>,
+    /// stitching vias (`hold`): net name and via site
+    #[serde(default)]
+    pub stitch: Vec<(String, usize)>,
 }
 
 pub struct Conflicts {
@@ -534,6 +542,7 @@ impl Router {
             crossings: vec![Vec::new(); nl * ne],
             chords: vec![Vec::new(); nl * nt],
             vias: vec![None; nv],
+            stitch: Vec::new(),
             paths: vec![Vec::new(); nn],
             path_tris: vec![Vec::new(); nn],
             warm_clean: HashSet::default(),
@@ -1866,7 +1875,7 @@ impl Router {
         }
         let mut freed = Vec::new();
         for (i, v) in self.vias.iter_mut().enumerate() {
-            if *v == Some(n32) {
+            if *v == Some(n32) && !self.stitch.contains(&(i, n32)) {
                 *v = None;
                 freed.push(i);
             }
@@ -2108,6 +2117,7 @@ impl Router {
             cut_need: self.cut_need.clone(),
             cut_free: self.cut_free.clone(),
             cut_nets: self.cut_nets.clone(),
+            stitch: self.stitch.clone(),
         }
     }
 
@@ -2120,6 +2130,7 @@ impl Router {
         self.cut_need = s.cut_need;
         self.cut_free = s.cut_free;
         self.cut_nets = s.cut_nets;
+        self.stitch = s.stitch;
     }
 
     pub fn run(&mut self, log: &mut dyn FnMut(&str)) -> HashSet<usize> {
@@ -2288,6 +2299,8 @@ impl Router {
             let mut spots: Vec<(usize, Pt, f64, Vec<usize>)> = f.places.iter().map(|pl| (pl.l, pl.p, HOLD_R, pl.nets.iter().flatten().copied().collect())).collect();
             // (layer, axis, half width, nets to route again)
             let mut lanes: Vec<(usize, [Pt; 2], f64, Vec<usize>)> = Vec::new();
+            // (layer, net, island, what for the log)
+            let mut stitch: Vec<(usize, usize, Vec<Pt>, String)> = Vec::new();
             for s in &f.starved {
                 let (p, z) = (&b.pads[s.pad], &b.zones[s.zone]);
                 let Some(l) = self.m.layers.iter().position(|x| *x == s.layer) else { continue };
@@ -2319,6 +2332,9 @@ impl Router {
                         .collect();
                     ns.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && near(self.m.xy[v], self.m.xy[v], self.via_d[n]))));
                     spots.push((l, c, dist(c, [x[0], x[1]]) + edge, ns));
+                    if let Some(net) = own {
+                        stitch.push((l, net, ring.clone(), format!("{} ({}.{})", p.net, p.reference, p.num)));
+                    }
                 }
             }
             if best.as_ref().is_none_or(|b| score < b.0) {
@@ -2326,6 +2342,11 @@ impl Router {
             }
             if done {
                 break;
+            }
+            for (l, net, ring, what) in stitch {
+                if let Some(v) = self.stitch_island(b, l, net, &ring) {
+                    log(&format!("hold: stitching via of {what} at {:.3},{:.3}", self.m.xy[v][0], self.m.xy[v][1]));
+                }
             }
             let add = 2.0 * (round + 1) as f64;
             let mut nets: Vec<usize> = Vec::new();
@@ -2484,6 +2505,33 @@ impl Router {
             }
         }
         log(&format!("tidy vias: {kept} nets, {dropped} vias fewer, {added:.1} mm more"));
+    }
+
+    /// A via of `net` in a piece of its pour on layer `l` that nothing else of the net reaches (`ring`), where on
+    /// another layer it lands in the net's pour: the free site deepest in the piece, clear of other nets
+    /// (`site_ok`) and of pads; none if the piece holds a stitching via already.
+    fn stitch_island(&mut self, b: &Board, l: usize, net: usize, ring: &[Pt]) -> Option<usize> {
+        let m = self.m.clone();
+        if self.stitch.iter().any(|&(v, _)| in_ring(m.xy[v], ring)) {
+            return None;
+        }
+        let name = &m.net_names[net];
+        let poured = |q: Pt| {
+            b.zones.iter().any(|z| {
+                z.net == *name && z.layers.iter().any(|x| *x != m.layers[l]) && z.poly.iter().any(|pl| in_poly(q, pl))
+            })
+        };
+        let r = self.via_d[net] / 2.0;
+        let depth = |q: Pt| ring_dist(q, ring);
+        let in_pad = |q: Pt| b.pads.iter().any(|p| p.shapes.values().any(|sh| sh.iter().any(|pl| in_ring(q, &pl[0]) || ring_dist(q, &pl[0]) < r)));
+        let v = (0..m.xy.len())
+            .filter(|&v| m.kind[v] == Kind::Site && self.vias[v].is_none() && in_ring(m.xy[v], ring) && depth(m.xy[v]) >= r && poured(m.xy[v]))
+            .filter(|&v| !in_pad(m.xy[v]) && self.site_ok(v, net))
+            .max_by(|&a, &c| depth(m.xy[a]).total_cmp(&depth(m.xy[c])))?;
+        self.vias[v] = Some(net as u32);
+        self.stitch.push((v, net as u32));
+        self.refresh_cuts_at_verts(&[v]);
+        Some(v)
     }
 
     /// Mesh triangles the segment from vertex c to point o runs through, in order.
@@ -2757,6 +2805,7 @@ impl Router {
             edges: m.edges.len(),
             nets: (0..self.paths.len()).filter(|&n| !self.paths[n].is_empty()).map(|n| (m.net_names[n].clone(), self.paths[n].clone(), self.path_tris[n].clone())).collect(),
             failed,
+            stitch: self.stitch.iter().map(|&(v, n)| (m.net_names[n as usize].clone(), v)).collect(),
         }
     }
 
@@ -2774,15 +2823,20 @@ impl Router {
             tris[n] = pt.clone();
         }
         self.failed = t.failed.iter().map(|x| id(x)).collect::<anyhow::Result<_>>()?;
+        self.stitch = t.stitch.iter().map(|(name, v)| Ok((*v, id(name)? as u32))).collect::<anyhow::Result<_>>()?;
         self.replay(&paths, &tris);
         Ok(())
     }
 
-    /// Clear the paths and the indexes, then commit `paths` (with the triangles of their chords) anew.
+    /// Clear the paths and the indexes, then commit `paths` (with the triangles of their chords) anew; the
+    /// stitching vias stay.
     fn replay(&mut self, paths: &[Vec<Vec<S>>], tris: &[Vec<Vec<Option<u32>>>]) {
         self.crossings.iter_mut().for_each(Vec::clear);
         self.chords.iter_mut().for_each(Vec::clear);
         self.vias.iter_mut().for_each(|v| *v = None);
+        for &(v, n) in &self.stitch {
+            self.vias[v] = Some(n);
+        }
         self.paths.iter_mut().for_each(Vec::clear);
         self.path_tris.iter_mut().for_each(Vec::clear);
         for (net, (ps, ts)) in paths.iter().zip(tris).enumerate() {

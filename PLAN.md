@@ -85,8 +85,14 @@ router on the GPU. The features that shape the core come first (they decide its 
    such spoke is needed (no more of them than `min_spokes`): esp32-poe-l starved 2-4 -> 1 over the six
    variants of a spread of the pour boards, vias 914 (884..932) -> 925 (908..943); on all spokes it was
    980 (955..985) for the same. `hold` rerouting the pour nets across the spokes too changed nothing.
-   Left: U5.9, the band stays on the pad's side and only too close to it, which a price on the topology
-   cannot move. Spokes as keepouts for other nets (the construction keeps off them) were tried and
+   A pad whose spokes run only into pieces of pour one item reaches (single-connection islands: a heat
+   sink pour under U5.9 with nothing else of its net; the In1 GND strip by C27.2 that the old GND zones
+   round the pad cut off) is no matter of the bands: `hold` sets a stitching via of the net on a free site
+   deep in the piece where on another layer it lands in the net's pour (rerouting first to join it cost
+   castor-mainboard 15 vias and did not). A track from the pad into the piece passes KiCad's check too (two
+   items) but joins the pad to itself: tried and dropped. Pour boards spread: vias 925 (908..943) -> 916
+   (909..931), esp32-poe-l starved C27.2 x4, U5.9, MICRO_SD1.CH1 -> U5.9 (its lower piece too narrow for a
+   via on the 1 mm site grid), MICRO_SD1.CH1 (spokes shut by two wires and a via: routing). Spokes as keepouts for other nets (the construction keeps off them) were tried and
    dropped: next to other nets' pads they shut those pads' exits, without them the starved pads move to
    the ones left out, and GND failed (esp32-poe-l). The spread showed a construction slip on a local board
    (one variant): a wire through a 1.3 um gap between a via's zone and a wide zone on its other side
