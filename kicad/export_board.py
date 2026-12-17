@@ -68,13 +68,19 @@ def main(src, dst):
 
     def size(nc):
         # the class's sizes, inside the board's own minimums (KiCad takes the class's and flags them in DRC):
-        # track width, hole, via diameter, annular ring
+        # track width, hole, via diameter, annular ring; a differential pair's width, gap and gap at its vias
+        # (unset in a class: the Default class's, as KiCad's effective class takes them)
         drill = max(nc.GetViaDrill() * MM, ds.m_MinThroughDrill * MM)
+        dflt = ns.GetDefaultNetclass()
+        dp = lambda get: (get(nc) if get(nc) >= 0 else get(dflt)) * MM
         return {
             'clearance': nc.GetClearance() * MM,
             'track_width': max(nc.GetTrackWidth() * MM, ds.m_TrackMinWidth * MM),
             'via_diameter': max(nc.GetViaDiameter() * MM, ds.m_ViasMinSize * MM, drill + 2 * ds.m_ViasMinAnnularWidth * MM),
             'via_drill': drill,
+            'diff_pair_width': max(dp(lambda c: c.GetDiffPairWidth()), ds.m_TrackMinWidth * MM),
+            'diff_pair_gap': dp(lambda c: c.GetDiffPairGap()),
+            'diff_pair_via_gap': dp(lambda c: c.GetDiffPairViaGap()),
         }
 
     # Default even when no net has it: a pad without a net takes its clearance

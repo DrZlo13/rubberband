@@ -39,6 +39,13 @@ pub struct NetClass {
     pub track_width: f64,
     pub via_diameter: f64,
     pub via_drill: f64,
+    /// a differential pair's track width, gap between its tracks and between its vias (`crate::pairs`)
+    #[serde(default)]
+    pub diff_pair_width: f64,
+    #[serde(default)]
+    pub diff_pair_gap: f64,
+    #[serde(default)]
+    pub diff_pair_via_gap: f64,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -1436,6 +1436,8 @@ pub struct Finished {
     pub places: Vec<crate::check::Place>,
     /// thermal reliefs short of spokes in the pours round the built copper (`crate::pour`)
     pub starved: Vec<crate::pour::Starved>,
+    /// how the differential pairs were kept (`crate::pairs`)
+    pub pairs: Vec<crate::pairs::Kept>,
     /// seconds of the cut test and of the construction (with its check)
     pub check_s: f64,
     pub build_s: f64,
@@ -1477,7 +1479,12 @@ impl Finished {
             }
             starved = self::starved(r, b, &tracks);
         }
-        Finished { sk, cuts, tracks, stats, places, starved, check_s, build_s: t.elapsed().as_secs_f64() }
+        let pairs = {
+            let tr: Vec<(&str, usize, Vec<Pt>)> = tracks.iter().map(|t| (m.net_names[t.net].as_str(), t.layer, crate::check::axis(t))).collect();
+            let vs: Vec<(&str, Pt)> = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v]))).collect();
+            crate::pairs::kept(&crate::pairs::pairs(b), &tr, &vs)
+        };
+        Finished { sk, cuts, tracks, stats, places, starved, pairs, check_s, build_s: t.elapsed().as_secs_f64() }
     }
 }
 

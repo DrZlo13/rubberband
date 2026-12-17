@@ -224,6 +224,9 @@ pub struct Params {
     pub pin_neck: PinNeck,
     /// growth of the prices of a crossing and of an overflow per negotiation round
     pub growth: f64,
+    /// layers kept free of wires (vias pass through them): a plane the designer wants whole, which KiCad's
+    /// layer type does not say (designers route on layers typed `power`)
+    pub no_wires: Vec<String>,
 }
 
 /// Neck-down at fine-pitch pins (our addition): off, down to the board's minimum track width, or below it.
@@ -260,7 +263,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
+        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2, no_wires: Vec::new() }
     }
 }
 
@@ -281,6 +284,8 @@ pub struct Router {
     pub m: Arc<Mesh>,
     pub p: Params,
     nl: usize,
+    /// per layer: no wires on it (`Params::no_wires`)
+    no_wire: Vec<bool>,
     /// routing order: signals by size, then pour nets
     pub nets: Vec<usize>,
     pub pour: Vec<bool>,
@@ -394,6 +399,7 @@ impl Router {
     pub fn new(m: Arc<Mesh>, b: &Board, p: Params) -> Router {
         let nn = m.net_names.len();
         let nl = m.layers.len();
+        let no_wire: Vec<bool> = m.layers.iter().map(|l| p.no_wires.contains(l)).collect();
         let mut net_pads = vec![Vec::new(); nn];
         // copper graphics are copper of their net, never a wire's end
         for pad in m.pads.iter().filter(|p| p.src == crate::mesh::KEEPOUT || !b.pads[p.src].graphic) {
@@ -525,6 +531,7 @@ impl Router {
         let mut r = Router {
             p,
             nl,
+            no_wire,
             nets,
             pour,
             width,
@@ -1336,7 +1343,7 @@ impl Router {
 
     // ---- rules
     fn blocked(&self, t: usize, l: usize, net: usize) -> bool {
-        self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].net != Some(net))
+        self.no_wire[l] || self.m.pad_at(t, l).is_some_and(|p| self.m.pads[p].net != Some(net))
     }
     fn in_pad(&self, t: usize, l: usize) -> bool {
         self.m.pad_at(t, l).is_some()

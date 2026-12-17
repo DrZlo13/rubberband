@@ -21,7 +21,7 @@ pub const SWITCHES: [&str; 2] = ["RB_CORE_OFF", "RB_PIN_NECK"];
 /// How the route was made: code version, mesh step, the search's parameters, the result-changing switches.
 pub fn run_json(site_step: f64, p: &crate::router::Params) -> Value {
     let env: serde_json::Map<String, Value> = SWITCHES.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), json!(v)))).collect();
-    json!({"version": env!("RB_VERSION"), "site_step": site_step, "via_cost": p.via_cost, "via_worth": p.via_worth, "growth": p.growth, "iters": p.iters, "env": env})
+    json!({"version": env!("RB_VERSION"), "site_step": site_step, "via_cost": p.via_cost, "via_worth": p.via_worth, "growth": p.growth, "iters": p.iters, "no_wires": p.no_wires, "env": env})
 }
 
 /// The route as JSON: only what `r` and `f` already hold, nothing is computed again.
@@ -64,8 +64,9 @@ pub fn route_json(m: &Mesh, r: &Router, f: &Finished, alone: &[f64], t: &Times, 
                   "crossings": c.tris.len(), "overflow": c.edges.len(), "cuts": c.cuts.len(), "vias": vias, "pour_vias": pour_vias,
                   "length": r.total_length(), "detour": if alone_sum > 0.0 { drawn_sum / alone_sum } else { 1.0 }, "detour_length": drawn_sum, "alone_length": alone_sum, "rubber_length": rubber_len, "tracks_length": tracks_len,
                   "squeezed": ist.squeezed, "deficit": ist.deficit,
-                  "cuts_tested": cr.tested, "unsafe_cuts": cr.bad, "unsafe_cuts_add": cr.bad_add, "unsafe_worst": cr.worst, "unsafe_worst_add": cr.worst_add, "band_crossings": cr.band_crossings.len(), "places": f.places.len(), "places_deep": f.places.iter().filter(|p| p.need - p.d > 0.05).count(), "starved": f.starved.len(), "pour_length": pour_len, "nets": r.nets.len()},
-        "run": run, "topology": r.topology(), "detours": detours,
+                  "cuts_tested": cr.tested, "unsafe_cuts": cr.bad, "unsafe_cuts_add": cr.bad_add, "unsafe_worst": cr.worst, "unsafe_worst_add": cr.worst_add, "band_crossings": cr.band_crossings.len(), "places": f.places.len(), "places_deep": f.places.iter().filter(|p| p.need - p.d > 0.05).count(), "starved": f.starved.len(), "pour_length": pour_len, "nets": r.nets.len(),
+                  "pairs": f.pairs.len(), "pairs_coupled": f.pairs.iter().map(|k| k.coupled).sum::<f64>() / f.pairs.iter().map(|k| k.len_p).sum::<f64>().max(1e-9)},
+        "run": run, "topology": r.topology(), "detours": detours, "pairs": f.pairs,
         "wires": wires, "rubber": rubber, "tracks": tracks, "vias": vias_j, "bad_tris": bad_t, "unsafe_cuts": bad_cuts, "band_crossings": band_x, "bad_edges": bad_e,
         "mesh_edges": m.edges.iter().map(|&[a, b]| [m.xy[a], m.xy[b]]).collect::<Vec<_>>(),
     })
