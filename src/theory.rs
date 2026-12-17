@@ -2174,7 +2174,7 @@ mod wall_tests {
 
     /// A wire round the rounded corner of a pad (vertex disks A and B 0.15 apart), pressed at A by a disk X on
     /// its other side (a local board, 3 um short): the tangent from X to B dips into the notch between A and
-    /// B; wrapping A again after X keeps the path out of their hull.
+    /// B. X, pinned, now goes where the path past A and B clears it by more than a band.
     #[test]
     fn notch_at_a_pressed_corner() {
         let (s, e) = (nd([116.762, 93.022], 0.0, 0), nd([115.75, 98.639], 0.0, 9));
@@ -2188,13 +2188,31 @@ mod wall_tests {
             let ra = kept.iter().filter(|n| n.id & !DUP == 1).map(|n| n.s.abs()).fold(0.52, f64::min);
             pts.windows(2).map(|w| hull_pen(a.c, ra, b.c, 0.52, w[0], w[1]).0).fold(f64::NEG_INFINITY, f64::max)
         };
-        // X pinned, as the construction pins a zone the path cut again
+        // X pinned, as the construction pins a zone the path cut again: the path past A and B clears it by more
+        // than a band (A holds it off), so X goes, and no kink on it dips into the notch
         let (pts, _, kept, _) = disk_path_pin(&[s, a, x, b, e], &[2]);
-        assert!(kept.iter().any(|n| n.id == 2));
-        assert!(depth(&pts, &kept) > 2.0 * EPS, "{}", depth(&pts, &kept));
+        assert!(!kept.iter().any(|n| n.id == 2));
+        assert!(depth(&pts, &kept) <= EPS, "{}", depth(&pts, &kept));
+        assert!(pts.windows(2).all(|w| crate::geometry::seg_dist(xc, w[0], w[1]) >= x.s.abs()));
+        // A wrapped again after X (as the construction does where X stays): one wrap with A, X gone
         let (pts, _, kept, _) = disk_path_pin(&[s, a, x, Nd { id: 1 | DUP, ..a }, b, e], &[2]);
-        assert!(kept.iter().any(|n| n.id == 1 | DUP));
         // within the band EPS of the arcs
         assert!(depth(&pts, &kept) <= EPS, "{}", depth(&pts, &kept));
+    }
+
+    /// A wire through the 1.3 um gap between a via's zone A and a wide zone B on its other side (a local board):
+    /// B, pinned, turned back a little; the tangent into B passed A 2.5 um inside, the kink on B going back.
+    #[test]
+    fn pinned_kink_beside_a_near_touching_node() {
+        let (s, e) = (nd([110.0, 108.0], 0.0, 0), nd([114.7, 127.75], 0.0, 9));
+        let p = nd([111.568, 111.921], -0.52, 1);
+        let b = nd([115.7, 117.75], -2.261, 2);
+        let a = nd([112.7, 118.75], 0.9, 3);
+        let q = nd([115.7, 123.75], -2.001, 4);
+        let (pts, _, _, _) = disk_path_pin(&[s, p, b, a, q, e], &[2]);
+        for z in [a, b] {
+            let d = pts.windows(2).map(|w| crate::geometry::seg_dist(z.c, w[0], w[1])).fold(f64::INFINITY, f64::min);
+            assert!(d >= z.s.abs() - EPS, "{:?}: {}", z.c, d);
+        }
     }
 }

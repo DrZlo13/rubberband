@@ -89,8 +89,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    cannot move. Spokes as keepouts for other nets (the construction keeps off them) were tried and
    dropped: next to other nets' pads they shut those pads' exits, without them the starved pads move to
    the ones left out, and GND failed (esp32-poe-l). The spread showed a construction slip on a local board
-   (one variant): a wire doubles back near its end and passes another net's via 3 um short (triage:
-   addition). The pour model now matches KiCad on -l's routed boards
+   (one variant): a wire through a 1.3 um gap between a via's zone and a wide zone on its other side
+   passed the via 3 um short. The wide zone was pinned (an earlier round's path entered it) and turned back
+   a little, so it stayed as a kink, and the tangent into it cut the via's zone; the path past it cleared it
+   by 2.8 um. A pinned node turned back a little now goes once the path past it clears it by a band (EPS):
+   all-board spread places 0 (0..1) -> 0, all else unchanged. The pour model now matches KiCad on -l's routed boards
    (C27.2 found, EXT1.3 no longer): a piece touching an earlier pour of its net (old teardrop zones) is
    connected through it (KiCad's zone-to-zone connectivity), and a pad's or its footprint's own clearance
    overrides rules, net class and the zone's clearance (EvalRules' local override), so KiCad's spoke past
