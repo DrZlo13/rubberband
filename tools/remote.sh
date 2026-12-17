@@ -2,10 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 # SPDX-License-Identifier: AGPL-3.0-only
 # The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
-# working tree and the exported boards, builds there, routes every board in parallel, fetches the
-# routes and checks them here (tools/clearance.py; a single run also with KiCad's DRC, kicad/drc_route.sh,
-# on the boards whose .kicad_pcb is here: only what the original board does not have counts).
-#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' tools/remote.sh [board.json ...]
+# working tree and the exported boards, builds there, routes the boards a few at a time
+# (tools/remote_run.ps1), fetches the routes and checks them here (tools/clearance.py; a single run also
+# with KiCad's DRC, kicad/drc_route.sh, on the boards whose .kicad_pcb is here: only what the original
+# board does not have counts).
+#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' JOBS=16 PRIO=BelowNormal tools/remote.sh [board.json ...]
 # Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, the fetched
 # extended boards of tools/extended_boards.txt, and local boards from out/quick_local.txt and
 # out/full_local.txt. Boards must be exported already (tools/cy_all.sh, tools/bench.sh), extended ones
@@ -51,20 +52,21 @@ if grep -q "^error" "$tmp/build.txt"; then echo "build failed on $REMOTE"; exit 
 # environment for the router (ENVS: space-separated NAME=value)
 penv=""
 for kv in ${ENVS:-}; do penv="$penv\$env:${kv%%=*} = '${kv#*=}'; "; done
-# variants (VARIANTS: router arguments per variant, ';'-separated; one run of each): routed all at once
+# variants (VARIANTS: router arguments per variant, ';'-separated; one run of each): one job per board and variant,
+# run by tools/remote_run.ps1 (JOBS at once, half the logical processors by default, at priority PRIO,
+# BelowNormal by default: the machine is shared)
 IFS=';' read -r -a vars <<< "${VARIANTS:-}"
 [ ${#vars[@]} -eq 0 ] && vars=("")
 nv=${#vars[@]}
-pscmd=""
 for i in "${!vars[@]}"; do
-  extra=""; for a in ${vars[$i]}; do extra="$extra, '$a'"; done
-  pscmd="$pscmd New-Item -ItemType Directory -Force out\\v$i | Out-Null; \$ps += Get-ChildItem boards\\*.json | ForEach-Object { Start-Process -FilePath target\\release\\rb.exe -ArgumentList (@('route', \$_.FullName, ('out\\v$i\\' + \$_.Name)$extra)) -RedirectStandardError ('out\\v$i\\' + \$_.BaseName + '.log') -RedirectStandardOutput ('out\\v$i\\' + \$_.BaseName + '.out') -NoNewWindow -PassThru };"
-done
+  for b in $boards; do printf '%s\t%s\t%s\n' "$i" "$(basename "$b")" "${vars[$i]}"; done
+done > "$tmp/jobs.txt"
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/jobs.txt" "$REMOTE:rbr/"
 # the machine is shared: its load before routing says whether the times mean anything
 echo "remote load before routing: $($SSH '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average' | tr -d '\r')%"
 echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}${VARIANTS:+ in $nv variants}"
 start=$(date +%s)
-$SSH "cd $DIR; $penv\$ps = @();$pscmd \$ps | ForEach-Object { \$null = \$_.Handle }; \$ps | Wait-Process; tar -czf out.tgz out"
+$SSH "cd $DIR; $penv& powershell -NoProfile -ExecutionPolicy Bypass -File src\\tools\\remote_run.ps1 -Jobs ${JOBS:-0} -Prio ${PRIO:-BelowNormal}; tar -czf out.tgz out"
 echo "routed in $(( $(date +%s) - start )) s"
 mkdir -p out/remote; rm -f out/remote/${TAG}*
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
