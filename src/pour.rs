@@ -76,10 +76,8 @@ pub struct Starved {
     pub spokes: usize,
     /// axes of its spokes that do not reach the pour (from the pad's centre on past the spoke's end)
     pub blocked: Vec<[Pt; 2]>,
-    /// the net's tracks that would bring it to `min_spokes`, each along a spoke that lands, from the pad's
-    /// centre to the spoke's end in the pour as filled, with the spoke's width (KiCad counts a track from the
-    /// pad into the pour as a spoke)
-    pub stubs: Vec<([Pt; 2], f64)>,
+    /// those that do, from the pad's centre to the spoke's end in the pour as filled, with the spoke's width
+    pub landed: Vec<([Pt; 2], f64)>,
 }
 
 pub struct PourReport {
@@ -543,42 +541,16 @@ impl Ctx<'_> {
                 }
                 spokes += self.cu.vias.iter().filter(|(net, q, _)| *net == z.net && inside(*q) && poured(*q)).count();
             }
-            let real = spokes;
             if spokes == 0 {
                 spokes = island;
             }
             if spokes < b.rules.min_spokes {
                 let blocked = pr.blocked.iter().filter(|(q, _)| *q == pi).map(|x| x.1).collect();
-                // the piece of the pour as filled where a spoke's end lies
-                let piece = |q: Pt| pr.fill.0.iter().position(|pc| Euclidean.distance(pc, &Point::new(q[0], q[1])) < 1e-4);
-                let mine: Vec<_> = pr.landed.iter().filter(|x| x.0 == pi).filter_map(|x| Some((piece(x.1[1])?, (x.1, x.2)))).collect();
-                // a track from the pad into a piece more than this pad reaches adds a spoke; into a piece this pad
-                // alone reaches it makes the piece no island (KiCad's HasSingleConnection: two items on it), and
-                // the spokes there count with it: those first, the most spokes first
-                let mut lone: Vec<(usize, usize)> = Vec::new();
-                for &(k, _) in &mine {
-                    if pr.reach[k] == [pi] {
-                        match lone.iter_mut().find(|x| x.0 == k) {
-                            Some(x) => x.1 += 1,
-                            None => lone.push((k, 1)),
-                        }
-                    }
-                }
-                lone.sort_by_key(|x| std::cmp::Reverse(x.1));
-                let (mut have, mut stubs) = (real, Vec::new());
-                for (k, n) in lone {
-                    if have < b.rules.min_spokes {
-                        stubs.push(mine.iter().find(|x| x.0 == k).unwrap().1);
-                        have += n + 1;
-                    }
-                }
-                for &(k, st) in &mine {
-                    if have < b.rules.min_spokes && pr.reach[k].len() > 1 {
-                        stubs.push(st);
-                        have += 1;
-                    }
-                }
-                out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes, blocked, stubs });
+                // where the spoke's end lies in the pour as filled, on a piece more than this pad reaches (a track
+                // from the pad to there counts; into a single-connection island it would add an island's spoke)
+                let poured = |q: Pt| pr.fill.0.iter().zip(&pr.reach).any(|(pc, who)| who.len() != 1 && Euclidean.distance(pc, &Point::new(q[0], q[1])) < 1e-4);
+                let landed = pr.landed.iter().filter(|(q, ax, _)| *q == pi && poured(ax[1])).map(|x| (x.1, x.2)).collect();
+                out.push(Starved { pad: pi, zone: zi, islands, reference: p.reference.clone(), num: p.num.clone(), layer: ln.to_string(), spokes, blocked, landed });
             }
         }
         out
