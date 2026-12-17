@@ -85,8 +85,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    such spoke is needed (no more of them than `min_spokes`): esp32-poe-l starved 2-4 -> 1 over the six
    variants of a spread of the pour boards, vias 914 (884..932) -> 925 (908..943); on all spokes it was
    980 (955..985) for the same. `hold` rerouting the pour nets across the spokes too changed nothing.
-   Left: U5.9, the band stays on the pad's side and only too close to it, which a price on the topology
-   cannot move. Spokes as keepouts for other nets (the construction keeps off them) were tried and
+   U5.9 was no matter of the bands: a heat sink pour of its net under it holds nothing else of the net
+   once the original's vias go, so each piece is a single-connection island (KiCad drops island spokes).
+   A track from the pad along a spoke into such a piece makes it two items, no island, and its spokes
+   count: the build lays those first (`Starved::stubs`). Pour boards spread: U5.9 gone, -l keeps 1 starved
+   pad per variant (C27.2 on In1.Cu in 5, MICRO_SD1.CH1 in 1), all else unchanged. Spokes as keepouts for other nets (the construction keeps off them) were tried and
    dropped: next to other nets' pads they shut those pads' exits, without them the starved pads move to
    the ones left out, and GND failed (esp32-poe-l). The spread showed a construction slip on a local board
    (one variant): a wire through a 1.3 um gap between a via's zone and a wide zone on its other side

@@ -1450,15 +1450,14 @@ impl Finished {
         let t = std::time::Instant::now();
         let (mut tracks, stats) = inflate_core(r, &sk);
         let mut starved = starved(r, b, &tracks);
-        // a pad short of spokes where a spoke lands (not into an island): the net's track along it, from the
-        // pad's centre into the pour, as a designer lays one (KiCad counts a track from the pad into the pour
-        // as a spoke); one per spoke that lands, as many as are missing
+        // a pad short of spokes where a spoke lands: the net's tracks along them, from the pad's centre into the
+        // pour, as a designer lays one (`Starved::stubs`)
         let m = &r.m;
         let stubs: Vec<Track> = starved
             .iter()
             .filter_map(|s| Some((s, m.net_id(&b.pads[s.pad].net)?, m.layers.iter().position(|x| *x == s.layer)?)))
             .flat_map(|(s, net, layer)| {
-                s.landed.iter().take(b.rules.min_spokes.saturating_sub(s.spokes)).map(move |&(ax, w)| Track { net, layer, width: w, pts: ax.to_vec(), arcs: vec![None] })
+                s.stubs.iter().map(move |&(ax, w)| Track { net, layer, width: w, pts: ax.to_vec(), arcs: vec![None] })
             })
             .collect();
         let base = tracks.len();
