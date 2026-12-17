@@ -92,7 +92,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    castor-mainboard 15 vias and did not). A track from the pad into the piece passes KiCad's check too (two
    items) but joins the pad to itself: tried and dropped. Pour boards spread: vias 925 (908..943) -> 916
    (909..931), esp32-poe-l starved C27.2 x4, U5.9, MICRO_SD1.CH1 -> U5.9 (its lower piece too narrow for a
-   via on the 1 mm site grid), MICRO_SD1.CH1 (spokes shut by two wires and a via: routing). Spokes as keepouts for other nets (the construction keeps off them) were tried and
+   via on the 1 mm site grid), MICRO_SD1.CH1 (spokes shut by two wires and a via: routing). Pour nets
+   no longer neck down to the narrowest class width (our rule, not KiCad's; cm5-minima's +5V ran at 0.127
+   for its class's 0.15): spread of the 11 boards it touches vias 683 -> 679, detour 1.084 -> 1.085, but
+   interf_u starved 0 -> 1 in 2 of 6 (U3.10, U8.12: GND at its class's 0.5 into the pad shuts a spoke the
+   empty board leaves three of, so no lane price holds the others: routing). Spokes as keepouts for other nets (the construction keeps off them) were tried and
    dropped: next to other nets' pads they shut those pads' exits, without them the starved pads move to
    the ones left out, and GND failed (esp32-poe-l). The spread showed a construction slip on a local board
    (one variant): a wire through a 1.3 um gap between a via's zone and a wide zone on its other side

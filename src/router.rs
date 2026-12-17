@@ -410,15 +410,10 @@ impl Router {
         let clr = Clr::from_board(b);
         let cn: Vec<usize> = m.net_names.iter().map(|n| clr.net(n)).collect();
         let (mut width, mut via_d) = (vec![0.3; nn], vec![0.6; nn]);
-        let neck = b.classes.values().map(|c| c.track_width).fold(f64::INFINITY, f64::min);
         for (n, name) in m.net_names.iter().enumerate() {
             if let Some(c) = b.nets.get(name).and_then(|i| b.classes.get(&i.class)) {
                 width[n] = c.track_width;
                 via_d[n] = c.via_diameter;
-            }
-            if pour[n] {
-                // a pour net necks down to the narrowest class width: the main current flows through the polygon
-                width[n] = width[n].min(neck);
             }
         }
         // neck-down by width rules: footprint courtyards matching a pattern (KiCad's `intersectsCourtyard`: a
