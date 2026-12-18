@@ -114,37 +114,39 @@ fn closest_on_seg(p: Pt, a: Pt, b: Pt) -> Pt {
     [a[0] + t * ab[0], a[1] + t * ab[1]]
 }
 
-/// Grid cells a segment passes through (Amanatides–Woo).
+/// Grid cells a segment passes through, from a, walked exactly in whole nanometres (`nm`): where it passes
+/// through a corner, the cells on both sides of it as well, so two segments crossing anywhere meet in a cell.
 fn cells(a: Pt, b: Pt, mut f: impl FnMut((i64, i64))) {
-    let (mut x, mut y) = ((a[0] / CELL).floor() as i64, (a[1] / CELL).floor() as i64);
-    let (x1, y1) = ((b[0] / CELL).floor() as i64, (b[1] / CELL).floor() as i64);
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let (sx, sy) = (if d[0] > 0.0 { 1 } else { -1 }, if d[1] > 0.0 { 1 } else { -1 });
-    let next = |c: i64, s: i64, p: f64, dd: f64| -> (f64, f64) {
-        if dd.abs() < 1e-15 {
-            return (f64::INFINITY, f64::INFINITY);
-        }
-        let edge = (if s > 0 { c + 1 } else { c }) as f64 * CELL;
-        ((edge - p) / dd, CELL / dd.abs())
-    };
-    let (mut tx, dtx) = next(x, sx, a[0], d[0]);
-    let (mut ty, dty) = next(y, sy, a[1], d[1]);
+    const C: i64 = (CELL * 1e6) as i64;
+    let (a, b) = (nm(a), nm(b));
+    let (mut x, mut y) = (a[0].div_euclid(C), a[1].div_euclid(C));
+    let (x1, y1) = (b[0].div_euclid(C), b[1].div_euclid(C));
+    let (dx, dy) = (((b[0] - a[0]).abs()) as i128, ((b[1] - a[1]).abs()) as i128);
+    let (sx, sy) = (if b[0] > a[0] { 1 } else { -1 }, if b[1] > a[1] { 1 } else { -1 });
+    // distance along each axis from a to the next cell edge ahead
+    let mut nx = (if sx > 0 { (x + 1) * C - a[0] } else { a[0] - x * C }) as i128;
+    let mut ny = (if sy > 0 { (y + 1) * C - a[1] } else { a[1] - y * C }) as i128;
     f((x, y));
-    let mut guard = 0;
-    while (x, y) != (x1, y1) && guard < 100_000 {
-        guard += 1;
-        if tx < ty {
-            if tx > 1.0 {
-                break;
+    while (x, y) != (x1, y1) {
+        // which edge comes first: nx / dx against ny / dy
+        let order = if x == x1 { std::cmp::Ordering::Greater } else if y == y1 { std::cmp::Ordering::Less } else { (nx * dy).cmp(&(ny * dx)) };
+        match order {
+            std::cmp::Ordering::Less => {
+                x += sx;
+                nx += C as i128;
             }
-            x += sx;
-            tx += dtx;
-        } else {
-            if ty > 1.0 {
-                break;
+            std::cmp::Ordering::Greater => {
+                y += sy;
+                ny += C as i128;
             }
-            y += sy;
-            ty += dty;
+            std::cmp::Ordering::Equal => {
+                f((x + sx, y));
+                f((x, y + sy));
+                x += sx;
+                y += sy;
+                nx += C as i128;
+                ny += C as i128;
+            }
         }
         f((x, y));
     }
@@ -2193,6 +2195,16 @@ mod tests {
         for w in v.windows(2) {
             assert_eq!((w[0].0 - w[1].0).abs() + (w[0].1 - w[1].1).abs(), 1);
         }
+    }
+
+    #[test]
+    fn segments_crossing_at_a_corner_meet_in_a_cell() {
+        // both diagonals through the corner (0.5, 0.5) of four cells
+        let (mut u, mut v) = (Vec::new(), Vec::new());
+        cells([0.2, 0.2], [0.8, 0.8], |c| u.push(c));
+        cells([0.2, 0.8], [0.8, 0.2], |c| v.push(c));
+        assert!(u.iter().any(|c| v.contains(c)));
+        assert_eq!(u, vec![(0, 0), (1, 0), (0, 1), (1, 1)]);
     }
 }
 
