@@ -6,7 +6,7 @@
 
 use crate::board::{Board, Pt};
 use crate::check::axis;
-use crate::geom::{dist, in_poly, seg_dist, seg_seg_dist};
+use crate::geom::{dist, seg_dist, seg_seg_dist};
 use crate::geometry::Track;
 use crate::router::Router;
 use crate::rules::It;
@@ -83,12 +83,17 @@ pub fn kept(pairs: &[Pair], tracks: &[(&str, usize, Vec<Pt>)], vias: &[(&str, Pt
 /// A pair's two tracks on a layer run side by side where nothing comes between them: the construction
 /// pulls each taut on its own, so two wires of one channel whose ends sit apart differently (vias a site
 /// apart, pins at their pitch) run in a V. One of them is laid along the other instead, at the pair's pitch,
-/// fanning out to its own ends at 45 degrees: a designer's coupled run. The relaid track lies between the
-/// two (no copper there, as the wires are neighbours in their channel); returns the tracks replaced, by
-/// index, for the caller's check to put back where the built copper says otherwise.
+/// fanning out to its own ends at 45 degrees: a designer's coupled run, where it keeps its clearance from
+/// the copper as built (a via of another net may stand between the two). Returns the tracks replaced, by
+/// index, for the caller's check to put back where two relaid tracks come too near each other.
 pub fn couple(r: &Router, pairs: &[Pair], tracks: &mut [Track]) -> Vec<(usize, Track)> {
     let m = &r.m;
     let mut undo = Vec::new();
+    if pairs.is_empty() {
+        return undo;
+    }
+    // the copper as built: a relaid track keeps its clearance from all of it but its partner's tracks
+    let lay = &crate::check::Layout::new(r, tracks);
     for pr in pairs {
         let (Some(p), Some(n)) = (m.net_id(&pr.p), m.net_id(&pr.n)) else { continue };
         let mut used = vec![false; tracks.len()];
@@ -123,28 +128,14 @@ pub fn couple(r: &Router, pairs: &[Pair], tracks: &mut [Track]) -> Vec<(usize, T
             // than its track, at the ends where the two fan out)
             let axes = |net: usize| -> Vec<Vec<Pt>> { tracks.iter().filter(|t| t.net == net && t.layer == l).map(axis).collect() };
             let (axes_p, axes_n) = (axes(p), axes(n));
-            // the partner's pads on the layer (rings) and vias (centres)
-            let copper = |net: usize| -> (Vec<(usize, &Vec<Pt>)>, Vec<Pt>) {
-                let pads = m.pads.iter().filter(|pd| pd.net == Some(net)).flat_map(|pd| pd.outline.iter().filter(|(pl, _)| *pl == l).map(move |(_, ring)| (pd.src, ring))).collect();
-                let vias = r.vias.iter().enumerate().filter(|(_, v)| **v == Some(net as u32)).map(|(v, _)| m.xy[v]).collect();
-                (pads, vias)
-            };
-            let (copper_p, copper_n) = (copper(p), copper(n));
-            let off = |me: usize, other: usize, hw: f64| {
-                let (others, (pads, vias)) = if other == n { (&axes_n, &copper_n) } else { (&axes_p, &copper_p) };
-                let via_need = hw + r.via_d[other] / 2.0 + r.clr.ww(l, (It::Track, r.cn[me]), (It::Via, r.cn[other])) + SLACK;
-                move |x: Pt, y: Pt| {
-                    others.iter().all(|o| o.windows(2).all(|w| seg_seg_dist(x, y, w[0], w[1]) >= pitch - SLACK))
-                        && pads.iter().all(|&(src, ring)| {
-                            let need = hw + r.clr.pad(l, src, It::Track, r.cn[me]) + SLACK;
-                            !in_poly(x, std::slice::from_ref(ring)) && (0..ring.len()).all(|k| seg_seg_dist(x, y, ring[k], ring[(k + 1) % ring.len()]) >= need)
-                        })
-                        && vias.iter().all(|&c| seg_dist(c, x, y) >= via_need)
-                }
+            let off = |me: usize, other: usize, w: f64| {
+                let others = if other == n { &axes_n } else { &axes_p };
+                // the partner's tracks at the pitch, all else at its clearance
+                move |x: Pt, y: Pt| others.iter().all(|o| o.windows(2).all(|s| seg_seg_dist(x, y, s[0], s[1]) >= pitch - SLACK)) && lay.clear(l, me, w + 2.0 * SLACK, x, y, other)
             };
             // either along the other: the longer run side by side
-            let a = along(&ai, &aj, pitch, &off(p, n, tracks[i].width / 2.0));
-            let b = along(&aj, &ai, pitch, &off(n, p, tracks[j].width / 2.0));
+            let a = along(&ai, &aj, pitch, &off(p, n, tracks[i].width));
+            let b = along(&aj, &ai, pitch, &off(n, p, tracks[j].width));
             let (k, pts) = match (a, b) {
                 (Some(a), Some(b)) if b.1 > a.1 => (j, b.0),
                 (Some(a), _) => (i, a.0),
