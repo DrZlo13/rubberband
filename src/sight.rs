@@ -12,7 +12,7 @@
 
 use crate::board::Pt;
 use crate::mesh::Mesh;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::f64::consts::{PI, TAU};
 
 /// Grid step of the walk, mm.
@@ -103,7 +103,7 @@ impl Sight {
     /// `edges`: the board's boundary segments (outline and cutouts).
     pub fn new(m: &Mesh, edges: &[(Pt, Pt)]) -> Sight {
         let nl = m.layers.len();
-        let mut pads: Vec<HashMap<Cell, Vec<u32>>> = vec![HashMap::new(); nl];
+        let mut pads: Vec<HashMap<Cell, Vec<u32>>> = vec![HashMap::default(); nl];
         for (i, p) in m.pads.iter().enumerate() {
             let (c0, c1) = (cell([p.bbox[0], p.bbox[1]]), cell([p.bbox[2], p.bbox[3]]));
             for l in (0..nl).filter(|&l| p.on(l)) {
@@ -114,7 +114,7 @@ impl Sight {
                 }
             }
         }
-        let mut cells: HashMap<Cell, Vec<u32>> = HashMap::new();
+        let mut cells: HashMap<Cell, Vec<u32>> = HashMap::default();
         let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         for (i, &(a, b)) in edges.iter().enumerate() {
             let (c0, c1) = (cell([a[0].min(b[0]), a[1].min(b[1])]), cell([a[0].max(b[0]), a[1].max(b[1])]));
@@ -142,8 +142,8 @@ impl Sight {
         let last = (reach / STEP).ceil() as i64 + 1;
         // blockers met so far, by how far they reach from p: a blocker hides cells past that only
         let mut pending: Vec<(f64, (f64, f64))> = Vec::new();
-        let mut seen_pad: HashSet<u32> = HashSet::new();
-        let mut seen_edge: HashSet<u32> = HashSet::new();
+        let mut seen_pad: HashSet<u32> = HashSet::default();
+        let mut seen_edge: HashSet<u32> = HashSet::default();
         let mut cover = Cover::default();
         let far = |pts: &mut dyn Iterator<Item = Pt>| pts.map(|q| crate::geom::dist(p, q)).fold(0.0, f64::max);
         for k in 0..=last {

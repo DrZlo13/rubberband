@@ -26,7 +26,7 @@
 //! sides its band passes them. Zones from one radius at the nearest point (Gao splits a feature into
 //! sectors by rays): an approximation, exact for point features.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use rayon::prelude::*;
 
@@ -118,6 +118,54 @@ fn cells(a: Pt, b: Pt, mut f: impl FnMut((i64, i64))) {
     }
 }
 
+/// Band segments (band, index in its clipped polyline) by cell, in one array over the box of the cells used.
+struct CellGrid {
+    x0: i64,
+    y0: i64,
+    w: i64,
+    h: i64,
+    /// items of cell i: `items[start[i]..start[i + 1]]`, in the order they were put
+    start: Vec<u32>,
+    items: Vec<(u32, u32)>,
+}
+
+impl CellGrid {
+    fn new(at: Vec<((i64, i64), (u32, u32))>) -> CellGrid {
+        let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+        for &((x, y), _) in &at {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        if at.is_empty() {
+            return CellGrid { x0: 0, y0: 0, w: 0, h: 0, start: vec![0], items: Vec::new() };
+        }
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        let idx = |(x, y): (i64, i64)| ((y - y0) * w + (x - x0)) as usize;
+        let mut start = vec![0u32; (w * h) as usize + 1];
+        for &(c, _) in &at {
+            start[idx(c) + 1] += 1;
+        }
+        for i in 0..start.len() - 1 {
+            start[i + 1] += start[i];
+        }
+        let mut fill = start.clone();
+        let mut items = vec![(0, 0); at.len()];
+        for (c, it) in at {
+            let i = idx(c);
+            items[fill[i] as usize] = it;
+            fill[i] += 1;
+        }
+        CellGrid { x0, y0, w, h, start, items }
+    }
+
+    fn get(&self, (x, y): (i64, i64)) -> &[(u32, u32)] {
+        if x < self.x0 || y < self.y0 || x >= self.x0 + self.w || y >= self.y0 + self.h {
+            return &[];
+        }
+        let i = ((y - self.y0) * self.w + (x - self.x0)) as usize;
+        &self.items[self.start[i] as usize..self.start[i + 1] as usize]
+    }
+}
+
 /// A wire's rubber band on its layer.
 pub struct Band {
     pub net: usize,
@@ -154,7 +202,7 @@ struct PadGrid {
 
 impl PadGrid {
     fn new(r: &Router, l: usize) -> PadGrid {
-        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
         for (i, p) in r.m.pads.iter().enumerate() {
             if !p.on(l) {
                 continue;
@@ -205,7 +253,7 @@ pub struct Sketch {
     /// terminals of the bands that leave their end copper; `ends[b]`: band b's start and end terminal
     pub terms: Vec<Term>,
     ends: Vec<[Option<usize>; 2]>,
-    grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>>,
+    grid: Vec<CellGrid>,
     /// the corners and ends of the clipped bands by layer and cell
     corner_grid: Vec<HashMap<(i64, i64), Vec<Pt>>>,
     pads: Vec<PadGrid>,
@@ -476,20 +524,21 @@ impl Sketch {
                 terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
             }
         }
-        let mut grid: Vec<HashMap<(i64, i64), Vec<(u32, u32)>>> = vec![HashMap::new(); nl];
+        let mut at: Vec<Vec<((i64, i64), (u32, u32))>> = vec![Vec::new(); nl];
         for (b, band) in bands.iter().enumerate() {
             for (k, w) in band.clip.windows(2).enumerate() {
-                cells(w[0], w[1], |c| grid[band.l].entry(c).or_default().push((b as u32, k as u32)));
+                cells(w[0], w[1], |c| at[band.l].push((c, (b as u32, k as u32))));
             }
         }
-        let mut corner_grid: Vec<HashMap<(i64, i64), Vec<Pt>>> = vec![HashMap::new(); nl];
+        let grid: Vec<CellGrid> = at.into_iter().map(CellGrid::new).collect();
+        let mut corner_grid: Vec<HashMap<(i64, i64), Vec<Pt>>> = vec![HashMap::default(); nl];
         for band in &bands {
             for e in &band.clip {
                 corner_grid[band.l].entry(((e[0] / CELL).floor() as i64, (e[1] / CELL).floor() as i64)).or_default().push(*e);
             }
         }
         let outline: Vec<(Pt, Pt, u32)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b], m.edge_ring[a].min(m.edge_ring[b]))).collect();
-        let mut outline_grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+        let mut outline_grid: HashMap<(i64, i64), Vec<u32>> = HashMap::default();
         for (i, &(a, b, _)) in outline.iter().enumerate() {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
@@ -514,9 +563,7 @@ impl Sketch {
     fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<(usize, u32)>) -> Vec<(f64, usize)> {
         let mut segs: Vec<(u32, u32)> = Vec::new();
         cells(a, b, |c| {
-            if let Some(v) = self.grid[l].get(&c) {
-                segs.extend_from_slice(v);
-            }
+            segs.extend_from_slice(self.grid[l].get(c));
         });
         segs.sort_unstable();
         segs.dedup();
@@ -547,9 +594,7 @@ impl Sketch {
             for w in band.clip.windows(2) {
                 let mut segs: Vec<(u32, u32)> = Vec::new();
                 cells(w[0], w[1], |c| {
-                    if let Some(v) = self.grid[band.l].get(&c) {
-                        segs.extend_from_slice(v);
-                    }
+                    segs.extend_from_slice(self.grid[band.l].get(c));
                 });
                 segs.sort_unstable();
                 segs.dedup();
@@ -756,13 +801,15 @@ fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: 
         return s;
     }
     // wire i laid between its zones from a and from b
-    let w = |k: usize, i: usize| {
-        let n = list[k];
-        match k.cmp(&i) {
-            std::cmp::Ordering::Less => r.w_at(n, va),
-            std::cmp::Ordering::Greater => r.w_at(n, vb),
-            std::cmp::Ordering::Equal => r.w_at(n, va).min(r.w_at(n, vb)),
-        }
+    let (wa, wb): (Vec<f64>, Vec<f64>) = list.iter().map(|&n| (r.w_at(n, va), r.w_at(n, vb))).unzip();
+    if wa == wb {
+        // no wire narrower at one end: every wire's sum is the same
+        return s + wa.iter().sum::<f64>();
+    }
+    let w = |k: usize, i: usize| match k.cmp(&i) {
+        std::cmp::Ordering::Less => wa[k],
+        std::cmp::Ordering::Greater => wb[k],
+        std::cmp::Ordering::Equal => wa[k].min(wb[k]),
     };
     (0..list.len()).map(|i| s + (0..list.len()).map(|k| w(k, i)).sum::<f64>()).fold(f64::NEG_INFINITY, f64::max)
 }
@@ -822,7 +869,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     };
     let tfeat = |t: &Term| feat(r, t.v, t.l);
     // an obstacle vertex of every pad group and board edge ring, by layer
-    let mut rep: HashMap<(usize, Feat), usize> = HashMap::new();
+    let mut rep: HashMap<(usize, Feat), usize> = HashMap::default();
     for v in 0..m.xy.len() {
         if !matches!(m.kind[v], Kind::Pad | Kind::Outline) {
             continue;
@@ -835,7 +882,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     }
     // features (one vertex of each) and terminals by layer and cell of the walk (`crate::sight`) their copper
     // meets: a feature is near a point by its sides, not by its vertices
-    let mut by_cell: HashMap<(usize, crate::sight::Cell), (Vec<(Feat, usize)>, Vec<usize>)> = HashMap::new();
+    let mut by_cell: HashMap<(usize, crate::sight::Cell), (Vec<(Feat, usize)>, Vec<usize>)> = HashMap::default();
     let mut put = |l: usize, lo: Pt, hi: Pt, f: Feat, w: usize| {
         let (c0, c1) = (crate::sight::cell(lo), crate::sight::cell(hi));
         for x in c0.0..=c1.0 {
@@ -873,7 +920,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     // the features and terminals p sees on layer l through free space, but `own`; `mine`: the pads of the copper
     // p is on (they hide nothing from it)
     let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
-        let mut fs: HashMap<Feat, usize> = HashMap::new();
+        let mut fs: HashMap<Feat, usize> = HashMap::default();
         let mut ts: Vec<usize> = Vec::new();
         sk.sight.walk(m, l, p, mine, |c| {
             if let Some((f, t)) = by_cell.get(&(l, c)) {
@@ -1713,7 +1760,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // whole polygons)
         let blocked = |t: Option<usize>| t.is_none_or(|t| m.pad_at(t, l).is_some());
         let mut walls: Vec<(usize, usize)> = Vec::new();
-        let mut at_v: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut at_v: HashMap<usize, Vec<usize>> = HashMap::default();
         for (i, z) in cand.iter().enumerate() {
             if z.0.v < nv && z.0.id < nv * 1000 {
                 at_v.entry(z.0.v).or_default().push(i);

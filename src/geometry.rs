@@ -13,7 +13,7 @@
 //! independently of others; consistent radii give concentric arcs and parallel neighbor segments.
 //! Neck-down to min width at pins: `inflate`, for nets with remaining violations.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::board::Pt;
 use crate::geom::{dist, lerp, seg_seg_dist};
@@ -614,7 +614,7 @@ pub(crate) fn tracks_from(r: &Router, out: Vec<Option<Track>>) -> Vec<Track> {
     // segments in grid cells per layer
     const CELL: f64 = 1.0;
     let cell = |p: Pt| ((p[0] / CELL).floor() as i64, (p[1] / CELL).floor() as i64);
-    let mut grid: HashMap<(usize, i64, i64), Vec<(u32, u32)>> = HashMap::new();
+    let mut grid: HashMap<(usize, i64, i64), Vec<(u32, u32)>> = HashMap::default();
     for (i, t) in wires.iter().enumerate() {
         for k in 0..t.pts.len().saturating_sub(1) {
             let (c0, c1) = (cell(t.pts[k]), cell(t.pts[k + 1]));
@@ -771,7 +771,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
     let cidx = r.chord_index();
     // portals of each run on the obstacle triangulation: every obstacle edge carries the cut content in order
     // (from the topology chords); each crossing goes to its run, ordered along the run by window and place
-    let mut run_of: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut run_of: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (i, run) in runs.iter().enumerate() {
         run_of.entry((run.net, run.pi)).or_default().push(i);
     }
@@ -814,7 +814,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     lists.push(li);
                 }
                 // per run: crossings in order along it, reduced (the same edge twice in a row encloses no obstacle)
-                let mut seq: HashMap<usize, Vec<(f64, usize, usize)>> = HashMap::new();
+                let mut seq: HashMap<usize, Vec<(f64, usize, usize)>> = HashMap::default();
                 for (e, li) in lists.iter().enumerate() {
                     for (j, x) in li.iter().enumerate() {
                         seq.entry(x.0).or_default().push((x.1, e, j));
@@ -938,7 +938,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                 // a run along an obstacle edge A-B crosses nothing: the third vertices of the two triangles at that
                 // edge hold it, with the threads between them and the edge (on the edges from them to A and to B)
                 let eid: HashMap<(usize, usize), usize> = oe.iter().enumerate().map(|(e, &[a, b])| ((a.min(b), a.max(b)), e)).collect();
-                let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+                let mut adj: HashMap<usize, Vec<usize>> = HashMap::default();
                 for &[a, b] in &oe {
                     adj.entry(a).or_default().push(b);
                     adj.entry(b).or_default().push(a);
@@ -1360,8 +1360,8 @@ pub(crate) fn obstacle_edges(r: &Router, l: usize) -> Vec<[usize; 2]> {
     let pads_of = |v: usize| if m.kind[v] == Kind::Pad { m.groups[m.group_on(v, l)].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>() } else { m.owner[v].map(|o| m.groups[m.group_of[o]].iter().copied().filter(|&p| m.pads[p].on(l)).collect::<Vec<_>>()).unwrap_or_default() };
     let vs: Vec<usize> = (0..m.xy.len()).filter(|&v| is_obstacle(r, v, l)).collect();
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> = ConstrainedDelaunayTriangulation::new();
-    let mut h = HashMap::new();
-    let mut back = HashMap::new();
+    let mut h = HashMap::default();
+    let mut back = HashMap::default();
     for &v in &vs {
         if let Ok(x) = cdt.insert(Point2::new(m.xy[v][0], m.xy[v][1])) {
             h.insert(v, x);
