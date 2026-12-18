@@ -561,30 +561,27 @@ impl Sketch {
     /// Bands crossing the open segment a-b of layer l, in order from a: (distance from a, band). Segment
     /// `skip` (band, index in its clipped polyline) is left out.
     fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<(usize, u32)>) -> Vec<(f64, usize)> {
-        let mut segs: Vec<(u32, u32)> = Vec::new();
-        cells(a, b, |c| {
-            segs.extend_from_slice(self.grid[l].get(c));
-        });
-        segs.sort_unstable();
-        segs.dedup();
         let len = dist(a, b);
-        let mut out: Vec<(f64, usize)> = Vec::new();
-        for (bi, k) in segs {
-            let bi = bi as usize;
-            if skip == Some((bi, k)) {
-                continue;
-            }
-            let pl = &self.bands[bi].clip;
-            let (c, d) = (pl[k as usize], pl[k as usize + 1]);
-            if let Some(t) = cross_t(a, b, c, d) {
-                let s = t * len;
-                if s > 1e-7 && s < len - 1e-7 {
-                    out.push((s, bi));
+        // a segment in several cells of the cut is met in each: its crossing once (the same one every time)
+        let mut out: Vec<(f64, u32, u32)> = Vec::new();
+        cells(a, b, |c| {
+            for &(bi, k) in self.grid[l].get(c) {
+                if skip == Some((bi as usize, k)) {
+                    continue;
+                }
+                let pl = &self.bands[bi as usize].clip;
+                let (c, d) = (pl[k as usize], pl[k as usize + 1]);
+                if let Some(t) = cross_t(a, b, c, d) {
+                    let s = t * len;
+                    if s > 1e-7 && s < len - 1e-7 {
+                        out.push((s, bi, k));
+                    }
                 }
             }
-        }
-        out.sort_by(|x, y| x.0.total_cmp(&y.0));
-        out
+        });
+        out.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+        out.dedup_by_key(|x| (x.1, x.2));
+        out.into_iter().map(|(s, bi, _)| (s, bi as usize)).collect()
     }
 
     /// Proper crossings between clipped bands of different wires: (layer, point, band, band).
