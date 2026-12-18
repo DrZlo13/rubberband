@@ -31,7 +31,7 @@ use crate::geom::*;
 use crate::rules;
 use geo::algorithm::buffer::{BufferStyle, LineCap, LineJoin};
 use geo::algorithm::orient::{Direction, Orient};
-use geo::{Area, BooleanOps, Buffer, Contains, Coord, Distance, Euclidean, LineString, MultiPolygon, Point, Polygon};
+use geo::{Area, BooleanOps, Buffer, Contains, Coord, Distance, Euclidean, LineString, MultiPolygon, Point, Polygon, Relate};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -430,8 +430,12 @@ impl Ctx<'_> {
             .map(|pc| {
                 let x = bbox(&ring(pc));
                 let over = |y: &[f64; 4]| y[0] <= x[2] + 1e-4 && y[2] >= x[0] - 1e-4 && y[1] <= x[3] + 1e-4 && y[3] >= x[1] - 1e-4;
-                let one = MultiPolygon(vec![pc.clone()]);
-                let mut r: Vec<usize> = shapes.iter().filter(|(m, y, _)| over(y) && !m.intersection(&one).0.is_empty()).map(|x| x.2).collect();
+                // an item is on the piece where their interiors meet; the piece's edges indexed once, as a big
+                // piece (a ground plane with thousands of holes) against each item by a boolean operation costs
+                // the whole piece every time
+                let prep = geo::PreparedGeometry::from(pc);
+                let inner = |m: &MultiPolygon<f64>| prep.relate(m).get(geo::coordinate_position::CoordPos::Inside, geo::coordinate_position::CoordPos::Inside) != geo::dimensions::Dimensions::Empty;
+                let mut r: Vec<usize> = shapes.iter().filter(|(m, y, _)| over(y) && inner(m)).map(|x| x.2).collect();
                 r.extend(pours.iter().filter(|(o, y, _)| over(y) && Euclidean.distance(o, pc) < 1e-4).map(|x| x.2));
                 r.sort_unstable();
                 r.dedup();
