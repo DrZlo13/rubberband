@@ -291,8 +291,8 @@ pub struct Router {
     pub pour: Vec<bool>,
     pub width: Vec<f64>,
     /// a differential pair net's partner (`crate::pairs`) and the gap the two keep
-    partner: Vec<Option<usize>>,
-    pair_gap: Vec<f64>,
+    pub(crate) partner: Vec<Option<usize>>,
+    pub(crate) pair_gap: Vec<f64>,
     pub via_d: Vec<f64>,
     /// pairwise clearances from the board rules
     pub clr: Clr,

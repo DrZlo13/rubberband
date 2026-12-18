@@ -35,6 +35,7 @@ use crate::geom::{dist, in_ring};
 use crate::geometry::{dedup_path, disk_path_keep, Arc, DUP, HAIR, is_obstacle, runs, stack_radius, tan_runs, tracks_from, InflateStats, Nd, Run, Track};
 use crate::mesh::Kind;
 use crate::router::{Router, EPS};
+use crate::rules::It;
 
 /// Grid cell for band segments and pads, mm.
 const CELL: f64 = 0.5;
@@ -722,6 +723,26 @@ pub struct BadCut {
     pub nets: Vec<usize>,
 }
 
+/// One cut of the test: from point p of end a to point q of end b on layer l.
+#[derive(Clone, Copy)]
+struct Cut {
+    l: usize,
+    p: Pt,
+    a: End,
+    q: Pt,
+    b: End,
+}
+
+/// Where cuts start: an obstacle vertex on a layer, or the end of a terminal.
+#[derive(Clone, Copy)]
+enum Start {
+    V(usize, usize),
+    T(usize),
+}
+
+/// Starts whose cuts are listed and then tested together.
+const RUN: usize = 4096;
+
 /// Result of the cut test.
 #[derive(Default, Debug)]
 pub struct CutReport {
@@ -894,6 +915,94 @@ fn closest(r: &Router, sk: &Sketch, l: usize, f: Feat, rep: usize, p: Pt) -> Pt 
 
 /// The cut test on the sketch: every cut from an obstacle vertex to the closest point of another
 /// feature it sees through free space (`crate::sight`, of any length); flow from the bands crossing it.
+/// The sketch on a GPU for the cut test's screen (`crate::screen`): none where there is no device, or where the board
+/// is beyond the screen's reach.
+fn screen_of(r: &Router, sk: &Sketch) -> Option<crate::screen::Screen> {
+    use crate::screen::REACH_NM;
+    let m = &r.m;
+    let inside = |p: Pt| nm(p).iter().all(|c| c.abs() < REACH_NM);
+    if !m.xy.iter().all(|&p| inside(p)) || !sk.bands.iter().flat_map(|b| &b.clip).all(|&p| inside(p)) {
+        return None;
+    }
+    let (nl, nets, nb) = (m.layers.len(), r.width.len(), r.clr.nb);
+    // the most spacing a net keeps to any other on a layer (`Router::cw`)
+    let mut gap = vec![0; nets];
+    for (a, p) in r.partner.iter().enumerate() {
+        if let &Some(b) = p {
+            gap[a] = gap[a].max(hn(r.pair_gap[a]));
+            gap[b] = gap[b].max(hn(r.pair_gap[a]));
+        }
+    }
+    let share = (0..nl)
+        .flat_map(|l| (0..nets).map(move |n| (l, n)))
+        .map(|(l, n)| {
+            let c = r.cn[n];
+            let sp = (0..nb).map(|x| hn(r.clr.ww(l, (It::Track, c), (It::Track, x))).max(hn(r.clr.ww(l, (It::Track, x), (It::Track, c))))).max().unwrap_or(0);
+            hn(r.width[n]) + hn(EPS) + sp.max(gap[n])
+        })
+        .collect();
+    let mut g = crate::screen::Sketch {
+        seg: Vec::new(),
+        seg_band: Vec::new(),
+        seg_root: Vec::new(),
+        band_net: sk.bands.iter().map(|b| b.net as u32).collect(),
+        grid_box: Vec::new(),
+        start: Vec::new(),
+        items: Vec::new(),
+        share,
+        nets: nets as u32,
+    };
+    // the first segment of each band
+    let mut seg0 = Vec::with_capacity(sk.bands.len());
+    for (bi, b) in sk.bands.iter().enumerate() {
+        seg0.push(g.seg_band.len() as u32);
+        for w in b.clip.windows(2) {
+            let (c, d) = (nm(w[0]), nm(w[1]));
+            g.seg.extend_from_slice(&[c[0], c[1], d[0], d[1]]);
+            g.seg_band.push(bi as u32);
+            g.seg_root.push((((d[0] - c[0]).pow(2) + (d[1] - c[1]).pow(2)) as u64).isqrt() as i64);
+        }
+    }
+    for grid in &sk.grid {
+        g.grid_box.extend_from_slice(&[grid.x0, grid.y0, grid.w, grid.h, g.start.len() as i64]);
+        let base = g.items.len() as u32;
+        g.start.extend(grid.start.iter().map(|&s| base + s));
+        g.items.extend(grid.items.iter().map(|&(bi, k)| seg0[bi as usize] + k));
+    }
+    crate::screen::Screen::new(&g)
+}
+
+/// The most an end's clearance to a wire of any net can be (`End::clr`; with the other end, at least the room a cut
+/// without content needs, `need_empty`), half-nanometres, by layer and vertex for the vertices.
+fn end_bounds(r: &Router, sk: &Sketch) -> (Vec<Vec<Hn>>, Vec<Hn>) {
+    let m = &r.m;
+    let nb = r.clr.nb;
+    let vertex = |v: usize, l: usize| -> Hn {
+        let f = match m.kind[v] {
+            Kind::Site => r.vias[v].map_or(0.0, |n| {
+                let n = n as usize;
+                r.via_d[n] / 2.0 + (0..nb).map(|c| r.clr.ww(l, (It::Via, r.cn[n]), (It::Track, c))).fold(0.0, f64::max)
+            }),
+            Kind::Pad => {
+                let g = m.group_on(v, l);
+                m.groups[g].iter().map(|&p| &m.pads[p]).filter(|p| p.on(l)).map(|p| m.vsag[v] + (0..nb).map(|c| r.clr.pad(l, p.src, It::Track, c)).fold(0.0, f64::max)).fold(0.0, f64::max)
+            }
+            _ => r.vclr(v, l),
+        };
+        hn(f)
+    };
+    let verts: Vec<Vec<Hn>> = (0..m.layers.len()).map(|l| (0..m.xy.len()).into_par_iter().map(|v| vertex(v, l)).collect()).collect();
+    let terms = sk
+        .terms
+        .iter()
+        .map(|t| {
+            let c = (0..nb).map(|c| hn(r.clr.ww(t.l, (It::Track, r.cn[t.net]), (It::Track, c)))).max().unwrap_or(0);
+            hn(t.w / 2.0) + if r.partner[t.net].is_some() { c.max(hn(r.pair_gap[t.net])) } else { c }
+        })
+        .collect();
+    (verts, terms)
+}
+
 pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
     let nl = m.layers.len();
@@ -976,107 +1085,123 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         ts.dedup();
         (fs, ts)
     };
-    // one cut from a to b: its content, the room it needs, a bad cut if that is more than its length
-    let cut = |l: usize, pa: Pt, a: End, q: Pt, b: End, skip_pads: &[usize], skip_bands: &[usize], tested: &mut usize, bad: &mut Vec<BadCut>| {
+    // the test of one cut: whether it is tested (it has content, or a terminal at an end), and a bad cut if the room
+    // its content needs is more than its length
+    let test = |c: &Cut| -> (bool, Option<BadCut>) {
+        let &Cut { l, p: pa, a, q, b } = c;
         let (an, qn) = (nm(pa), nm(q));
         if an == qn {
-            return;
+            return (false, None);
         }
+        let skip_bands: Vec<usize> = [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].band) } else { None }).collect();
         let nets: Vec<usize> = sk.crossings(l, pa, q, None).into_iter().filter(|x| !skip_bands.contains(&x.1)).map(|x| sk.bands[x.1].net).collect();
         if nets.is_empty() && matches!((a, b), (End::V(_), End::V(_))) {
-            return;
+            return (false, None);
         }
-        *tested += 1;
         let (ns, na) = (need(r, sk, l, a, b, &nets, false), need(r, sk, l, a, b, &nets, true));
         // the cut's length squared, half-nanometres
         let len2 = 4 * ((qn[0] - an[0]) as i128).pow(2) + 4 * ((qn[1] - an[1]) as i128).pow(2);
         let short = |n: Hn| n > SHORT && ((n - SHORT) as i128).pow(2) > len2;
         let (short, short_add) = (short(ns), short(na));
-        // whether the cut runs through free space matters only for one over its room (the dearer test)
-        if (short || short_add) && !sk.blocked(r, l, pa, q, skip_pads) {
-            let nets = if nets.is_empty() {
-                [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].net) } else { None }).collect()
-            } else {
-                nets
-            };
-            let len = dist(pa, q);
-            bad.push(BadCut { l, pv: a.vertex(sk), p: pa, q, need: ns as f64 / 2e6 - len, need_add: na as f64 / 2e6 - len, short, short_add, nets });
+        // whether the cut runs through free space matters only for one over its room (the dearer test); the pads of
+        // a terminal's copper it may run through to the terminal's axis
+        let skip_pads: Vec<usize> = [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(tpads(&sk.terms[*t])) } else { None }).flatten().collect();
+        if !(short || short_add) || sk.blocked(r, l, pa, q, &skip_pads) {
+            return (true, None);
         }
+        let nets = if nets.is_empty() { [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].net) } else { None }).collect() } else { nets };
+        let len = dist(pa, q);
+        (true, Some(BadCut { l, pv: a.vertex(sk), p: pa, q, need: ns as f64 / 2e6 - len, need_add: na as f64 / 2e6 - len, short, short_add, nets }))
     };
-    // from every obstacle vertex: to the closest point of every other feature, and to the end of every
+    // the cuts from an obstacle vertex: to the closest point of every other feature, and to the end of every
     // terminal not in its own copper
-    let per: Vec<(usize, Vec<BadCut>)> = (0..nl)
-        .flat_map(|l| (0..m.xy.len()).map(move |v| (l, v)))
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .filter(|&(l, v)| m.kind[v] != Kind::Center && is_obstacle(r, v, l))
-        .map(|(l, p)| {
-            let pp = m.xy[p];
-            let fp = feat(r, p, l);
-            let mut tested = 0;
-            let mut bad = Vec::new();
-            // a cut into the pad of p itself does not run through free space (a via is a point feature)
-            let inward = |q: Pt| {
-                let len = dist(pp, q).max(1e-12);
-                let dir = [(q[0] - pp[0]) / len, (q[1] - pp[1]) / len];
-                let step = (1e-4f64).min(len / 2.0);
-                m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step])
-            };
-            let mine: Vec<usize> = if m.kind[p] == Kind::Pad { m.groups[m.group_on(p, l)].clone() } else { Vec::new() };
-            let (fs, ts) = seen(l, pp, Some(fp), &mine);
-            for (f, rep) in fs {
-                let q = closest(r, sk, l, f, rep, pp);
-                if !inward(q) {
-                    cut(l, pp, End::V(p), q, End::V(rep), &[], &[], &mut tested, &mut bad);
-                }
+    let from_vertex = |l: usize, p: usize| -> Vec<Cut> {
+        let pp = m.xy[p];
+        let fp = feat(r, p, l);
+        let mut out = Vec::new();
+        // a cut into the pad of p itself does not run through free space (a via is a point feature)
+        let inward = |q: Pt| {
+            let len = dist(pp, q).max(1e-12);
+            let dir = [(q[0] - pp[0]) / len, (q[1] - pp[1]) / len];
+            let step = (1e-4f64).min(len / 2.0);
+            m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step])
+        };
+        let mine: Vec<usize> = if m.kind[p] == Kind::Pad { m.groups[m.group_on(p, l)].clone() } else { Vec::new() };
+        let (fs, ts) = seen(l, pp, Some(fp), &mine);
+        for (f, rep) in fs {
+            let q = closest(r, sk, l, f, rep, pp);
+            if !inward(q) {
+                out.push(Cut { l, p: pp, a: End::V(p), q, b: End::V(rep) });
             }
-            for ti in ts {
-                let t = &sk.terms[ti];
-                if tfeat(t) == fp {
-                    continue;
-                }
-                let q = t.e;
-                if !inward(q) {
-                    cut(l, pp, End::V(p), q, End::T(ti), &tpads(t), &[t.band], &mut tested, &mut bad);
-                }
-            }
-            (tested, bad)
-        })
-        .collect();
-    // from the end of every terminal: to the closest point of every feature but its own copper, and to the
-    // end of every other terminal
-    let per_t: Vec<(usize, Vec<BadCut>)> = (0..sk.terms.len())
-        .into_par_iter()
-        .map(|ti| {
+        }
+        for ti in ts {
             let t = &sk.terms[ti];
-            let l = t.l;
-            let (own, mine) = (tfeat(t), tpads(t));
-            let mut tested = 0;
-            let mut bad = Vec::new();
-            if !in_via(r, t) {
-                let pa = t.e;
-                let (fs, ts) = seen(l, pa, Some(own), &mine);
-                for (f, rep) in fs {
-                    let q = closest(r, sk, l, f, rep, pa);
-                    cut(l, pa, End::T(ti), q, End::V(rep), &mine, &[t.band], &mut tested, &mut bad);
-                }
-                for tj in ts {
-                    let u = &sk.terms[tj];
-                    if tj == ti || tfeat(u) == own {
-                        continue;
-                    }
-                    let skip: Vec<usize> = mine.iter().chain(&tpads(u)).copied().collect();
-                    cut(l, pa, End::T(ti), u.e, End::T(tj), &skip, &[t.band, u.band], &mut tested, &mut bad);
-                }
+            if tfeat(t) == fp {
+                continue;
             }
-            (tested, bad)
-        })
+            if !inward(t.e) {
+                out.push(Cut { l, p: pp, a: End::V(p), q: t.e, b: End::T(ti) });
+            }
+        }
+        out
+    };
+    // the cuts from the end of a terminal: to the closest point of every feature but its own copper, and to the end
+    // of every other terminal
+    let from_term = |ti: usize| -> Vec<Cut> {
+        let t = &sk.terms[ti];
+        let mut out = Vec::new();
+        if in_via(r, t) {
+            return out;
+        }
+        let (l, own, mine) = (t.l, tfeat(t), tpads(t));
+        let (fs, ts) = seen(l, t.e, Some(own), &mine);
+        for (f, rep) in fs {
+            out.push(Cut { l, p: t.e, a: End::T(ti), q: closest(r, sk, l, f, rep, t.e), b: End::V(rep) });
+        }
+        for tj in ts {
+            if tj != ti && tfeat(&sk.terms[tj]) != own {
+                out.push(Cut { l, p: t.e, a: End::T(ti), q: sk.terms[tj].e, b: End::T(tj) });
+            }
+        }
+        out
+    };
+    let starts: Vec<Start> = (0..nl)
+        .flat_map(|l| (0..m.xy.len()).map(move |v| (l, v)))
+        .filter(|&(l, v)| m.kind[v] != Kind::Center && is_obstacle(r, v, l))
+        .map(|(l, v)| Start::V(l, v))
+        .chain((0..sk.terms.len()).map(Start::T))
         .collect();
-    let per: Vec<(usize, Vec<BadCut>)> = per.into_iter().chain(per_t).collect();
+    let screen = screen_of(r, sk);
+    let bounds = if screen.is_some() { end_bounds(r, sk) } else { Default::default() };
     let mut rep = CutReport::default();
-    for (t, b) in per {
-        rep.tested += t;
-        for c in b {
+    // a run of starts at a time: their cuts listed, then tested together
+    for run in starts.chunks(RUN) {
+        let cuts: Vec<Cut> = run.par_iter().map(|&s| match s { Start::V(l, v) => from_vertex(l, v), Start::T(t) => from_term(t) }).collect::<Vec<_>>().concat();
+        let out: Vec<(bool, Option<BadCut>)> = match &screen {
+            Some(sc) => {
+                let mut x = crate::screen::Cuts::default();
+                for c in &cuts {
+                    let end = |e: End| -> (u32, bool, Hn) {
+                        match e {
+                            End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
+                            End::T(t) => (sk.terms[t].band as u32, true, bounds.1[t]),
+                        }
+                    };
+                    let (a, b) = (end(c.a), end(c.b));
+                    x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
+                }
+                let v = sc.run(&x);
+                cuts.par_iter().zip(v).map(|(c, v)| match v {
+                    crate::screen::UNTESTED => (false, None),
+                    crate::screen::FITS => (true, None),
+                    _ => test(c),
+                }).collect()
+            }
+            None => cuts.par_iter().map(test).collect(),
+        };
+        for (t, c) in out {
+            rep.tested += t as usize;
+            let Some(c) = c else { continue };
             if c.short {
                 rep.bad += 1;
                 rep.worst = rep.worst.max(c.need);

@@ -12,3 +12,11 @@ rustc-hash = "2.1.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 spade = "2.15.1"
+
+# the cut test's screen on a GPU (`src/screen.rs`): Metal on Apple machines, Vulkan elsewhere (any vendor's driver,
+# no toolkit to install)
+[target.'cfg(target_vendor = "apple")'.dependencies]
+cubecl = { version = "=0.11.4", default-features = false, features = ["std", "metal"] }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+cubecl = { version = "=0.11.4", default-features = false, features = ["std", "vulkan"] }

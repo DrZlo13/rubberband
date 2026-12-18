@@ -18,7 +18,7 @@ pub enum It {
 /// `Board` order, layers in `board.layers` order.
 #[derive(Clone, Debug)]
 pub struct Clr {
-    nb: usize,
+    pub(crate) nb: usize,
     idx: HashMap<String, usize>,
     /// board layer → table layer
     lt: Vec<usize>,
