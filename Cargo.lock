@@ -3579,6 +3579,7 @@ dependencies = [
  "anyhow",
  "cubecl",
  "geo",
+ "libm",
  "rayon",
  "rustc-hash 2.1.4",
  "serde",

@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: 2026 Sergei Gavrilov
 # SPDX-License-Identifier: AGPL-3.0-only
-# The whole regression on a remote Windows machine (PowerShell over ssh, Rust installed): sends the
+# The whole regression on a remote Windows machine (PowerShell over ssh, Rust with its MSVC toolchain and Visual
+# Studio's C++ build tools: the GPU runtime's dependencies do not build with the GNU one): sends the
 # working tree and the exported boards, builds there, routes the boards a few at a time
 # (tools/remote_run.ps1), fetches the routes and checks them here (tools/clearance.py; a single run also
 # with KiCad's DRC, kicad/drc_route.sh, on the boards whose .kicad_pcb is here: only what the original
@@ -49,7 +50,7 @@ tar -C "$tmp" -czf "$tmp/boards.tgz" boards
 $SSH "if (Test-Path $DIR) { Remove-Item -Recurse -Force $DIR\\src, $DIR\\boards, $DIR\\out -ErrorAction SilentlyContinue }; New-Item -ItemType Directory -Force $DIR | Out-Null" > /dev/null
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:$RDIR/"
 echo "building on $REMOTE"
-$SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:RB_VERSION = '$(git rev-parse --short HEAD)$(git status --porcelain --untracked-files=no | grep -q . && echo +)'; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5" | tee "$tmp/build.txt"
+$SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:RB_VERSION = '$(git rev-parse --short HEAD)$(git status --porcelain --untracked-files=no | grep -q . && echo +)'; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe +stable-x86_64-pc-windows-msvc build --release -q 2>&1 | Select-Object -Last 5" | tee "$tmp/build.txt"
 # a failed build leaves no binary to route with: stop here
 if grep -q "^error" "$tmp/build.txt"; then echo "build failed on $REMOTE"; exit 1; fi
 # environment for the router (ENVS: space-separated NAME=value)

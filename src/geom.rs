@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Small planar geometry.
 
+use crate::fm::Portable;
 use crate::board::Pt;
 
 pub fn dist(a: Pt, b: Pt) -> f64 {
@@ -177,7 +178,7 @@ pub fn rings_dist(a: &[Pt], b: &[Pt]) -> f64 {
 
 /// Rotation about c by deg degrees in the KiCad sense (counterclockwise on screen, y axis down).
 pub fn rotate_kicad(p: Pt, c: Pt, deg: f64) -> Pt {
-    let (s, co) = deg.to_radians().sin_cos();
+    let (s, co) = deg.to_radians().psin_cos();
     let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
     [c[0] + dx * co + dy * s, c[1] - dx * s + dy * co]
 }

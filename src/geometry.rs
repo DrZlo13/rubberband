@@ -13,6 +13,7 @@
 //! independently of others; consistent radii give concentric arcs and parallel neighbor segments.
 //! Neck-down to min width at pins: `inflate`, for nets with remaining violations.
 
+use crate::fm::Portable;
 use rustc_hash::FxHashMap as HashMap;
 
 use crate::board::Pt;
@@ -148,14 +149,14 @@ pub(crate) struct Nd {
 /// tangent (circles nested), the line of centers shifted along the normal.
 fn tangent(a: Nd, b: Nd) -> (Pt, Pt) {
     let dx = [b.c[0] - a.c[0], b.c[1] - a.c[1]];
-    let len = dx[0].hypot(dx[1]);
+    let len = dx[0].phypot(dx[1]);
     if len < 1e-12 {
         return (a.c, b.c);
     }
-    let psi = dx[1].atan2(dx[0]);
+    let psi = dx[1].patan2(dx[0]);
     let q = (-(b.s - a.s) / len).clamp(-1.0, 1.0);
-    let th = psi + q.asin();
-    let n = [th.sin(), -th.cos()];
+    let th = psi + q.pasin();
+    let n = [th.psin(), -th.pcos()];
     ([a.c[0] + a.s * n[0], a.c[1] + a.s * n[1]], [b.c[0] + b.s * n[0], b.c[1] + b.s * n[1]])
 }
 
@@ -173,8 +174,8 @@ fn cross2(a: Pt, b: Pt) -> f64 {
 /// Arc angle on the node circle from t_in to t_out in travel direction (+ counterclockwise).
 fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
     let c = nd.c;
-    let a0 = (t_in[1] - c[1]).atan2(t_in[0] - c[0]);
-    let a1 = (t_out[1] - c[1]).atan2(t_out[0] - c[0]);
+    let a0 = (t_in[1] - c[1]).patan2(t_in[0] - c[0]);
+    let a1 = (t_out[1] - c[1]).patan2(t_out[0] - c[0]);
     let tau = std::f64::consts::TAU;
     let sw = if nd.s > 0.0 { (a1 - a0).rem_euclid(tau) } else { -(a0 - a1).rem_euclid(tau) };
     // a full turn to rounding: tangents meeting at one point
@@ -297,7 +298,7 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         }
         let t_out = tans[k].0;
         let c = nd.c;
-        let a0 = (t_in[1] - c[1]).atan2(t_in[0] - c[0]);
+        let a0 = (t_in[1] - c[1]).patan2(t_in[0] - c[0]);
         let sw = arc_sweep(nd, t_in, t_out);
         let back = std::f64::consts::TAU - sw.abs();
         let sw = if back < KINK || pin.contains(&nd.id) && back < PIN_REV { 0.0 } else { sw };
@@ -313,13 +314,13 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         }
         // every trace keeps to a band EPS wide at its vertex (the circle radius is the top of it): the arc is a
         // polygon inscribed in the circle with chords no closer than r - EPS; stacks count a band per trace
-        let half = ((r - EPS).max(0.0) / r).acos().max(1e-3);
+        let half = ((r - EPS).max(0.0) / r).pacos().max(1e-3);
         let steps = (sw.abs() / (2.0 * half)).ceil().max(1.0) as usize;
         // a tight circle: vertices on the circumscribed circle of the step, so every chord touches it
-        let rr = if nd.tight { r / (sw.abs() / (2.0 * steps as f64)).cos() } else { r };
+        let rr = if nd.tight { r / (sw.abs() / (2.0 * steps as f64)).pcos() } else { r };
         for j in 1..=steps {
             let a = a0 + sw * (j as f64 - 0.5) / steps as f64;
-            pts.push([c[0] + rr * a.cos(), c[1] + rr * a.sin()]);
+            pts.push([c[0] + rr * a.pcos(), c[1] + rr * a.psin()]);
             own.push(orig[k]);
             arcs.push(Some(Arc { c, r }));
         }
@@ -524,7 +525,7 @@ impl DrawnArc {
     /// Point at fraction t of the arc.
     pub fn at(&self, t: f64) -> Pt {
         let a = self.a0 + self.sw * t;
-        [self.c[0] + self.r * a.cos(), self.c[1] + self.r * a.sin()]
+        [self.c[0] + self.r * a.pcos(), self.c[1] + self.r * a.psin()]
     }
 }
 
@@ -533,7 +534,7 @@ impl Track {
     /// of the run to the last (projected on the circle: a vertex of a tight circle's polygon lies off it).
     /// An arc longer than half a turn is split.
     pub fn drawn_arcs(&self) -> Vec<DrawnArc> {
-        let ang = |c: Pt, p: Pt| (p[1] - c[1]).atan2(p[0] - c[0]);
+        let ang = |c: Pt, p: Pt| (p[1] - c[1]).patan2(p[0] - c[0]);
         let turn = |c, a, b| {
             let d = ang(c, b) - ang(c, a);
             (d + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
@@ -706,8 +707,8 @@ fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
     let d2 = cross(p, q, b);
     let d3 = cross(a, b, p);
     let d4 = cross(a, b, q);
-    let sc = (q[0] - p[0]).hypot(q[1] - p[1]).max(1e-12);
-    let sa = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-12);
+    let sc = (q[0] - p[0]).phypot(q[1] - p[1]).max(1e-12);
+    let sa = (b[0] - a[0]).phypot(b[1] - a[1]).max(1e-12);
     d1 * d2 <= eps * sc * sc && d3 * d4 <= eps * sa * sa
 }
 
@@ -1401,7 +1402,7 @@ mod tests {
     /// Distance from c to the line through a and b.
     fn line_dist(c: Pt, a: Pt, b: Pt) -> f64 {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx).abs() / dx.hypot(dy)
+        ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx).abs() / dx.phypot(dy)
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //!      + μ  · (boxes beyond the board edge)².
 //! Rotation (0/90/180/270): greedy search per part every `rot_every` steps.
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt};
 use crate::geom::*;
 use crate::place::{legal, set_fp};
@@ -189,15 +190,15 @@ fn lse(xs: &[f64], g: f64, grad: Option<&mut [f64]>) -> f64 {
     let mn = xs.iter().copied().fold(f64::MAX, f64::min);
     let (mut sp, mut sn) = (0.0, 0.0);
     for &x in xs {
-        sp += ((x - mx) / g).exp();
-        sn += ((mn - x) / g).exp();
+        sp += ((x - mx) / g).pexp();
+        sn += ((mn - x) / g).pexp();
     }
     if let Some(grad) = grad {
         for (k, &x) in xs.iter().enumerate() {
-            grad[k] = ((x - mx) / g).exp() / sp - ((mn - x) / g).exp() / sn;
+            grad[k] = ((x - mx) / g).pexp() / sp - ((mn - x) / g).pexp() / sn;
         }
     }
-    mx + g * sp.ln() - (mn - g * sn.ln())
+    mx + g * sp.pln() - (mn - g * sn.pln())
 }
 
 fn net_wl(m: &Model, s: &State, ni: usize, gamma: f64, grad: Option<&mut [Pt]>) -> f64 {
@@ -501,7 +502,7 @@ pub fn global_place(b0: &Board, mov: &[usize], o: &GlobalOptions, log: &mut dyn 
             (r[2] - r[0] + o.gap) * (r[3] - r[1] + o.gap)
         })
         .sum();
-    let diag = (area[2] - area[0]).hypot(area[3] - area[1]);
+    let diag = (area[2] - area[0]).phypot(area[3] - area[1]);
     let mut w = Weights { gamma: diag / 20.0, lam: 0.01, mu: 10.0, cross: 0.0, gap: o.gap, opposite: o.opposite, via: o.via };
     let mut grad = vec![[0.0; 2]; m.parts.len()];
     let (b1, b2, eps) = (0.9, 0.999, 1e-9);

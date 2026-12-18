@@ -26,6 +26,7 @@
 //! sides its band passes them. Zones from one radius at the nearest point (Gao splits a feature into
 //! sectors by rays): an approximation, exact for point features.
 
+use crate::fm::Portable;
 use rustc_hash::FxHashMap as HashMap;
 
 use rayon::prelude::*;
@@ -551,8 +552,8 @@ impl Sketch {
                     }
                     let s = if i == 0 { nd.s } else { -nd.s };
                     let u = [(p[0] - c[0]) / d, (p[1] - c[1]) / d];
-                    let a = (rr / d).acos();
-                    [a, -a].into_iter().map(|a| [c[0] + rr * (u[0] * a.cos() - u[1] * a.sin()), c[1] + rr * (u[0] * a.sin() + u[1] * a.cos())]).find(|&t| orient(p, t, c) * s > 0.0).unwrap_or(next)
+                    let a = (rr / d).pacos();
+                    [a, -a].into_iter().map(|a| [c[0] + rr * (u[0] * a.pcos() - u[1] * a.psin()), c[1] + rr * (u[0] * a.psin() + u[1] * a.pcos())]).find(|&t| orient(p, t, c) * s > 0.0).unwrap_or(next)
                 });
                 let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, aim, x), w / 2.0));
                 ends[b][i] = Some(terms.len());
@@ -693,7 +694,7 @@ impl Sketch {
 /// passes that pad as much as one crossing it.
 fn runs_along(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     let ab = [b[0] - a[0], b[1] - a[1]];
-    let len = ab[0].hypot(ab[1]);
+    let len = ab[0].phypot(ab[1]);
     if len < 1e-12 {
         return false;
     }
@@ -1430,7 +1431,7 @@ fn winds_round(c: Pt, bpts: &[Pt], total: f64, ra: f64, rb: f64, pl: &[Pt]) -> b
 /// Signed angle the segment p→q subtends at c (counterclockwise positive).
 fn subtend(c: Pt, p: Pt, q: Pt) -> f64 {
     let (u, v) = ([p[0] - c[0], p[1] - c[1]], [q[0] - c[0], q[1] - c[1]]);
-    (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1])
+    (u[0] * v[1] - u[1] * v[0]).patan2(u[0] * v[0] + u[1] * v[1])
 }
 
 

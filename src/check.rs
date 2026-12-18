@@ -6,6 +6,7 @@
 //! keepout areas barring them and holes where the pad has no copper (nearer than the hole clearance to
 //! the wall). The construction should never miss one; where it does, the place goes back to the search.
 
+use crate::fm::Portable;
 use crate::geom::{dist, in_poly, ring_dist, seg_seg_dist};
 use crate::board::Pt;
 use crate::geometry::Track;
@@ -64,7 +65,7 @@ pub fn axis(t: &Track) -> Vec<Pt> {
     let mut ai = 0;
     while k + 1 < t.pts.len() {
         if let Some(a) = arcs.get(ai).filter(|a| a.from == k) {
-            let step = if a.r > SAG { 2.0 * (1.0 - SAG / a.r).max(-1.0).acos() } else { std::f64::consts::PI };
+            let step = if a.r > SAG { 2.0 * (1.0 - SAG / a.r).max(-1.0).pacos() } else { std::f64::consts::PI };
             let n = ((a.sw.abs() / step).ceil() as usize).max(1);
             out.extend((1..n).map(|j| a.at(j as f64 / n as f64)));
             out.push(t.pts[a.to]);

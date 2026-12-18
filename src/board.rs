@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Board from the JSON written by `kicad/export_board.py`. Lengths in mm.
 
+use crate::fm::Portable;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -276,11 +277,11 @@ impl Board {
             if layers.is_empty() {
                 continue;
             }
-            let r = (p.drill / 2.0 + self.rules.hole_clearance.max(self.pad_clearance(i, &layers))) / (std::f64::consts::PI / SIDES as f64).cos();
+            let r = (p.drill / 2.0 + self.rules.hole_clearance.max(self.pad_clearance(i, &layers))) / (std::f64::consts::PI / SIDES as f64).pcos();
             let ring: Vec<Pt> = (0..=SIDES)
                 .map(|k| {
                     let a = std::f64::consts::TAU * (k % SIDES) as f64 / SIDES as f64;
-                    [p.pos[0] + r * a.cos(), p.pos[1] + r * a.sin()]
+                    [p.pos[0] + r * a.pcos(), p.pos[1] + r * a.psin()]
                 })
                 .collect();
             out.push(Keepout { name: format!("hole {} {}", p.reference, p.num), layers, poly: vec![vec![ring]], no_tracks: true, no_vias: true, no_pour: true, net: None });

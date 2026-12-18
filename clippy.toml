@@ -1,0 +1,15 @@
+# the platform's functions differ between systems and toolchains: `crate::fm::Portable` instead
+disallowed-methods = [
+    { path = "f64::sin", reason = "crate::fm::Portable::psin" },
+    { path = "f64::cos", reason = "crate::fm::Portable::pcos" },
+    { path = "f64::sin_cos", reason = "crate::fm::Portable::psin_cos" },
+    { path = "f64::asin", reason = "crate::fm::Portable::pasin" },
+    { path = "f64::acos", reason = "crate::fm::Portable::pacos" },
+    { path = "f64::atan2", reason = "crate::fm::Portable::patan2" },
+    { path = "f64::hypot", reason = "crate::fm::Portable::phypot" },
+    { path = "f64::exp", reason = "crate::fm::Portable::pexp" },
+    { path = "f64::ln", reason = "crate::fm::Portable::pln" },
+    { path = "f64::tan", reason = "libm" },
+    { path = "f64::atan", reason = "libm" },
+    { path = "f64::powf", reason = "libm" },
+]

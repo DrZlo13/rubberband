@@ -4,6 +4,7 @@
 //! nets KiCad pairs by name), and how a route keeps them: each net's length and vias, and the length of P running
 //! beside N at the pair's pitch.
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt};
 use crate::check::axis;
 use crate::geom::{dist, seg_dist, seg_seg_dist};
@@ -314,7 +315,7 @@ fn offset(o: &[Pt], d: f64) -> Vec<Pt> {
             }
         } else {
             // outer side: round the vertex
-            let (a0, a1) = (nv[1].atan2(nv[0]), nw[1].atan2(nw[0]));
+            let (a0, a1) = (nv[1].patan2(nv[0]), nw[1].patan2(nw[0]));
             let mut sw = a1 - a0;
             while sw > std::f64::consts::PI {
                 sw -= 2.0 * std::f64::consts::PI;
@@ -325,7 +326,7 @@ fn offset(o: &[Pt], d: f64) -> Vec<Pt> {
             let k = (sw.abs() / 0.2).ceil().max(1.0) as usize;
             for j in 0..=k {
                 let t = a0 + sw * j as f64 / k as f64;
-                out.push([b[0] + d * t.cos(), b[1] + d * t.sin()]);
+                out.push([b[0] + d * t.pcos(), b[1] + d * t.psin()]);
             }
         }
     }

@@ -7,6 +7,7 @@
 //! (courtyard on its side, pad clearances, board edge, area rules) and then scored. Candidates
 //! of one round are scored in parallel, each with its own mesh and router.
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt};
 use crate::geom::*;
 use crate::mesh::{self, Mesh, MeshOptions};
@@ -557,12 +558,12 @@ pub fn force_phase(
         let t0 = std::time::Instant::now();
         let Some((m, r)) = ev.route(&cur) else { break };
         let f = forces(&cur, &m, &r, pressure_weight);
-        let fmax = mov.iter().map(|&i| f[i][0].hypot(f[i][1])).fold(0.0, f64::max);
+        let fmax = mov.iter().map(|&i| f[i][0].phypot(f[i][1])).fold(0.0, f64::max);
         if fmax < 1e-9 {
             break;
         }
         let mut order = mov.clone();
-        order.sort_by(|&a, &c| f[c][0].hypot(f[c][1]).total_cmp(&f[a][0].hypot(f[a][1])));
+        order.sort_by(|&a, &c| f[c][0].phypot(f[c][1]).total_cmp(&f[a][0].phypot(f[a][1])));
         let mut grid = Vec::new();
         for k in [3usize, 8, 20, usize::MAX] {
             for s in [0.1, 0.25, 0.5, 1.0] {
@@ -577,7 +578,7 @@ pub fn force_phase(
                 let mut moved = 0;
                 for &i in &order[..k] {
                     let d = [f[i][0] / fmax * s, f[i][1] / fmax * s];
-                    if d[0].hypot(d[1]) < 0.02 {
+                    if d[0].phypot(d[1]) < 0.02 {
                         continue;
                     }
                     let pos0 = nb.footprints[i].pos;

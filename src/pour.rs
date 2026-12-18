@@ -26,6 +26,7 @@
 //! single-connection island does not count, a track (on any layer) from inside that outline into the pour
 //! does, as does a via there; the board's `min_spokes` is the need.
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt, Zone};
 use crate::geom::*;
 use crate::rules;
@@ -108,7 +109,7 @@ fn shrink(m: &MultiPolygon<f64>, d: f64) -> MultiPolygon<f64> {
 
 /// A clearance of `d` as KiCad cuts it (ERROR_OUTSIDE): arcs by chords outside them, with its extra margin.
 fn out(d: f64) -> f64 {
-    (d + EXTRA) / (ARC / 2.0).cos()
+    (d + EXTRA) / (ARC / 2.0).pcos()
 }
 
 fn disk(c: Pt, r: f64) -> MultiPolygon<f64> {
@@ -140,7 +141,7 @@ fn prune(m: &MultiPolygon<f64>, width: f64) -> MultiPolygon<f64> {
             .collect(),
     );
     // grown round by chords inside the arcs, KiCad's maximum error off them
-    let step = 2.0 * (1.0 - MAX_ERROR / half).max(-1.0).acos();
+    let step = 2.0 * (1.0 - MAX_ERROR / half).max(-1.0).pacos();
     shrunk.buffer_with_style(BufferStyle::new(half).line_join(LineJoin::Round(step)))
 }
 
@@ -154,7 +155,7 @@ fn union_all(ps: Vec<MultiPolygon<f64>>) -> MultiPolygon<f64> {
 
 /// KiCad's RotatePoint: by `deg` counterclockwise on screen (y down).
 fn rot(p: Pt, deg: f64) -> Pt {
-    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = deg.to_radians().psin_cos();
     [p[0] * c + p[1] * s, -p[0] * s + p[1] * c]
 }
 
@@ -324,7 +325,7 @@ impl Ctx<'_> {
             let (build, turn) = if circular { (0.0, p.spoke_angle) } else { (p.spoke_angle, 0.0) };
             for k in 0..4 {
                 let a = (build + 90.0 * k as f64).to_radians();
-                let (dx, dy) = (a.cos(), a.sin());
+                let (dx, dy) = (a.pcos(), a.psin());
                 let (end, side) = if dx.abs() < 1e-9 {
                     ([0.0, dy.signum() * hy], [w / 2.0, 0.0])
                 } else if dy.abs() < 1e-9 {

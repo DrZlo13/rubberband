@@ -7,6 +7,7 @@
 //! belongs to that pad: only the pad's own net may enter it. The mesh is immutable and shared
 //! between threads (`Arc<Mesh>`).
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt};
 use crate::geom::*;
 use crate::rules;
@@ -367,7 +368,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let bdist = |p: &Pad, q: Pt| {
         let dx = (p.bbox[0] - q[0]).max(q[0] - p.bbox[2]).max(0.0);
         let dy = (p.bbox[1] - q[1]).max(q[1] - p.bbox[3]).max(0.0);
-        dx.hypot(dy)
+        dx.phypot(dy)
     };
     let fits = |q: Pt| {
         b.on_board(q)
@@ -544,7 +545,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             while taken(&xy, c) && k < 16 {
                 let a = k as f64 * std::f64::consts::FRAC_PI_4;
                 let d = 0.05 * (1 + k / 8) as f64;
-                let q = [c[0] + d * a.cos(), c[1] + d * a.sin()];
+                let q = [c[0] + d * a.pcos(), c[1] + d * a.psin()];
                 if in_ring(q, ring) && ring_dist(q, ring) > 0.01 {
                     c = q;
                 }

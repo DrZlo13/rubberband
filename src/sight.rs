@@ -10,6 +10,7 @@
 //! step decides only how much is looked at, not what is seen: a cell is left out only when every line to it
 //! is blocked.
 
+use crate::fm::Portable;
 use crate::board::Pt;
 use crate::mesh::Mesh;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -37,13 +38,13 @@ pub struct Sight {
 fn span(p: Pt, pts: impl Iterator<Item = Pt> + Clone) -> Option<(f64, f64)> {
     let mut it = pts.clone();
     let first = it.next()?;
-    let a0 = (first[1] - p[1]).atan2(first[0] - p[0]);
+    let a0 = (first[1] - p[1]).patan2(first[0] - p[0]);
     let (mut lo, mut hi) = (0.0f64, 0.0f64);
     for q in pts {
         if (q[0] - p[0]).abs() < 1e-12 && (q[1] - p[1]).abs() < 1e-12 {
             return None;
         }
-        let mut d = (q[1] - p[1]).atan2(q[0] - p[0]) - a0;
+        let mut d = (q[1] - p[1]).patan2(q[0] - p[0]) - a0;
         while d > PI {
             d -= TAU;
         }
@@ -132,7 +133,7 @@ impl Sight {
 
     /// Length of the board's diagonal: longer than any line on it.
     pub fn diagonal(&self) -> f64 {
-        (self.bbox[2] - self.bbox[0]).hypot(self.bbox[3] - self.bbox[1])
+        (self.bbox[2] - self.bbox[0]).phypot(self.bbox[3] - self.bbox[1])
     }
 
     /// Calls `f` with every cell of layer l seen from p. Pads in `own` (the copper p is on) hide nothing.

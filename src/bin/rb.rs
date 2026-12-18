@@ -8,6 +8,7 @@
 //!   outdir/placement.json — new positions of moved parts (for kicad/apply_placement.py),
 //!   outdir/board.json — board with the new placement, outdir/route.json — its rough routing.
 
+use rubberband::fm::Portable;
 use rubberband::{board::Board, mesh, place, report, router, theory};
 use serde_json::json;
 use std::sync::Arc;
@@ -384,7 +385,7 @@ fn debug_paths(r: &router::Router) {
         let Some(net) = m.net_id(n) else { continue };
         for st in r.paths[net].iter().flatten() {
             let p = r.pos(st);
-            if (p[0] - q[0]).hypot(p[1] - q[1]) < 0.3 {
+            if (p[0] - q[0]).phypot(p[1] - q[1]) < 0.3 {
                 match *st {
                     router::S::E { l, e, key, t } => eprintln!("{n} l{l} E e{e} {:?} key {:.12} t{t} at {p:.4?}", m.edges[e as usize], f64::from_bits(key)),
                     router::S::V { l, v, .. } => eprintln!("{n} l{l} V v{v} at {p:.4?}"),

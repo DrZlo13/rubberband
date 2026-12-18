@@ -15,6 +15,7 @@
 //! Router state is cheap to clone (the mesh is shared, `Arc`), so placement variants can be
 //! evaluated in parallel.
 
+use crate::fm::Portable;
 use crate::board::{Board, Pt};
 use crate::geom::*;
 use crate::mesh::{Kind, Mesh};
@@ -699,7 +700,7 @@ impl Router {
     fn wrapped_by_other(&self, v: usize, net: usize) -> bool {
         let m = &self.m;
         let c = m.xy[v];
-        let ang = |p: Pt| (p[1] - c[1]).atan2(p[0] - c[0]);
+        let ang = |p: Pt| (p[1] - c[1]).patan2(p[0] - c[0]);
         let mut nets: Vec<u32> = Vec::new();
         for &t in &m.vert_tris[v] {
             for &e in &m.tri_edges[t] {
@@ -2808,7 +2809,7 @@ impl Router {
                     // back and forth gains nothing
                     let (a, c, b) = (bp(bends[bi - 1]), bp(bends[bi]), bp(bends[bi + 1]));
                     let (u, v) = ([c[0] - a[0], c[1] - a[1]], [b[0] - c[0], b[1] - c[1]]);
-                    if (u[0] * v[1] - u[1] * v[0]).abs() <= 1e-9 * u[0].hypot(u[1]) * v[0].hypot(v[1]) {
+                    if (u[0] * v[1] - u[1] * v[0]).abs() <= 1e-9 * u[0].phypot(u[1]) * v[0].phypot(v[1]) {
                         continue;
                     }
                     // fan of w around this edge: adjacent edge states with an end at w
