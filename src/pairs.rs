@@ -191,8 +191,8 @@ impl<'a> ByLength<'a> {
 }
 
 /// Track `t` relaid along `o` at `pitch` on its side: from its start along its own way as far as it must,
-/// across at 45 degrees onto the offset line, along that, across at 45 degrees back onto its own way and along
-/// it to its end; with the length run along. None where no crossing keeps from the partner as far as `apart`
+/// across at 45 degrees onto the offset line, along that as far as it is clear, across at 45 degrees back onto
+/// its own way, onto the line again past what stood in the way, and so on to its end; with the length run along. None where no crossing keeps from the partner as far as `apart`
 /// asks (its tracks at the pitch, its pads and vias at their clearance).
 fn along(t: &[Pt], o: &[Pt], pitch: f64, apart: &dyn Fn(Pt, Pt) -> bool) -> Option<(Vec<Pt>, f64)> {
     if o.len() < 2 || t.len() < 2 || dist(t[0], *t.last().unwrap()) < 1e-9 {
@@ -204,7 +204,7 @@ fn along(t: &[Pt], o: &[Pt], pitch: f64, apart: &dyn Fn(Pt, Pt) -> bool) -> Opti
     let side = cross(o[k], o[k + 1], mid).signum();
     let q = offset(o, pitch * side);
     let (q, t) = (ByLength::new(&q), ByLength::new(t));
-    let (qt, tt) = (q.total(), t.total());
+    let qt = q.total();
     // within 45 degrees of q's way, from e onto p (fwd) or from p onto e
     let fan = |e: Pt, p: Pt, dir: Pt, fwd: bool| {
         let v = if fwd { [p[0] - e[0], p[1] - e[1]] } else { [e[0] - p[0], e[1] - p[1]] };
@@ -213,46 +213,64 @@ fn along(t: &[Pt], o: &[Pt], pitch: f64, apart: &dyn Fn(Pt, Pt) -> bool) -> Opti
     };
     const STEP: f64 = 0.02;
     const OWN: f64 = 0.05;
+    // the longest crossing between t's way and q, mm
+    const JOG: f64 = 3.0;
     let grid = |total: f64, step: f64| (0..=(total / step).ceil() as usize).map(move |i| (i as f64 * step).min(total));
     // q is followed from where its next step keeps apart
     let on = |u: f64, fwd: bool| {
         let v = if fwd { (u + STEP).min(qt) } else { (u - STEP).max(0.0) };
         apart(q.at(u).0, q.at(v).0)
     };
-    // the first crossing from t's way onto q: (along t, along q)
-    let into = grid(tt, OWN).find_map(|v| {
-        let e = t.at(v).0;
-        grid(qt, STEP).find(|&u| {
+    // one stretch along q, from q's length `from` on: crossing onto it from t's way (along t, along q), off it
+    // back onto t's way, and where q stops being clear
+    let stretch = |t: &ByLength, from: f64| -> Option<((f64, f64), (f64, f64), f64)> {
+        let tt = t.total();
+        // the shortest crossing (up to JOG) between q at u and t's way past `after` (or before, `fwd` false)
+        let jog = |u: f64, after: f64, fwd: bool| -> Option<f64> {
             let (p, d) = q.at(u);
-            fan(e, p, d, true) && apart(e, p) && on(u, true)
-        }).map(|u| (v, u))
-    })?;
-    let out = grid(tt, OWN).collect::<Vec<_>>().into_iter().rev().find_map(|v| {
-        let e = t.at(v).0;
-        grid(qt, STEP).collect::<Vec<_>>().into_iter().rev().find(|&u| {
-            let (p, d) = q.at(u);
-            fan(e, p, d, false) && apart(p, e) && on(u, false)
-        }).map(|u| (v, u))
-    })?;
-    if out.1 <= into.1 || out.0 <= into.0 {
-        return None;
-    }
-    let mut pts = vec![t.pts[0]];
-    pts.extend(t.between(0.0, into.0));
-    pts.push(t.at(into.0).0);
-    let q0 = pts.len();
-    pts.push(q.at(into.1).0);
-    pts.extend(q.between(into.1, out.1));
-    pts.push(q.at(out.1).0);
-    let q1 = pts.len();
-    pts.push(t.at(out.0).0);
-    pts.extend(t.between(out.0, tt));
-    pts.push(*t.pts.last().unwrap());
-    if !pts[q0..q1].windows(2).all(|w| apart(w[0], w[1])) {
-        return None;
+            grid(tt, OWN)
+                .filter(|&v| v > after)
+                .map(|v| (v, t.at(v).0))
+                .filter(|&(_, e)| dist(e, p) <= JOG)
+                .filter(|&(_, e)| if fwd { fan(e, p, d, true) && apart(e, p) } else { fan(e, p, d, false) && apart(p, e) })
+                .min_by(|x, y| dist(x.1, p).total_cmp(&dist(y.1, p)))
+                .map(|x| x.0)
+        };
+        let into = grid(qt, STEP).filter(|&u| u >= from && on(u, true)).find_map(|u| jog(u, -1.0, true).map(|v| (v, u)))?;
+        // q is clear from there up to the first step that is not (a via of another net standing between
+        // the two, say): off it before that
+        let block = grid(qt, STEP).filter(|&u| u >= into.1).find(|&u| !on(u, true)).unwrap_or(qt);
+        let out = grid(qt, STEP)
+            .filter(|&u| u > into.1 && u <= block && on(u, false))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .find_map(|u| jog(u, into.0, false).map(|v| (v, u)))?;
+        Some((into, out, block))
+    };
+    // stretch after stretch, t's own way between them and past the last
+    let (mut pts, mut cur, mut from, mut run) = (Vec::new(), t.pts.to_vec(), 0.0, 0.0);
+    loop {
+        let tb = ByLength::new(&cur);
+        let Some((into, out, block)) = stretch(&tb, from) else {
+            pts.extend(cur);
+            break;
+        };
+        pts.push(cur[0]);
+        pts.extend(tb.between(0.0, into.0));
+        pts.push(tb.at(into.0).0);
+        pts.push(q.at(into.1).0);
+        pts.extend(q.between(into.1, out.1));
+        pts.push(q.at(out.1).0);
+        run += out.1 - into.1;
+        let mut rest = vec![tb.at(out.0).0];
+        rest.extend(tb.between(out.0, tb.total()));
+        rest.push(*cur.last().unwrap());
+        cur = rest;
+        from = block + STEP;
     }
     pts.dedup_by(|x, y| dist(*x, *y) < 1e-6);
-    Some((pts, out.1 - into.1))
+    (run > 0.0).then_some((pts, run))
 }
 
 fn cross(o: Pt, a: Pt, b: Pt) -> f64 {

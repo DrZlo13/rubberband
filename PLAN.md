@@ -128,10 +128,12 @@ router on the GPU. The features that shape the core come first (they decide its 
    to the board's rules on export and written next to the routed copy, so KiCad's DRC checks the same
    rules. Pairs are routed as two wires, the second kept beside the first at the pair's gap (a step off it
    costs more); once built, one track of each pair's neighbouring pair of tracks on a layer is laid along the
-   other at the pitch, fanning out at 45 degrees to its own ends (`pairs::couple`; put back where the copper
-   check finds it nearer than its clearance; the relaid way is checked against all copper as built, `check::Layout`, as a foreign via may stand between the two); coupled length is reported (cm5-minima 43 -> 67 %, argos-demo 4 -> 16 %,
-   dual-ipex 50 -> 72 %, ftdi 9 -> 44 %). Next: polarity swaps, pair nets with a third pad (ESD), the
-   pair's vias placed for coupling. Length and skew (`(constraint length
+   other at the pitch (`pairs::couple`): stretch by stretch, crossing over from its own way by the shortest
+   45-degree jog and back before whatever stands between the two (a foreign via), checked against all copper
+   as built (`check::Layout`); put back where two relaid tracks come too near. Coupled length is reported:
+   cm5-minima 43 -> 73 % (the original 90 %), dual-ipex 50 -> 77 %, ftdi 9 -> 47 %, argos-demo 1 -> 23 %.
+   Left: USB-C's crossed pins (the pair must swap sides through vias), the pair's vias placed for coupling,
+   a foreign wire or via the router lays between the two. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
