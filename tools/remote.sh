@@ -6,7 +6,7 @@
 # (tools/remote_run.ps1), fetches the routes and checks them here (tools/clearance.py; a single run also
 # with KiCad's DRC, kicad/drc_route.sh, on the boards whose .kicad_pcb is here: only what the original
 # board does not have counts).
-#   REMOTE=user@host TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' JOBS=16 PRIO=BelowNormal tools/remote.sh [board.json ...]
+#   REMOTE=user@host RDIR=rbr TAG=prefix ENVS='RB_X=1 RB_Y=2' VARIANTS='--a 1;--b 2' JOBS=16 PRIO=BelowNormal tools/remote.sh [board.json ...]
 # Default boards: Cypress s1–s10 (s10 at clearance 0.19), every bundled test_data board, the fetched
 # extended boards of tools/extended_boards.txt, and local boards from out/quick_local.txt and
 # out/full_local.txt. Boards must be exported already (tools/cy_all.sh, tools/bench.sh), extended ones
@@ -14,7 +14,8 @@
 cd "$(dirname "$0")/.."
 set -e
 REMOTE=${REMOTE:?set REMOTE=user@host}
-DIR='$env:USERPROFILE\rbr'
+RDIR=${RDIR:-rbr}
+DIR="\$env:USERPROFILE\\$RDIR"
 SSH="ssh -o BatchMode=yes -o LogLevel=ERROR $REMOTE"
 if [ $# -gt 0 ]; then
   boards="$*"
@@ -46,7 +47,7 @@ git ls-files -z | tar --null -T - -czf "$tmp/src.tgz"
 mkdir "$tmp/boards"; for b in $boards; do cp "$b" "$tmp/boards/"; done
 tar -C "$tmp" -czf "$tmp/boards.tgz" boards
 $SSH "if (Test-Path $DIR) { Remove-Item -Recurse -Force $DIR\\src, $DIR\\boards, $DIR\\out -ErrorAction SilentlyContinue }; New-Item -ItemType Directory -Force $DIR | Out-Null" > /dev/null
-scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:rbr/"
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/src.tgz" "$tmp/boards.tgz" "$REMOTE:$RDIR/"
 echo "building on $REMOTE"
 $SSH "cd $DIR; New-Item -ItemType Directory -Force src, out | Out-Null; tar -xzf src.tgz -C src; tar -xzf boards.tgz; cd src; \$env:RB_VERSION = '$(git rev-parse --short HEAD)$(git status --porcelain --untracked-files=no | grep -q . && echo +)'; \$env:CARGO_TARGET_DIR = '..\\target'; & \$env:USERPROFILE\\.cargo\\bin\\cargo.exe build --release -q 2>&1 | Select-Object -Last 5" | tee "$tmp/build.txt"
 # a failed build leaves no binary to route with: stop here
@@ -63,7 +64,7 @@ nv=${#vars[@]}
 for i in "${!vars[@]}"; do
   for b in $boards; do printf '%s\t%s\t%s\n' "$i" "$(basename "$b")" "${vars[$i]}"; done
 done > "$tmp/jobs.txt"
-scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/jobs.txt" "$REMOTE:rbr/"
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/jobs.txt" "$REMOTE:$RDIR/"
 # the machine is shared: its load before routing says whether the times mean anything
 echo "remote load before routing: $($SSH '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average' | tr -d '\r')%"
 echo "routing $(echo $boards | wc -w | tr -d ' ') boards${ENVS:+ with $ENVS}${VARIANTS:+ in $nv variants}"
@@ -71,7 +72,7 @@ start=$(date +%s)
 $SSH "cd $DIR; $penv& powershell -NoProfile -ExecutionPolicy Bypass -File src\\tools\\remote_run.ps1 -Jobs ${JOBS:-0} -Prio ${PRIO:-BelowNormal}; tar -czf out.tgz out"
 echo "routed in $(( $(date +%s) - start )) s"
 mkdir -p out/remote; rm -f out/remote/${TAG}*
-scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:rbr/out.tgz" "$tmp/"
+scp -q -o BatchMode=yes -o LogLevel=ERROR "$REMOTE:$RDIR/out.tgz" "$tmp/"
 tar -xzf "$tmp/out.tgz" -C "$tmp"
 # one variant: out/remote/<TAG><board>; several: out/remote/<TAG>s<i>_<board>
 pre() { if [ "$nv" -gt 1 ]; then echo "${TAG}s$1_"; else echo "$TAG"; fi; }
