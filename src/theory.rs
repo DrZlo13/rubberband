@@ -51,19 +51,40 @@ fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-/// Where segment c-d crosses segment a-b: the parameter along a-b. An end of c-d on the line of a-b
-/// counts as being on its left (symbolic perturbation), so a polyline passing through a vertex crosses
-/// once, and one touching a-b from the left and turning back zero times (from the right, twice).
+/// A point in whole nanometres, where the crossing test is exact: a point on a line is on it, not a rounding
+/// error away to either side (a band wrapping the vertex a cut starts from passes through it).
+type Nm = [i64; 2];
+
+fn nm(p: Pt) -> Nm {
+    [(p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64]
+}
+
+/// A point this close to a line is on it, nm: the step of `nm`, the most a point computed on the line (the
+/// closest point of a feature on a band) is off it once rounded.
+const ON: i128 = 1;
+
+fn orient_nm(a: Nm, b: Nm, c: Nm) -> i128 {
+    (b[0] - a[0]) as i128 * (c[1] - a[1]) as i128 - (b[1] - a[1]) as i128 * (c[0] - a[0]) as i128
+}
+
+/// Whether segment c-d crosses segment a-b: then the sides (orientations) of a and b to c-d, the crossing
+/// at a where the first is 0, at b where the second is. An end of c-d on the line of a-b counts as being on
+/// its left (symbolic perturbation), so a polyline passing through a vertex crosses once, and one touching
+/// a-b from the left and turning back zero times (from the right, twice).
+fn crossing(a: Nm, b: Nm, c: Nm, d: Nm) -> Option<(i128, i128)> {
+    if (orient_nm(a, b, c) >= 0) == (orient_nm(a, b, d) >= 0) {
+        return None;
+    }
+    let (oa, ob) = (orient_nm(c, d, a), orient_nm(c, d, b));
+    if (oa >= 0) == (ob >= 0) {
+        return None;
+    }
+    Some((oa, ob))
+}
+
+/// Where segment c-d crosses segment a-b (`crossing`): the parameter along a-b.
 fn cross_t(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<f64> {
-    let (oc, od) = (orient(a, b, c), orient(a, b, d));
-    if (oc >= 0.0) == (od >= 0.0) {
-        return None;
-    }
-    let (oa, ob) = (orient(c, d, a), orient(c, d, b));
-    if (oa >= 0.0) == (ob >= 0.0) {
-        return None;
-    }
-    Some(oa / (oa - ob))
+    crossing(nm(a), nm(b), nm(c), nm(d)).map(|(oa, ob)| oa as f64 / (oa - ob) as f64)
 }
 
 /// Proper crossing of segments a-b and c-d away from their ends.
@@ -564,6 +585,7 @@ impl Sketch {
         let len = dist(a, b);
         // a segment in several cells of the cut is met in each: its crossing once (the same one every time)
         let mut out: Vec<(f64, u32, u32)> = Vec::new();
+        let (an, bn) = (nm(a), nm(b));
         cells(a, b, |c| {
             for &(bi, k) in self.grid[l].get(c) {
                 if skip == Some((bi as usize, k)) {
@@ -571,10 +593,12 @@ impl Sketch {
                 }
                 let pl = &self.bands[bi as usize].clip;
                 let (c, d) = (pl[k as usize], pl[k as usize + 1]);
-                if let Some(t) = cross_t(a, b, c, d) {
-                    let s = t * len;
-                    if s > 1e-7 && s < len - 1e-7 {
-                        out.push((s, bi, k));
+                let (cn, dn) = (nm(c), nm(d));
+                if let Some((oa, ob)) = crossing(an, bn, cn, dn) {
+                    let cd2 = (dn[0] - cn[0]) as i128 * (dn[0] - cn[0]) as i128 + (dn[1] - cn[1]) as i128 * (dn[1] - cn[1]) as i128;
+                    // a or b within a nanometre of the segment's line is on it (`ON`): the crossing is at that end
+                    if oa * oa > ON * ON * cd2 && ob * ob > ON * ON * cd2 {
+                        out.push((oa as f64 / (oa - ob) as f64 * len, bi, k));
                     }
                 }
             }
@@ -1325,7 +1349,7 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 /// on to the end inside): that is the wire's copper. `skip`: a wire's segment not counted (its end at c).
 fn half_cut(sk: &Sketch, r: &Router, l: usize, c: Pt, p: Pt, skip: Option<(usize, u32)>, pads: &[usize]) -> Option<Vec<u32>> {
     let len = dist(c, p);
-    let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().filter(|x| x.0 < len - 1e-9).map(|x| (x.0, x.1 as u32)).collect();
+    let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().map(|x| (x.0, x.1 as u32)).collect();
     for pad in sk.pads_across(r, l, c, p, pads)? {
         let mut held = false;
         for (ti, t) in sk.terms.iter().enumerate().filter(|(_, t)| t.l == l && matches!(r.m.kind[t.v], Kind::Pad | Kind::Center) && r.m.groups[r.m.group_on(t.v, l)].contains(&pad)) {
