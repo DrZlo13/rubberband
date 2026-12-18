@@ -7,10 +7,11 @@
 param([int]$Jobs = 0, [string]$Prio = 'BelowNormal')
 $cpus = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
 if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]($cpus / 2)) }
-# each router's thread pool four times its share of the processors: a pool of all of them in every one of $Jobs
+# each router's thread pool twice its share of the processors: a pool of all of them in every one of $Jobs
 # routers leaves hundreds of threads spinning for a few processors (the full set at 32 jobs 46 min, the machine
-# unusable), one thread each leaves the last big board alone on one (97 min), four each 28 min
-if (-not $env:RAYON_NUM_THREADS) { $env:RAYON_NUM_THREADS = [Math]::Min($cpus, [Math]::Max(1, [Math]::Floor(4 * $cpus / $Jobs))) }
+# unusable), one thread each leaves the last big board alone on one (97 min), four each (16 jobs) 28 min,
+# eight each 33 min
+if (-not $env:RAYON_NUM_THREADS) { $env:RAYON_NUM_THREADS = [Math]::Min($cpus, [Math]::Max(1, [Math]::Floor(2 * $cpus / $Jobs))) }
 $queue = Get-Content jobs.txt | Where-Object { $_ } | ForEach-Object {
     $f = $_ -split "`t"
     [pscustomobject]@{ V = $f[0]; Board = $f[1]; Args = if ($f.Count -gt 2 -and $f[2]) { @($f[2] -split ' ' | Where-Object { $_ }) } else { @() }; Size = (Get-Item ("boards\" + $f[1])).Length }
