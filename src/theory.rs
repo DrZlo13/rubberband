@@ -82,6 +82,17 @@ fn crossing(a: Nm, b: Nm, c: Nm, d: Nm) -> Option<(i128, i128)> {
     Some((oa, ob))
 }
 
+/// Room in half-nanometres: widths and clearances are whole nanometres (KiCad's), so their halves are exact, and a
+/// cut's need is a sum of whole numbers, the same in any order and on any processor.
+type Hn = i64;
+
+fn hn(x: f64) -> Hn {
+    (x * 2e6).round() as Hn
+}
+
+/// A cut is unsafe where its content needs more than this beyond its length, half-nanometres.
+const SHORT: Hn = 2;
+
 /// Where segment c-d crosses segment a-b (`crossing`): the parameter along a-b.
 fn cross_t(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<f64> {
     crossing(nm(a), nm(b), nm(c), nm(d)).map(|(oa, ob)| oa as f64 / (oa - ob) as f64)
@@ -584,7 +595,8 @@ impl Sketch {
     fn crossings(&self, l: usize, a: Pt, b: Pt, skip: Option<(usize, u32)>) -> Vec<(f64, usize)> {
         let len = dist(a, b);
         // a segment in several cells of the cut is met in each: its crossing once (the same one every time)
-        let mut out: Vec<(f64, u32, u32)> = Vec::new();
+        // (|oa|, |oa| + |ob|, band, segment): the crossing at the fraction |oa| / (|oa| + |ob|) of the way from a
+        let mut out: Vec<(i128, i128, u32, u32)> = Vec::new();
         let (an, bn) = (nm(a), nm(b));
         cells(a, b, |c| {
             for &(bi, k) in self.grid[l].get(c) {
@@ -598,14 +610,15 @@ impl Sketch {
                     let cd2 = (dn[0] - cn[0]) as i128 * (dn[0] - cn[0]) as i128 + (dn[1] - cn[1]) as i128 * (dn[1] - cn[1]) as i128;
                     // a or b within a nanometre of the segment's line is on it (`ON`): the crossing is at that end
                     if oa * oa > ON * ON * cd2 && ob * ob > ON * ON * cd2 {
-                        out.push((oa as f64 / (oa - ob) as f64 * len, bi, k));
+                        out.push((oa.abs(), oa.abs() + ob.abs(), bi, k));
                     }
                 }
             }
         });
-        out.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
-        out.dedup_by_key(|x| (x.1, x.2));
-        out.into_iter().map(|(s, bi, _)| (s, bi as usize)).collect()
+        // in exact order along the cut: bands through one point (wrapping one vertex) by number, not by rounding
+        out.sort_by(|x, y| (x.0 * y.1).cmp(&(y.0 * x.1)).then((x.2, x.3).cmp(&(y.2, y.3))));
+        out.dedup_by_key(|x| (x.2, x.3));
+        out.into_iter().map(|(p, q, bi, _)| (p as f64 / q as f64 * len, bi as usize)).collect()
     }
 
     /// Proper crossings between clipped bands of different wires: (layer, point, band, band).
@@ -698,9 +711,12 @@ pub struct BadCut {
     pub pv: usize,
     pub p: Pt,
     pub q: Pt,
-    /// room the content needs, mm (strict / with additions); the cut's length is `dist(p, q)`
+    /// room the content needs beyond the cut's length `dist(p, q)`, mm (strict / with additions), and whether
+    /// that is more than `SHORT` (the cut is unsafe)
     pub need: f64,
     pub need_add: f64,
+    pub short: bool,
+    pub short_add: bool,
     pub nets: Vec<usize>,
 }
 
@@ -763,12 +779,12 @@ impl End {
     }
 
     /// Room from the end to the copper edge of a wire of net n next to it.
-    fn clr(self, r: &Router, sk: &Sketch, l: usize, n: usize) -> f64 {
+    fn clr(self, r: &Router, sk: &Sketch, l: usize, n: usize) -> Hn {
         match self {
-            End::V(v) => r.clr_for(v, l, n),
+            End::V(v) => hn(r.clr_for(v, l, n)),
             End::T(t) => {
                 let t = &sk.terms[t];
-                t.w / 2.0 + if t.net == n { 0.0 } else { r.cw(l, t.net, n) }
+                hn(t.w / 2.0) + if t.net == n { 0 } else { hn(r.cw(l, t.net, n)) }
             }
         }
     }
@@ -776,18 +792,18 @@ impl End {
 
 /// Room needed between the copper of the two ends of a cut with nothing across it: none between two
 /// features (the board's own spacing), else the terminal's half width and the clearance to the other end.
-fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> f64 {
+fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> Hn {
     match (a, b) {
-        (End::V(_), End::V(_)) => 0.0,
+        (End::V(_), End::V(_)) => 0,
         (End::V(v), End::T(t)) | (End::T(t), End::V(v)) => {
             let t = &sk.terms[t];
             // the feature's clearance without its arc sag: the wire's side faces a flat side of the pad
             let sag = r.m.vsag[v];
-            if r.vnet(v, l) == Some(t.net) { 0.0 } else { t.w / 2.0 + r.clr_for(v, l, t.net) - sag }
+            if r.vnet(v, l) == Some(t.net) { 0 } else { hn(t.w / 2.0) + hn(r.clr_for(v, l, t.net)) - hn(sag) }
         }
         (End::T(x), End::T(y)) => {
             let (x, y) = (&sk.terms[x], &sk.terms[y]);
-            if x.net == y.net { 0.0 } else { x.w / 2.0 + r.cw(l, x.net, y.net) + y.w / 2.0 }
+            if x.net == y.net { 0 } else { hn(x.w / 2.0) + hn(r.cw(l, x.net, y.net)) + hn(y.w / 2.0) }
         }
     }
 }
@@ -796,7 +812,7 @@ fn need_empty(r: &Router, sk: &Sketch, l: usize, a: End, b: End) -> f64 {
 /// neighbour, widths, spacings between neighbours, a band EPS per wire. With the additions, neck-down as the
 /// construction lays it: a wire's zone from each end holds the wires between it and that end at their width
 /// there, and the wire narrows itself where either end allows; the cut needs the most of these over its wires.
-fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: bool) -> f64 {
+fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: bool) -> Hn {
     let mut list: Vec<usize> = nets.to_vec();
     let (va, vb) = (a.vertex(sk), b.vertex(sk));
     if add {
@@ -809,30 +825,30 @@ fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: 
         }
     }
     let (Some(&first), Some(&last)) = (list.first(), list.last()) else { return need_empty(r, sk, l, a, b) };
-    let mut s = a.clr(r, sk, l, first) + b.clr(r, sk, l, last) + list.len() as f64 * EPS;
+    let mut s = a.clr(r, sk, l, first) + b.clr(r, sk, l, last) + list.len() as Hn * hn(EPS);
     for (k, &n) in list.iter().enumerate() {
         if k > 0 {
-            s += r.cw(l, list[k - 1], n);
+            s += hn(r.cw(l, list[k - 1], n));
         }
         if !add {
-            s += r.width[n];
+            s += hn(r.width[n]);
         }
     }
     if !add {
         return s;
     }
     // wire i laid between its zones from a and from b
-    let (wa, wb): (Vec<f64>, Vec<f64>) = list.iter().map(|&n| (r.w_at(n, va), r.w_at(n, vb))).unzip();
+    let (wa, wb): (Vec<Hn>, Vec<Hn>) = list.iter().map(|&n| (hn(r.w_at(n, va)), hn(r.w_at(n, vb)))).unzip();
     if wa == wb {
         // no wire narrower at one end: every wire's sum is the same
-        return s + wa.iter().sum::<f64>();
+        return s + wa.iter().sum::<Hn>();
     }
     let w = |k: usize, i: usize| match k.cmp(&i) {
         std::cmp::Ordering::Less => wa[k],
         std::cmp::Ordering::Greater => wb[k],
         std::cmp::Ordering::Equal => wa[k].min(wb[k]),
     };
-    (0..list.len()).map(|i| s + (0..list.len()).map(|k| w(k, i)).sum::<f64>()).fold(f64::NEG_INFINITY, f64::max)
+    (0..list.len()).map(|i| s + (0..list.len()).map(|k| w(k, i)).sum::<Hn>()).max().unwrap()
 }
 
 /// Closest point of feature `f` (represented by its vertex `rep`) to p on layer l.
@@ -960,8 +976,8 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     };
     // one cut from a to b: its content, the room it needs, a bad cut if that is more than its length
     let cut = |l: usize, pa: Pt, a: End, q: Pt, b: End, skip_pads: &[usize], skip_bands: &[usize], tested: &mut usize, bad: &mut Vec<BadCut>| {
-        let len = dist(pa, q);
-        if len < 1e-9 {
+        let (an, qn) = (nm(pa), nm(q));
+        if an == qn {
             return;
         }
         let nets: Vec<usize> = sk.crossings(l, pa, q, None).into_iter().filter(|x| !skip_bands.contains(&x.1)).map(|x| sk.bands[x.1].net).collect();
@@ -970,14 +986,19 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         }
         *tested += 1;
         let (ns, na) = (need(r, sk, l, a, b, &nets, false), need(r, sk, l, a, b, &nets, true));
+        // the cut's length squared, half-nanometres
+        let len2 = 4 * ((qn[0] - an[0]) as i128).pow(2) + 4 * ((qn[1] - an[1]) as i128).pow(2);
+        let short = |n: Hn| n > SHORT && ((n - SHORT) as i128).pow(2) > len2;
+        let (short, short_add) = (short(ns), short(na));
         // whether the cut runs through free space matters only for one over its room (the dearer test)
-        if (ns > len + 1e-6 || na > len + 1e-6) && !sk.blocked(r, l, pa, q, skip_pads) {
+        if (short || short_add) && !sk.blocked(r, l, pa, q, skip_pads) {
             let nets = if nets.is_empty() {
                 [a, b].iter().filter_map(|e| if let End::T(t) = e { Some(sk.terms[*t].net) } else { None }).collect()
             } else {
                 nets
             };
-            bad.push(BadCut { l, pv: a.vertex(sk), p: pa, q, need: ns - len, need_add: na - len, nets });
+            let len = dist(pa, q);
+            bad.push(BadCut { l, pv: a.vertex(sk), p: pa, q, need: ns as f64 / 2e6 - len, need_add: na as f64 / 2e6 - len, short, short_add, nets });
         }
     };
     // from every obstacle vertex: to the closest point of every other feature, and to the end of every
@@ -1054,11 +1075,11 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     for (t, b) in per {
         rep.tested += t;
         for c in b {
-            if c.need > 1e-6 {
+            if c.short {
                 rep.bad += 1;
                 rep.worst = rep.worst.max(c.need);
             }
-            if c.need_add > 1e-6 {
+            if c.short_add {
                 rep.bad_add += 1;
                 rep.worst_add = rep.worst_add.max(c.need_add);
             }

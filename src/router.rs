@@ -2257,7 +2257,7 @@ impl Router {
             let sk = crate::theory::Sketch::new(self);
             let rep = crate::theory::check(self, &sk);
             let mut cnt: HashMap<usize, usize> = HashMap::default();
-            for cut in rep.cuts.iter().filter(|c| c.need_add > 1e-6) {
+            for cut in rep.cuts.iter().filter(|c| c.short_add) {
                 let mut ns = cut.nets.clone();
                 ns.sort_unstable();
                 ns.dedup();
@@ -2288,7 +2288,7 @@ impl Router {
         for round in 0..=rounds {
             let sk = crate::theory::Sketch::new(self);
             let rep = crate::theory::check(self, &sk);
-            let bad: Vec<&crate::theory::BadCut> = rep.cuts.iter().filter(|c| c.need_add > 1e-6).collect();
+            let bad: Vec<&crate::theory::BadCut> = rep.cuts.iter().filter(|c| c.short_add).collect();
             let c = self.conflicts();
             let score = (failed.len(), c.tris.len(), c.edges.len() + c.cuts.len(), bad.len());
             log(&format!("oracle round {round}: unsafe cuts {} (worst {:.3}), crossings {}, overflow+cuts {}, failed {}", bad.len(), rep.worst_add, score.1, score.2, score.0));
@@ -2439,7 +2439,7 @@ impl Router {
     /// first, the wires in it lifted and routed again after it; kept when nothing fails, no conflict or unsafe
     /// cut is added, and the copper of them all (a via at `via_worth`) falls.
     fn undo_detours(&mut self, failed: &HashSet<usize>, log: &mut dyn FnMut(&str)) {
-        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.need_add > 1e-6).count();
+        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.short_add).count();
         let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
         // each net alone on the empty board: its length and the triangles of its way
         let mut f = self.clone();
@@ -2505,7 +2505,7 @@ impl Router {
     /// two, is under the negotiation's price already and drops none; a via all but barred trades layer
     /// changes for crossings: the prices step up instead.)
     fn tidy_vias(&mut self, failed: &HashSet<usize>, log: &mut dyn FnMut(&str)) {
-        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.need_add > 1e-6).count();
+        let unsafe_cuts = |r: &Router| crate::theory::check(r, &crate::theory::Sketch::new(r)).cuts.iter().filter(|c| c.short_add).count();
         let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
         let mut c0 = score(&self.conflicts());
         let mut u0 = unsafe_cuts(self);
