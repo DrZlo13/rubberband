@@ -1451,6 +1451,8 @@ impl Finished {
         let check_s = t.elapsed().as_secs_f64();
         let t = std::time::Instant::now();
         let (mut tracks, stats) = inflate_core(r, &sk);
+        let pairs = crate::pairs::pairs(b);
+        let undo = crate::pairs::couple(r, &pairs, &mut tracks);
         let mut starved = starved(r, b, &tracks);
         // a pad short of spokes where a spoke lands (not into an island): the net's track along it, from the
         // pad's centre into the pour, as a designer lays one (KiCad counts a track from the pad into the pour
@@ -1466,6 +1468,28 @@ impl Finished {
         let base = tracks.len();
         tracks.extend(stubs);
         let mut places = crate::check::copper(r, &tracks);
+        // a pair's track laid along its partner that comes nearer other copper than its clearance (a pad or a
+        // via the channel's side leaves, a fan-out cutting a corner) keeps its taut way
+        let widest = r.via_d.iter().chain(tracks.iter().map(|t| &t.width)).fold(0.0f64, |a, &b| a.max(b));
+        let near = |pl: &crate::check::Place, t: &Track| pl.l == t.layer && pl.nets.contains(&Some(t.net)) && {
+            let ax = crate::check::axis(t);
+            // the place is on the other item's axis where that is a track or a via
+            let reach = t.width / 2.0 + pl.need + widest / 2.0;
+            ax.windows(2).any(|w| crate::geometry::seg_dist(pl.p, w[0], w[1]) <= reach + 1e-6)
+        };
+        // (one place per pair of nets on a layer: again until none comes back)
+        let mut undo = undo;
+        loop {
+            let (back, keep): (Vec<(usize, Track)>, Vec<(usize, Track)>) = undo.into_iter().partition(|(k, _)| places.iter().any(|pl| near(pl, &tracks[*k])));
+            undo = keep;
+            if back.is_empty() {
+                break;
+            }
+            for (k, t) in back {
+                tracks[k] = t;
+            }
+            places = crate::check::copper(r, &tracks);
+        }
         if tracks.len() > base {
             // one that comes nearer other copper than its clearance (where the pour's clearance trims the spoke)
             // stays out
@@ -1482,7 +1506,7 @@ impl Finished {
         let pairs = {
             let tr: Vec<(&str, usize, Vec<Pt>)> = tracks.iter().map(|t| (m.net_names[t.net].as_str(), t.layer, crate::check::axis(t))).collect();
             let vs: Vec<(&str, Pt)> = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v]))).collect();
-            crate::pairs::kept(&crate::pairs::pairs(b), &tr, &vs)
+            crate::pairs::kept(&pairs, &tr, &vs)
         };
         Finished { sk, cuts, tracks, stats, places, starved, pairs, check_s, build_s: t.elapsed().as_secs_f64() }
     }

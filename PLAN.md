@@ -127,8 +127,11 @@ router on the GPU. The features that shape the core come first (they decide its 
    Test boards whose designers left that unsaid get it from `test_data/intent/<board>.kicad_dru`, appended
    to the board's rules on export and written next to the routed copy, so KiCad's DRC checks the same
    rules. Pairs are routed as two wires, the second kept beside the first at the pair's gap (a step off it
-   costs more); coupled length is reported. Next: pair vias (two at the via gap), polarity swaps, pair nets
-   with a third pad (ESD). Length and skew (`(constraint length
+   costs more); once built, one track of each pair's neighbouring pair of tracks on a layer is laid along the
+   other at the pitch, fanning out at 45 degrees to its own ends (`pairs::couple`; put back where the copper
+   check finds it nearer than its clearance); coupled length is reported (cm5-minima 43 -> 61 %,
+   dual-ipex 50 -> 72 %, ftdi 9 -> 44 %). Next: polarity swaps, pair nets with a third pad (ESD), the
+   pair's vias placed for coupling. Length and skew (`(constraint length
    ...)`, `(constraint skew ...)`): lengths are known after construction; meanders where the wire has slack.
    Only what KiCad expresses: decoupling caps by an IC, nets kept apart, ground guards are set by hand
    after a first run (locked parts are already honoured).
