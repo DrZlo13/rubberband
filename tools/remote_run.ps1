@@ -5,7 +5,12 @@
 # At most $Jobs routers run at once, each at priority $Prio, the largest boards first: the machine is shared,
 # and all of them at once (hundreds with variants) leave it no memory or time for anything else.
 param([int]$Jobs = 0, [string]$Prio = 'BelowNormal')
-if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]((Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum / 2)) }
+$cpus = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]($cpus / 2)) }
+# each router's thread pool four times its share of the processors: a pool of all of them in every one of $Jobs
+# routers leaves hundreds of threads spinning for a few processors (the full set at 32 jobs 46 min, the machine
+# unusable), one thread each leaves the last big board alone on one (97 min), four each 28 min
+if (-not $env:RAYON_NUM_THREADS) { $env:RAYON_NUM_THREADS = [Math]::Min($cpus, [Math]::Max(1, [Math]::Floor(4 * $cpus / $Jobs))) }
 $queue = Get-Content jobs.txt | Where-Object { $_ } | ForEach-Object {
     $f = $_ -split "`t"
     [pscustomobject]@{ V = $f[0]; Board = $f[1]; Args = if ($f.Count -gt 2 -and $f[2]) { @($f[2] -split ' ' | Where-Object { $_ }) } else { @() }; Size = (Get-Item ("boards\" + $f[1])).Length }
