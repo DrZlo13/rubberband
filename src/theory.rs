@@ -1178,26 +1178,27 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     // a run of starts at a time: their cuts listed, then tested together
     for run in starts.chunks(RUN) {
         let cuts: Vec<Cut> = run.par_iter().map(|&s| match s { Start::V(l, v) => from_vertex(l, v), Start::T(t) => from_term(t) }).collect::<Vec<_>>().concat();
-        let out: Vec<(bool, Option<BadCut>)> = match &screen {
-            Some(sc) => {
-                let mut x = crate::screen::Cuts::default();
-                for c in &cuts {
-                    let end = |e: End| -> (u32, bool, Hn) {
-                        match e {
-                            End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
-                            End::T(t) => (sk.terms[t].band as u32, true, bounds.1[t]),
-                        }
-                    };
-                    let (a, b) = (end(c.a), end(c.b));
-                    x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
-                }
-                let v = sc.run(&x);
-                cuts.par_iter().zip(v).map(|(c, v)| match v {
-                    crate::screen::UNTESTED => (false, None),
-                    crate::screen::FITS => (true, None),
-                    _ => test(c),
-                }).collect()
+        // the device's verdicts, unless another process has it: then all tested here
+        let verdicts = screen.as_ref().and_then(|sc| {
+            let mut x = crate::screen::Cuts::default();
+            for c in &cuts {
+                let end = |e: End| -> (u32, bool, Hn) {
+                    match e {
+                        End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
+                        End::T(t) => (sk.terms[t].band as u32, true, bounds.1[t]),
+                    }
+                };
+                let (a, b) = (end(c.a), end(c.b));
+                x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
             }
+            sc.run(&x)
+        });
+        let out: Vec<(bool, Option<BadCut>)> = match verdicts {
+            Some(v) => cuts.par_iter().zip(v).map(|(c, v)| match v {
+                crate::screen::UNTESTED => (false, None),
+                crate::screen::FITS => (true, None),
+                _ => test(c),
+            }).collect(),
             None => cuts.par_iter().map(test).collect(),
         };
         for (t, c) in out {
