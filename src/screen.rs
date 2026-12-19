@@ -105,14 +105,12 @@ impl Screen {
         Some(Screen { client, bufs, nets: sk.nets })
     }
 
-    /// Each cut's verdict: `UNTESTED`, `FITS` or `MAYBE`; none while another process has the device (one at a time:
-    /// many routers launching on it together under a full load of the processor took a machine down, twice).
-    pub fn run(&self, cuts: &Cuts) -> Option<Vec<u8>> {
+    /// Each cut's verdict: `UNTESTED`, `FITS` or `MAYBE`.
+    pub fn run(&self, cuts: &Cuts) -> Vec<u8> {
         let n = cuts.len();
         if n == 0 {
-            return Some(Vec::new());
+            return Vec::new();
         }
-        let _held = hold()?;
         let c = self.client;
         let ends = c.create_from_slice(i64::as_bytes(&cuts.ends));
         let info = c.create_from_slice(u32::as_bytes(&cuts.info));
@@ -148,32 +146,8 @@ impl Screen {
             // its own submission: launches queued together run (and are timed) as one
             c.flush().expect("GPU screen");
         }
-        Some(u32::from_bytes(&c.read_one_unchecked(out)).iter().map(|&v| v as u8).collect())
+        u32::from_bytes(&c.read_one_unchecked(out)).iter().map(|&v| v as u8).collect()
     }
-}
-
-/// The device held by this process until dropped.
-struct Held(std::sync::MutexGuard<'static, std::fs::File>);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
-/// The device held, if no other process holds it (a lock on a file all processes share).
-fn hold() -> Option<Held> {
-    static F: OnceLock<Option<std::sync::Mutex<std::fs::File>>> = OnceLock::new();
-    let f = F
-        .get_or_init(|| {
-            let path = std::env::temp_dir().join("rubberband-gpu.lock");
-            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok().map(std::sync::Mutex::new)
-        })
-        .as_ref()?
-        .lock()
-        .ok()?;
-    f.try_lock().ok()?;
-    Some(Held(f))
 }
 
 #[cube]
