@@ -741,8 +741,9 @@ enum Start {
     T(usize),
 }
 
-/// Starts whose cuts are listed and then tested together.
-const RUN: usize = 4096;
+/// Starts whose cuts are listed and then tested together (few: a start on a big board has thousands of cuts, all
+/// held until tested).
+const RUN: usize = 64;
 
 /// Result of the cut test.
 #[derive(Default, Debug)]
