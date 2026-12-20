@@ -105,6 +105,24 @@ pub struct Cut {
     pub empty_safe: bool,
 }
 
+/// A cut through a triangle that may cost a chord of a net there (`Router::tri_cuts`): where it enters and
+/// leaves the triangle, its history and its overflow penalty to the chord crossing it, the ends where the
+/// net's own copper may take the chord (no penalty then).
+struct TriCut {
+    cin: f64,
+    cout: f64,
+    hist: f64,
+    pen: f64,
+    own: [Option<usize>; 2],
+}
+
+/// Scratch of a step's search for its neighbors: the gaps on an edge, the cuts of the triangle it is in.
+#[derive(Default)]
+struct Bufs {
+    gaps: Vec<f64>,
+    cuts: Vec<TriCut>,
+}
+
 #[derive(Default)]
 pub struct CutSet {
     pub cuts: Vec<Cut>,
@@ -1255,12 +1273,12 @@ impl Router {
         (self.cut_need[ci] - self.cut_free[ci]).max(0.0)
     }
 
-    /// Penalty of chord (c1, c2) of net `net` in triangle t for the cuts it overflows.
-    fn cut_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize) -> f64 {
+    /// The cuts through triangle t that may cost a chord of net `net` there, in their order (`TriCut`): what
+    /// does not hang on the chord, found once for all the chords a step tries in t.
+    fn tri_cuts(&self, l: usize, t: usize, net: usize, out: &mut Vec<TriCut>) {
+        out.clear();
         let nt = self.m.tris.len();
         let cs = &self.cutset;
-        let mut worst = 0.0f64;
-        let mut hist = 0.0f64;
         for &(ci, cin, cout) in &cs.by_tri[l * nt + t] {
             let ci = ci as usize;
             let nets = &self.cut_nets[ci];
@@ -1270,38 +1288,53 @@ impl Router {
             }
             // history (PathFinder): a cut that has been in conflict is expensive by itself — otherwise a net
             // crossing a cut twice does not see its own overflow (its first pass is not recorded yet)
-            if self.hist_c[ci] > 0.0 && chords_cross(c1, c2, cin, cout) {
-                hist += self.hist_c[ci] * HIST_UNIT;
-            }
-            // margin larger than the trace width plus clearance — will not overflow
-            if nets.is_empty() {
-                if c.empty_safe {
-                    continue;
+            let hist = if self.hist_c[ci] > 0.0 { self.hist_c[ci] * HIST_UNIT } else { 0.0 };
+            let mut own = [None; 2];
+            let over = 'over: {
+                // margin larger than the trace width plus clearance — will not overflow
+                if nets.is_empty() {
+                    if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] {
+                        break 'over 0.0;
+                    }
+                } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + self.cw_max(l, net, nets) {
+                    break 'over 0.0;
                 }
-                if c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] {
-                    continue;
+                if nets.contains(&(net as u32)) {
+                    self.cut_over(ci)
+                } else if nets.is_empty() {
+                    // a single trace must fit too, unless it lies next to its own copper at an end (no room)
+                    for (k, &x) in [c.u, c.v].iter().enumerate() {
+                        if self.vnet(x as usize, l) == Some(net) {
+                            own[k] = Some(x as usize);
+                        }
+                    }
+                    let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                    (w - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
+                } else {
+                    let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                    (self.cut_need[ci] + w + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
                 }
-            } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + self.cw_max(l, net, &nets) {
-                continue;
-            }
-            if !chords_cross(c1, c2, cin, cout) {
-                continue;
-            }
-            let over = if nets.contains(&(net as u32)) {
-                self.cut_over(ci)
-            } else if nets.is_empty() {
-                // a single trace must fit too, unless it lies next to its own copper at an end (no room)
-                if [c.u, c.v].iter().any(|&x| self.vnet(x as usize, l) == Some(net) && self.chord_in_copper(l, t, c1, c2, x as usize)) {
-                    continue;
-                }
-                let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
-                (w - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
-            } else {
-                let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
-                (self.cut_need[ci] + w + self.cw_max(l, net, &nets) - self.cut_free[ci]).max(0.0)
             };
-            if over > 0.0 {
-                worst = worst.max(self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5));
+            let pen = if over > 0.0 { self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5) } else { 0.0 };
+            if hist > 0.0 || pen > 0.0 {
+                out.push(TriCut { cin, cout, hist, pen, own });
+            }
+        }
+    }
+
+    /// Penalty of chord (c1, c2) in triangle t for the cuts it overflows (`tri_cuts` of t and its net).
+    fn cut_cost(&self, l: usize, t: usize, c1: f64, c2: f64, cuts: &[TriCut]) -> f64 {
+        let mut worst = 0.0f64;
+        let mut hist = 0.0f64;
+        for c in cuts {
+            if !chords_cross(c1, c2, c.cin, c.cout) {
+                continue;
+            }
+            if c.hist > 0.0 {
+                hist += c.hist;
+            }
+            if c.pen > 0.0 && !c.own.iter().flatten().any(|&x| self.chord_in_copper(l, t, c1, c2, x)) {
+                worst = worst.max(c.pen);
             }
         }
         worst + hist
@@ -1635,10 +1668,10 @@ impl Router {
         gap_keys(self.crossings[self.ie(l, e)].iter().map(|c| c.0).collect(), out);
     }
 
-    fn crossing_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize) -> f64 {
+    fn crossing_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize, cuts: &[TriCut]) -> f64 {
         let i = self.it(l, t);
         let n = self.chords[i].iter().filter(|&&(cn, a, b)| cn as usize != net && chords_cross(c1, c2, a, b)).count();
-        n as f64 * self.p_cross * (1.0 + self.hist_t[i]) + self.cut_cost(l, t, c1, c2, net)
+        n as f64 * self.p_cross * (1.0 + self.hist_t[i]) + self.cut_cost(l, t, c1, c2, cuts)
     }
 
     /// Penalty for a via at site v: the via takes room from the traces on the edges around it.
@@ -1691,7 +1724,7 @@ impl Router {
     }
 
     // ---- search
-    fn neighbors(&mut self, s: &S, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, gbuf: &mut Vec<f64>) {
+    fn neighbors(&mut self, s: &S, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
         out.clear();
         match *s {
             S::V { l, v, ready: false } => {
@@ -1726,45 +1759,47 @@ impl Router {
                     if self.blocked(t, lu, net) {
                         continue;
                     }
+                    self.tri_cuts(lu, t, net, &mut buf.cuts);
                     let c0 = self.coord_vert(t, vu);
                     let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
                     for w in [m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]] {
                         if self.usable(w, lu, net) {
                             let cw = self.coord_vert(t, w);
-                            out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net)));
+                            out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, &buf.cuts)));
                         }
                     }
                     let e = m.tri_edges[t][(i + 1) % 3];
-                    self.cross(lu, t, e, c0, net, out, gbuf);
+                    self.cross(lu, t, e, c0, net, out, buf);
                 }
             }
             S::E { l, e, key, t } => {
                 let (lu, e0, t) = (l as usize, e as usize, t as usize);
                 let c0 = self.coord_edge(t, e0, key_f(key));
+                self.tri_cuts(lu, t, net, &mut buf.cuts);
                 let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
                 let w = self.m.tris[t][(i0 + 2) % 3];
                 if self.usable(w, lu, net) {
                     let cw = self.coord_vert(t, w);
-                    out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net)));
+                    out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, &buf.cuts)));
                 }
                 for k in 0..3 {
                     let e2 = self.m.tri_edges[t][k];
                     if e2 != e0 {
-                        self.cross(lu, t, e2, c0, net, out, gbuf);
+                        self.cross(lu, t, e2, c0, net, out, buf);
                     }
                 }
             }
         }
     }
 
-    fn cross(&self, l: usize, t: usize, e: usize, c0: f64, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, gbuf: &mut Vec<f64>) {
+    fn cross(&self, l: usize, t: usize, e: usize, c0: f64, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
         let Some(t2) = self.m.other_tri(e, t) else { return };
         if self.blocked(t2, l, net) {
             return;
         }
         let skip_cap = self.in_pad(t, l) || self.in_pad(t2, l);
-        self.gaps(l, e, gbuf);
-        for &key in gbuf.iter() {
+        self.gaps(l, e, &mut buf.gaps);
+        for &key in buf.gaps.iter() {
             let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
             let he = self.hist_e[self.ie(l, e)];
             // edge history as an additive term (PathFinder), as for cuts
@@ -1774,7 +1809,7 @@ impl Router {
             out.push((
                 S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
                 Some(t),
-                pen_over + lane + self.crossing_cost(l, t, c0, c1, net),
+                pen_over + lane + self.crossing_cost(l, t, c0, c1, net, &buf.cuts),
             ));
         }
     }
@@ -1802,7 +1837,7 @@ impl Router {
             heap.push(Item { f: h(self.pos(&s)), g: 0.0, s });
         }
         let mut nb = Vec::new();
-        let mut gbuf = Vec::new();
+        let mut buf = Bufs::default();
         let mut n = 0;
         while let Some(Item { g: gs, s, .. }) = heap.pop() {
             if gs > g.get(&s).map_or(f64::INFINITY, |v| v.0) + 1e-12 {
@@ -1825,7 +1860,7 @@ impl Router {
             let p0 = self.pos(&s);
             let l = s.layer();
             let pt = if self.pour[net] { self.pour_tris.get(&(net, l)).cloned() } else { None };
-            self.neighbors(&s, net, &mut nb, &mut gbuf);
+            self.neighbors(&s, net, &mut nb, &mut buf);
             for &(s2, t, pen) in &nb {
                 let p2 = self.pos(&s2);
                 let mut step = dist(p0, p2);
