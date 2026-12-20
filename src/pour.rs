@@ -203,23 +203,47 @@ struct Pour {
 /// Pours of one board filled before, by what each is filled from (`Ctx::raw_key`): the same zone and layer
 /// with the same copper near it and the same pours filled before it is the same pour. A pour is known by a
 /// number never given twice. And the wires' clearance holes cut before, by the wire's points and the
-/// clearance: a pour whose copper changed somewhere cuts again only round what changed.
+/// clearance, and the pours above others grown by a clearance: a pour whose copper changed somewhere cuts
+/// again only round what changed. What a check did not use goes after it (`check`).
 #[derive(Default)]
 pub struct Fills(Mutex<FillsIn>);
 
 #[derive(Default)]
 struct FillsIn {
-    pours: HashMap<Vec<u64>, (u64, Arc<Pour>)>,
+    /// the check under way
+    check: u64,
+    pours: Kept<Vec<u64>, (u64, Arc<Pour>)>,
     next: u64,
     /// the box of each zone's outline within the board (`None`: no outline there)
     boxes: HashMap<usize, Option<[f64; 4]>>,
-    capsules: HashMap<Vec<u64>, MultiPolygon<f64>>,
+    capsules: Kept<Vec<u64>, MultiPolygon<f64>>,
+    /// (the pour's number, whether its zone is isolated, the clearance)
+    grown: Kept<(u64, bool, u64), MultiPolygon<f64>>,
 }
 
-/// Pours and holes kept: past this many the older ones go (a board's pours are a few per zone and layer, its
-/// holes a few per wire).
-const FILLS: usize = 64;
-const CAPSULES: usize = 100_000;
+/// Values with the last check that used each.
+struct Kept<K, V>(HashMap<K, (V, u64)>);
+
+impl<K, V> Default for Kept<K, V> {
+    fn default() -> Self {
+        Kept(HashMap::new())
+    }
+}
+
+impl<K: std::hash::Hash + Eq, V: Clone> Kept<K, V> {
+    fn get(&mut self, k: &K, check: u64) -> Option<V> {
+        self.0.get_mut(k).map(|x| {
+            x.1 = check;
+            x.0.clone()
+        })
+    }
+    fn put(&mut self, k: K, v: V, check: u64) {
+        self.0.insert(k, (v, check));
+    }
+    fn keep(&mut self, check: u64) {
+        self.0.retain(|_, x| x.1 == check);
+    }
+}
 
 fn put_str(k: &mut Vec<u64>, s: &str) {
     k.push(s.len() as u64);
@@ -237,19 +261,32 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// The pour of zone `oi` above another on layer `li` (`settled`), grown by `by`, once for the same pour.
+    fn grown(&mut self, oi: usize, li: usize, by: f64) -> MultiPolygon<f64> {
+        let key = (self.raw_id(oi, li).0, self.isolated(oi), by.to_bits());
+        let mut f = self.fills.0.lock().unwrap();
+        let check = f.check;
+        if let Some(g) = f.grown.get(&key, check) {
+            return g;
+        }
+        drop(f);
+        let g = grow(&self.settled(oi, li).fill, by);
+        self.fills.0.lock().unwrap().grown.put(key, g.clone(), check);
+        g
+    }
+
     /// `capsule`, cut once for the same points and radius.
     fn capsule(&self, pts: &[Pt], r: f64) -> MultiPolygon<f64> {
         let mut key: Vec<u64> = pts.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]).collect();
         key.push(r.to_bits());
-        if let Some(c) = self.fills.0.lock().unwrap().capsules.get(&key) {
-            return c.clone();
-        }
-        let c = capsule(pts, r);
         let mut f = self.fills.0.lock().unwrap();
-        if f.capsules.len() >= CAPSULES {
-            f.capsules.clear();
+        let check = f.check;
+        if let Some(c) = f.capsules.get(&key, check) {
+            return c;
         }
-        f.capsules.insert(key, c.clone());
+        drop(f);
+        let c = capsule(pts, r);
+        self.fills.0.lock().unwrap().capsules.put(key, c.clone(), check);
         c
     }
 
@@ -317,16 +354,16 @@ impl Ctx<'_> {
             return p.clone();
         }
         let key = self.raw_key(zi, li);
-        let known = self.fills.0.lock().unwrap().pours.get(&key).cloned();
+        let mut f = self.fills.0.lock().unwrap();
+        let check = f.check;
+        let known = f.pours.get(&key, check);
+        drop(f);
         let p = known.unwrap_or_else(|| {
             let p = Arc::new(self.pour(zi, li));
             let mut f = self.fills.0.lock().unwrap();
-            if f.pours.len() >= FILLS {
-                f.pours.clear();
-            }
             let id = f.next;
             f.next += 1;
-            f.pours.insert(key, (id, p.clone()));
+            f.pours.put(key, (id, p.clone()), check);
             (id, p)
         });
         self.raw.insert((zi, li), p.clone());
@@ -412,9 +449,8 @@ impl Ctx<'_> {
         let mut zones: Vec<MultiPolygon<f64>> = Vec::new();
         for (oi, o) in b.zones.iter().enumerate() {
             if !o.net.is_empty() && o.net != z.net && o.above(z) && on(o) {
-                let of = self.settled(oi, li);
-                if !of.fill.0.is_empty() {
-                    zones.push(grow(&of.fill, out(z.clearance.max(o.clearance))));
+                if !self.settled(oi, li).fill.0.is_empty() {
+                    zones.push(self.grown(oi, li, out(z.clearance.max(o.clearance))));
                 }
             }
         }
@@ -722,6 +758,11 @@ pub fn lanes(b: &Board) -> Vec<Lane> {
 
 /// Pads whose thermal reliefs KiCad's DRC finds short of spokes; `fills`: the board's pours filled before.
 pub fn check(b: &Board, cu: &Copper, fills: &Fills) -> PourReport {
+    let check = {
+        let mut f = fills.0.lock().unwrap();
+        f.check += 1;
+        f.check
+    };
     let mut cx = ctx(b, cu, fills);
     let mut starved = Vec::new();
     for (zi, z) in b.zones.iter().enumerate() {
@@ -733,5 +774,9 @@ pub fn check(b: &Board, cu: &Copper, fills: &Fills) -> PourReport {
             starved.extend(cx.starved(zi, li));
         }
     }
+    let mut f = fills.0.lock().unwrap();
+    f.pours.keep(check);
+    f.capsules.keep(check);
+    f.grown.keep(check);
     PourReport { starved }
 }
