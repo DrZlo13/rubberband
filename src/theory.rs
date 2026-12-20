@@ -1360,16 +1360,42 @@ fn hull_pen(a: Pt, ra: f64, b: Pt, rb: f64, p: Pt, q: Pt) -> (f64, f64) {
 /// (see `parts_over`). Path segments are given to passages by the places of their nodes, and a segment
 /// ending past a passage's start (a via the wire turns round) would otherwise count for that passage over
 /// its whole length, the wire's own start included.
-fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64, follows: (f64, f64)) -> (f64, Pt) {
+fn part_dist(c: Pt, a: Pt, b: Pt, bpts: &Along, lo: f64, hi: f64, follows: (f64, f64)) -> (f64, Pt) {
     parts_over(a, b, bpts, lo, hi, follows).into_iter().map(|(p, q)| crate::geom::seg_near(c, p, q)).map(|x| (dist(c, x), x)).fold((f64::INFINITY, c), |x, y| if y.0 < x.0 { y } else { x })
 }
 
+/// A band's points with the length of each of its segments and the place along it of each point (the lengths
+/// summed in order).
+struct Along<'a> {
+    pts: &'a [Pt],
+    len: Vec<f64>,
+    place: Vec<f64>,
+}
+
+impl<'a> Along<'a> {
+    fn new(pts: &'a [Pt]) -> Along<'a> {
+        let len: Vec<f64> = pts.windows(2).map(|w| dist(w[0], w[1])).collect();
+        let mut place = Vec::with_capacity(pts.len());
+        let mut acc = 0.0;
+        place.push(acc);
+        for l in &len {
+            acc += l;
+            place.push(acc);
+        }
+        Along { pts, len, place }
+    }
+}
+
 /// Place along the band `bpts` of its point nearest to p, within the stretch [wa, wb] only.
-fn along_in(p: Pt, bpts: &[Pt], wa: f64, wb: f64) -> f64 {
+fn along_in(p: Pt, bpts: &Along, wa: f64, wb: f64) -> f64 {
     let mut best = (f64::INFINITY, wa.max(0.0));
-    let mut acc = 0.0;
-    for w in bpts.windows(2) {
-        let l = dist(w[0], w[1]);
+    // a segment ending before wa or starting past wb (by more than rounding) has no point in the stretch: the
+    // test below passes it over, so it is not visited
+    const SLACK: f64 = 1e-6;
+    let k0 = bpts.place.partition_point(|&x| x < wa - SLACK).saturating_sub(1);
+    let k1 = bpts.place.partition_point(|&x| x <= wb + SLACK).min(bpts.len.len());
+    for k in k0..k1 {
+        let (w, l, acc) = (&bpts.pts[k..k + 2], bpts.len[k], bpts.place[k]);
         let (t0, t1) = (((wa - acc) / l.max(1e-18)).max(0.0), ((wb - acc) / l.max(1e-18)).min(1.0));
         if t0 <= t1 {
             let ab = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
@@ -1379,7 +1405,6 @@ fn along_in(p: Pt, bpts: &[Pt], wa: f64, wb: f64) -> f64 {
                 best = (d, acc + t * l);
             }
         }
-        acc += l;
     }
     best.1
 }
@@ -1388,7 +1413,7 @@ fn along_in(p: Pt, bpts: &[Pt], wa: f64, wb: f64) -> f64 {
 /// of the stretch `follows` the segment follows (between the places of its two nodes). The band nearest to
 /// a point may be another stretch: where the band turns back on itself (a wire round the end of another),
 /// its two strands lie a hair apart, and a point by one is as near the other.
-fn parts_over(a: Pt, b: Pt, bpts: &[Pt], lo: f64, hi: f64, follows: (f64, f64)) -> Vec<(Pt, Pt)> {
+fn parts_over(a: Pt, b: Pt, bpts: &Along, lo: f64, hi: f64, follows: (f64, f64)) -> Vec<(Pt, Pt)> {
     if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
         return vec![(a, b)];
     }
@@ -1799,6 +1824,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
         }
         let total: f64 = bpts.windows(2).map(|w| dist(w[0], w[1])).sum();
+        let along = Along::new(bpts);
         if show {
             if let Some(p) = dbg_pt {
                 for w in m.verts_near(p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8) {
@@ -2008,7 +2034,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             band.nodes
                 .iter()
                 .map(|nd| {
-                    let a = (0..bpts.len()).find(|&k| at[k] >= prev && dist(bpts[k], nd.c) <= nd.s.abs() + 1e-6).map_or_else(|| along_in(nd.c, bpts, prev, total), |k| at[k]);
+                    let a = (0..bpts.len()).find(|&k| at[k] >= prev && dist(bpts[k], nd.c) <= nd.s.abs() + 1e-6).map_or_else(|| along_in(nd.c, &along, prev, total), |k| at[k]);
                     prev = a;
                     a
                 })
@@ -2079,7 +2105,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         if a == b { lo < a && a < hi } else { b > lo + 1e-9 && a < hi - 1e-9 }
                     })
                     .collect();
-                let (dmin, near) = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], bpts, lo, hi, (ranks[owner[j]], ranks[owner[j + 1]]))).fold((f64::INFINITY, nd.c), |x, y| if y.0 < x.0 { y } else { x });
+                let (dmin, near) = over.iter().map(|&j| part_dist(nd.c, path[j], path[j + 1], &along, lo, hi, (ranks[owner[j]], ranks[owner[j + 1]]))).fold((f64::INFINITY, nd.c), |x, y| if y.0 < x.0 { y } else { x });
                 // the zone by the wires across its half-cut toward the path (Gao88: the cut from the feature to the
                 // wire, its sector): from the feature through the path's nearest point on to the band (the band
                 // keeps the topology; the path, cutting in, would leave out the wires it cuts across). Fewer
@@ -2163,7 +2189,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                             continue;
                         }
                         // only its parts over the stretch the wall's zones own, as for a zone by itself
-                        let Some((pen, hull, t)) = parts_over(path[k], path[k + 1], bpts, lo, hi, (a, b))
+                        let Some((pen, hull, t)) = parts_over(path[k], path[k + 1], &along, lo, hi, (a, b))
                             .into_iter()
                             .filter(|&(p, q)| crate::geom::seg_seg_dist(p, q, za.c, zb.c) < ra.max(rb))
                             .map(|(p, q)| {
@@ -2397,7 +2423,7 @@ mod grid_tests {
     #[test]
     fn distance_over_a_stretch_only() {
         const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
-        let band = [[0.0, 0.0], [2.0, 0.0]];
+        let band = Along::new(&[[0.0, 0.0], [2.0, 0.0]]);
         let c = [0.0, 0.5];
         // the whole segment passes through c; over the stretch from 1 on it is 1 away
         assert!((part_dist(c, [0.0, 0.5], [2.0, 0.5], &band, 1.0, f64::INFINITY, ALL).0 - 1.0).abs() < 1e-6);
