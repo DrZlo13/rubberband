@@ -311,6 +311,9 @@ impl PinNeck {
     }
 }
 
+/// A net's paths and the triangles of their chords (`Router::paths`, `Router::path_tris`).
+type Laid = (Vec<Vec<S>>, Vec<Vec<Option<u32>>>);
+
 /// The routing a cut test reads (`theory::check`): the paths and what they lay down, the vias.
 #[derive(Clone)]
 struct Routed {
@@ -444,6 +447,9 @@ pub struct Router {
     cut_room: Vec<Option<[u32; 2]>>,
     hist_c: Vec<f64>,
     live: Live,
+    /// the nets `undo_detours` laid alone, with the empty board they were laid on (`empty_key`; shared between
+    /// clones): `alone_lengths` lays them so again
+    alone: Arc<std::sync::Mutex<Option<((Routed, [u64; 2]), HashMap<usize, Option<Laid>>)>>>,
     /// cut tests of routings tested before (`checked`, shared between clones)
     checked: Arc<std::sync::Mutex<Vec<(Routed, crate::theory::CutReport)>>>,
     /// the board's pours filled before (shared between clones): `pour::check` of copper that changed away from
@@ -696,6 +702,7 @@ impl Router {
             cut_room: Vec::new(),
             hist_c: Vec::new(),
             live: Live::default(),
+            alone: Arc::default(),
             checked: Arc::default(),
             fills: Arc::default(),
         };
@@ -2663,33 +2670,30 @@ impl Router {
         let unsafe_cuts = |r: &Router| crate::theory::check(r).cuts.iter().filter(|c| c.short_add).count();
         let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
         // each net alone on the empty board: its length and the triangles of its way
-        let mut f = self.clone();
-        for n in 0..f.paths.len() {
-            f.ripup(n);
-        }
-        f.hist_t.iter_mut().for_each(|x| *x = 0.0);
-        f.hist_e.iter_mut().for_each(|x| *x = 0.0);
-        f.hist_c.iter_mut().for_each(|x| *x = 0.0);
-        (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
+        let f = self.empty_board();
         // each on a copy of the empty board of its own, all at once
         let mut alone: Vec<(f64, Vec<(usize, usize)>)> = vec![(0.0, Vec::new()); self.paths.len()];
-        let ways: Vec<(usize, (f64, Vec<(usize, usize)>))> = {
+        let ways: Vec<(usize, Option<Laid>, (f64, Vec<(usize, usize)>))> = {
             use rayon::prelude::*;
             self.nets
                 .par_iter()
                 .filter(|&&n| !self.pour[n] && !failed.contains(&n))
-                .filter_map(|&n| {
+                .map(|&n| {
                     let mut f = f.clone();
-                    f.route_net(n).then(|| {
-                        let way = f.paths[n].iter().zip(&f.path_tris[n]).flat_map(|(st, ts)| st.iter().zip(ts).filter_map(|(s, t)| t.map(|t| (s.layer(), t as usize)))).collect();
-                        (n, (f.net_length(n), way))
-                    })
+                    if !f.route_net(n) {
+                        return (n, None, (0.0, Vec::new()));
+                    }
+                    let way = f.paths[n].iter().zip(&f.path_tris[n]).flat_map(|(st, ts)| st.iter().zip(ts).filter_map(|(s, t)| t.map(|t| (s.layer(), t as usize)))).collect();
+                    (n, Some((f.paths[n].clone(), f.path_tris[n].clone())), (f.net_length(n), way))
                 })
                 .collect()
         };
-        for (n, w) in ways {
+        let mut laid = HashMap::default();
+        for (n, l, w) in ways {
             alone[n] = w;
+            laid.insert(n, l);
         }
+        *self.alone.lock().unwrap() = Some((f.empty_key(), laid));
         drop(f);
         let vias_of = |r: &Router, n: usize| r.vias.iter().filter(|&&x| x == Some(n as u32)).count();
         let cost = |r: &Router, ns: &[usize]| ns.iter().map(|&n| r.net_length(n) + r.p.via_worth * vias_of(r, n) as f64).sum::<f64>();
@@ -3495,7 +3499,8 @@ impl Router {
 
     /// Each net routed alone on the empty board, the length of its taut bands (0 where it does not route):
     /// what the board's parts cost a net, against which its length among the others is its detour.
-    pub fn alone_lengths(&self) -> Vec<f64> {
+    /// The routing with every net ripped up and its history and prices as at the start: where a net is laid alone.
+    fn empty_board(&self) -> Router {
         let mut f = self.clone();
         for n in 0..f.paths.len() {
             f.ripup(n);
@@ -3504,9 +3509,37 @@ impl Router {
         f.hist_e.iter_mut().for_each(|x| *x = 0.0);
         f.hist_c.iter_mut().for_each(|x| *x = 0.0);
         (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
+        f
+    }
+
+    /// What a net laid alone on an empty board (`empty_board`) depends on besides the net: the board left (its
+    /// stitching vias) and the prices of a via.
+    fn empty_key(&self) -> (Routed, [u64; 2]) {
+        (self.routed(), [self.via_price.to_bits(), self.pour_via_cost.to_bits()])
+    }
+
+    pub fn alone_lengths(&self) -> Vec<f64> {
+        let mut f = self.empty_board();
+        // the nets `undo_detours` laid alone on the same empty board, laid as it laid them
+        let key = f.empty_key();
+        let laid: HashMap<usize, Option<Laid>> = match &*self.alone.lock().unwrap() {
+            Some((k, laid)) if k.0.same(&key.0) && k.1 == key.1 => laid.clone(),
+            _ => HashMap::default(),
+        };
         let mut out = vec![0.0; f.paths.len()];
         for &n in &self.nets {
-            if f.route_net(n) {
+            let ok = match laid.get(&n) {
+                Some(Some((ps, ts))) => {
+                    for (p, t) in ps.iter().zip(ts) {
+                        let path: Vec<(S, Option<usize>)> = p.iter().zip(t).map(|(s, t)| (*s, t.map(|t| t as usize))).collect();
+                        f.commit(n, &path);
+                    }
+                    true
+                }
+                Some(None) => false,
+                None => f.route_net(n),
+            };
+            if ok {
                 out[n] = crate::geometry::tan_runs(&f, &crate::geometry::runs(&f)).iter().map(|(t, _)| t.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum();
             }
             f.ripup(n);
