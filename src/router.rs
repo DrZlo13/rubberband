@@ -116,12 +116,14 @@ struct TriCut {
     own: [Option<usize>; 2],
 }
 
-/// Scratch of a search: the gaps on an edge, and the cuts of each triangle met (`Router::tri_cuts`, by
-/// `Router::it`), found once: the state does not change while the search runs.
+/// Scratch of a search: the gaps on an edge, the cuts of each triangle met (`Router::tri_cuts`, by
+/// `Router::it`) and the price of a via at each site met (none where the net may not have one), each found
+/// once: the state does not change while the search runs.
 #[derive(Default)]
 struct Bufs {
     gaps: Vec<f64>,
     tris: HashMap<usize, Vec<TriCut>>,
+    sites: HashMap<usize, Option<f64>>,
 }
 
 #[derive(Default)]
@@ -1737,18 +1739,24 @@ impl Router {
                 if k == Kind::Center {
                     out.push((S::V { l, v, ready: true }, None, 0.0));
                 }
-                // a via's price is the same to every layer: worked out once, if a layer is open to it
-                let mut via = None;
+                // a via's price at a site is the same to every layer and on every arrival there: worked out once
+                // in a search (none where the net may not have one), when the site is first met
+                let via = if k == Kind::Site {
+                    *buf.sites.entry(vu).or_insert_with(|| {
+                        (self.vias[vu].is_some_and(|x| x as usize == net) || self.site_ok(vu, net))
+                            .then(|| (if self.pour[net] { self.pour_via_cost } else { self.via_price }) + self.via_penalty(vu, net))
+                    })
+                } else {
+                    None
+                };
                 for l2 in 0..self.nl {
                     if l2 == l as usize {
                         continue;
                     }
                     if k == Kind::Site {
-                        if self.vias[vu].is_none_or(|x| x as usize != net) && !self.site_ok(vu, net) {
-                            continue;
+                        if let Some(c) = via {
+                            out.push((S::V { l: l2 as u8, v, ready: true }, None, c));
                         }
-                        let c = *via.get_or_insert_with(|| (if self.pour[net] { self.pour_via_cost } else { self.via_price }) + self.via_penalty(vu, net));
-                        out.push((S::V { l: l2 as u8, v, ready: true }, None, c));
                     } else if k == Kind::Center && self.m.pads[self.m.owner[vu].unwrap()].on(l2) {
                         out.push((S::V { l: l2 as u8, v, ready: true }, None, 0.0));
                     }
@@ -1761,7 +1769,7 @@ impl Router {
                     if self.blocked(t, lu, net) {
                         continue;
                     }
-                    let Bufs { gaps, tris } = &mut *buf;
+                    let Bufs { gaps, tris, .. } = &mut *buf;
                     let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
                     let c0 = self.coord_vert(t, vu);
                     let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
@@ -1778,7 +1786,7 @@ impl Router {
             S::E { l, e, key, t } => {
                 let (lu, e0, t) = (l as usize, e as usize, t as usize);
                 let c0 = self.coord_edge(t, e0, key_f(key));
-                let Bufs { gaps, tris } = &mut *buf;
+                let Bufs { gaps, tris, .. } = &mut *buf;
                 let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
                 let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
                 let w = self.m.tris[t][(i0 + 2) % 3];
