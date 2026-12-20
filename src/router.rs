@@ -116,11 +116,12 @@ struct TriCut {
     own: [Option<usize>; 2],
 }
 
-/// Scratch of a step's search for its neighbors: the gaps on an edge, the cuts of the triangle it is in.
+/// Scratch of a search: the gaps on an edge, and the cuts of each triangle met (`Router::tri_cuts`, by
+/// `Router::it`), found once: the state does not change while the search runs.
 #[derive(Default)]
 struct Bufs {
     gaps: Vec<f64>,
-    cuts: Vec<TriCut>,
+    tris: HashMap<usize, Vec<TriCut>>,
 }
 
 #[derive(Default)]
@@ -1275,8 +1276,8 @@ impl Router {
 
     /// The cuts through triangle t that may cost a chord of net `net` there, in their order (`TriCut`): what
     /// does not hang on the chord, found once for all the chords a step tries in t.
-    fn tri_cuts(&self, l: usize, t: usize, net: usize, out: &mut Vec<TriCut>) {
-        out.clear();
+    fn tri_cuts(&self, l: usize, t: usize, net: usize) -> Vec<TriCut> {
+        let mut out = Vec::new();
         let nt = self.m.tris.len();
         let cs = &self.cutset;
         for &(ci, cin, cout) in &cs.by_tri[l * nt + t] {
@@ -1320,6 +1321,7 @@ impl Router {
                 out.push(TriCut { cin, cout, hist, pen, own });
             }
         }
+        out
     }
 
     /// Penalty of chord (c1, c2) in triangle t for the cuts it overflows (`tri_cuts` of t and its net).
@@ -1759,47 +1761,50 @@ impl Router {
                     if self.blocked(t, lu, net) {
                         continue;
                     }
-                    self.tri_cuts(lu, t, net, &mut buf.cuts);
+                    let Bufs { gaps, tris } = &mut *buf;
+                    let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
                     let c0 = self.coord_vert(t, vu);
                     let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
                     for w in [m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]] {
                         if self.usable(w, lu, net) {
                             let cw = self.coord_vert(t, w);
-                            out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, &buf.cuts)));
+                            out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, cuts)));
                         }
                     }
                     let e = m.tri_edges[t][(i + 1) % 3];
-                    self.cross(lu, t, e, c0, net, out, buf);
+                    self.cross(lu, t, e, c0, net, out, gaps, cuts);
                 }
             }
             S::E { l, e, key, t } => {
                 let (lu, e0, t) = (l as usize, e as usize, t as usize);
                 let c0 = self.coord_edge(t, e0, key_f(key));
-                self.tri_cuts(lu, t, net, &mut buf.cuts);
+                let Bufs { gaps, tris } = &mut *buf;
+                let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
                 let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
                 let w = self.m.tris[t][(i0 + 2) % 3];
                 if self.usable(w, lu, net) {
                     let cw = self.coord_vert(t, w);
-                    out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, &buf.cuts)));
+                    out.push((S::V { l, v: w as u32, ready: false }, Some(t), self.crossing_cost(lu, t, c0, cw, net, cuts)));
                 }
                 for k in 0..3 {
                     let e2 = self.m.tri_edges[t][k];
                     if e2 != e0 {
-                        self.cross(lu, t, e2, c0, net, out, buf);
+                        self.cross(lu, t, e2, c0, net, out, gaps, cuts);
                     }
                 }
             }
         }
     }
 
-    fn cross(&self, l: usize, t: usize, e: usize, c0: f64, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
+    #[allow(clippy::too_many_arguments)]
+    fn cross(&self, l: usize, t: usize, e: usize, c0: f64, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, gaps: &mut Vec<f64>, cuts: &[TriCut]) {
         let Some(t2) = self.m.other_tri(e, t) else { return };
         if self.blocked(t2, l, net) {
             return;
         }
         let skip_cap = self.in_pad(t, l) || self.in_pad(t2, l);
-        self.gaps(l, e, &mut buf.gaps);
-        for &key in buf.gaps.iter() {
+        self.gaps(l, e, gaps);
+        for &key in gaps.iter() {
             let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
             let he = self.hist_e[self.ie(l, e)];
             // edge history as an additive term (PathFinder), as for cuts
@@ -1809,7 +1814,7 @@ impl Router {
             out.push((
                 S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
                 Some(t),
-                pen_over + lane + self.crossing_cost(l, t, c0, c1, net, &buf.cuts),
+                pen_over + lane + self.crossing_cost(l, t, c0, c1, net, cuts),
             ));
         }
     }
