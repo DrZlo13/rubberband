@@ -108,8 +108,8 @@ pub struct Cut {
 #[derive(Default)]
 pub struct CutSet {
     pub cuts: Vec<Cut>,
-    /// cuts through a layer triangle: by_tri[l * nt + t]
-    by_tri: Vec<Vec<u32>>,
+    /// cuts through a layer triangle: by_tri[l * nt + t], with where the cut enters and leaves it
+    by_tri: Vec<Vec<(u32, f64, f64)>>,
     /// cuts with an end at a vertex (any layer): by_vert[v]
     by_vert: Vec<Vec<u32>>,
 }
@@ -843,7 +843,8 @@ impl Router {
         let mut by_tri = vec![Vec::new(); nl * nt];
         for (ci, c) in cuts.iter().enumerate() {
             for s in &c.steps {
-                by_tri[c.l as usize * nt + s.0 as usize].push(ci as u32);
+                let &(_, cin, cout) = c.steps.iter().find(|x| x.0 == s.0).unwrap();
+                by_tri[c.l as usize * nt + s.0 as usize].push((ci as u32, cin, cout));
             }
         }
         let n = cuts.len();
@@ -1201,7 +1202,7 @@ impl Router {
     fn refresh_cuts_at(&mut self, lt: &[(usize, usize)]) {
         let nt = self.m.tris.len();
         let cs = self.cutset.clone();
-        let mut ids: Vec<u32> = lt.iter().flat_map(|&(l, t)| cs.by_tri[l * nt + t].iter().copied()).collect();
+        let mut ids: Vec<u32> = lt.iter().flat_map(|&(l, t)| cs.by_tri[l * nt + t].iter().map(|x| x.0)).collect();
         ids.sort_unstable();
         ids.dedup();
         for ci in ids {
@@ -1215,9 +1216,7 @@ impl Router {
     pub(crate) fn empty_pt(&self, v: usize, l: usize) -> bool {
         match self.m.kind[v] {
             Kind::Site => self.vias[v].is_none(),
-            Kind::Pad => !self.m.group_has(self.m.group_on(v, l), l),
-            Kind::Center => !self.m.pads[self.m.owner[v].unwrap()].on(l),
-            Kind::Outline => false,
+            _ => self.m.bare(v, l),
         }
     }
 
@@ -1262,7 +1261,7 @@ impl Router {
         let cs = &self.cutset;
         let mut worst = 0.0f64;
         let mut hist = 0.0f64;
-        for &ci in &cs.by_tri[l * nt + t] {
+        for &(ci, cin, cout) in &cs.by_tri[l * nt + t] {
             let ci = ci as usize;
             let nets = &self.cut_nets[ci];
             let c = &cs.cuts[ci];
@@ -1271,12 +1270,8 @@ impl Router {
             }
             // history (PathFinder): a cut that has been in conflict is expensive by itself — otherwise a net
             // crossing a cut twice does not see its own overflow (its first pass is not recorded yet)
-            if self.hist_c[ci] > 0.0 {
-                if let Some(&(_, cin, cout)) = c.steps.iter().find(|s| s.0 as usize == t) {
-                    if chords_cross(c1, c2, cin, cout) {
-                        hist += self.hist_c[ci] * HIST_UNIT;
-                    }
-                }
+            if self.hist_c[ci] > 0.0 && chords_cross(c1, c2, cin, cout) {
+                hist += self.hist_c[ci] * HIST_UNIT;
             }
             // margin larger than the trace width plus clearance — will not overflow
             if nets.is_empty() {
@@ -1289,7 +1284,6 @@ impl Router {
             } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + self.cw_max(l, net, &nets) {
                 continue;
             }
-            let Some(&(_, cin, cout)) = c.steps.iter().find(|s| s.0 as usize == t) else { continue };
             if !chords_cross(c1, c2, cin, cout) {
                 continue;
             }
@@ -3103,7 +3097,7 @@ impl Router {
         let mut ts: Vec<usize> = (j0 - 1..=j1).map(|k| pt[k].unwrap() as usize).chain(tris.iter().copied()).map(|t| self.it(l, t)).collect();
         ts.sort_unstable();
         ts.dedup();
-        let mut cis: Vec<usize> = ts.iter().flat_map(|&i| self.cutset.by_tri[i].iter().map(|&c| c as usize)).collect();
+        let mut cis: Vec<usize> = ts.iter().flat_map(|&i| self.cutset.by_tri[i].iter().map(|x| x.0 as usize)).collect();
         cis.sort_unstable();
         cis.dedup();
         let ne = m.edges.len();

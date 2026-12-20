@@ -80,6 +80,8 @@ pub struct Mesh {
     pub group_of: Vec<usize>,
     /// the layers a group's pads have copper on (see [`Mesh::group_has`])
     pub group_layers: Vec<LayerMask>,
+    /// per vertex: the layers it has no copper on (see [`Mesh::bare`]; a via site's copper is the router's)
+    pub bare: Vec<LayerMask>,
     pub edges: Vec<[usize; 2]>,
     pub edge_tris: Vec<[Option<usize>; 2]>,
     /// edge i of a triangle joins tris[t][i] and tris[t][(i+1)%3]
@@ -131,6 +133,11 @@ impl Mesh {
             Some(o) if !self.group_has(g, l) && self.group_has(self.group_of[o], l) => self.group_of[o],
             _ => g,
         }
+    }
+    /// Has vertex v no copper on layer l: a pad vertex whose group has none there, a center off its pad's
+    /// layers, a via site (whether a via is there is the router's).
+    pub fn bare(&self, v: usize, l: usize) -> bool {
+        self.bare[v] & (1 << l) != 0
     }
     /// Has group g copper on layer l (a pad of it on l).
     pub fn group_has(&self, g: usize, l: usize) -> bool {
@@ -682,7 +689,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             .collect(),
         hole_clearance: b.rules.hole_clearance,
     };
-    Ok(Mesh {
+    let mut m = Mesh {
+        bare: Vec::new(),
         layers,
         net_names,
         xy,
@@ -705,7 +713,21 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         edge_clearance: b.rules.edge_clearance,
         walls,
         vgrid,
-    })
+    };
+    let nl = m.layers.len();
+    m.bare = (0..m.xy.len())
+        .map(|v| {
+            (0..nl)
+                .filter(|&l| match m.kind[v] {
+                    Kind::Site => true,
+                    Kind::Pad => !m.group_has(m.group_on(v, l), l),
+                    Kind::Center => !m.pads[m.owner[v].unwrap()].on(l),
+                    Kind::Outline => false,
+                })
+                .fold(0, |a, l| a | 1 << l)
+        })
+        .collect();
+    Ok(m)
 }
 
 /// How far the points `pts` of a true outline stick out past each edge of `ring` (edge k: ring[k] to
