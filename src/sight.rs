@@ -88,6 +88,13 @@ fn span(p: Pt, mut pts: impl Iterator<Item = Pt>) -> Option<(f64, f64)> {
     (hi - lo < PI).then(|| ((a0 + lo).rem_euclid(TAU), hi - lo))
 }
 
+/// The busy cells of a layer of the grid (`Sight::busy`) found fast: per cell, the next busy one at or after it
+/// in its row (x; `w` if none) and in its column (y; `h` if none).
+pub struct Busy {
+    row: Vec<u32>,
+    col: Vec<u32>,
+}
+
 /// Disjoint covered angles in [0, 2π), merged.
 #[derive(Default)]
 struct Cover(Vec<(f64, f64)>);
@@ -205,6 +212,33 @@ impl Sight {
         (self.size.0 * self.size.1) as usize
     }
 
+    /// The cells of layer l a walk has to look at: those `wanted` asks about and those holding a blocker (most hold
+    /// neither, and the walk passes them by).
+    pub fn busy(&self, l: usize, wanted: impl Fn(usize) -> bool) -> Busy {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let full = |i: usize| wanted(i) || !self.pads[l].get(i).is_empty() || !self.edges.get(i).is_empty();
+        let (mut row, mut col) = (vec![0u32; w * h], vec![0u32; w * h]);
+        for y in 0..h {
+            let mut next = w as u32;
+            for x in (0..w).rev() {
+                if full(y * w + x) {
+                    next = x as u32;
+                }
+                row[y * w + x] = next;
+            }
+        }
+        for x in 0..w {
+            let mut next = h as u32;
+            for y in (0..h).rev() {
+                if full(y * w + x) {
+                    next = y as u32;
+                }
+                col[x * h + y] = next;
+            }
+        }
+        Busy { row, col }
+    }
+
     /// Length of the board's diagonal: longer than any line on it.
     pub fn diagonal(&self) -> f64 {
         (self.bbox[2] - self.bbox[0]).phypot(self.bbox[3] - self.bbox[1])
@@ -213,7 +247,7 @@ impl Sight {
     /// Calls `f` with the slot of every cell of layer l seen from p that `wanted` asks about (by slot; whether a cell is seen
     /// is the dear part of the walk, and most cells hold nothing to see). Pads in `own` (the copper p is on) hide
     /// nothing.
-    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], wanted: impl Fn(usize) -> bool, mut f: impl FnMut(usize)) {
+    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], busy: &Busy, wanted: impl Fn(usize) -> bool, mut f: impl FnMut(usize)) {
         let c = cell(p);
         let reach = [p[0] - self.bbox[0], p[1] - self.bbox[1], self.bbox[2] - p[0], self.bbox[3] - p[1]].into_iter().fold(0.0f64, f64::max);
         let last = (reach / STEP).ceil() as i64 + 1;
@@ -238,8 +272,7 @@ impl Sight {
                 break;
             }
             let mut visit = |x: Cell| {
-                // a cell off the grid is off the board
-                let Some(i) = self.slot(x) else { return };
+                let i = self.slot(x).unwrap();
                 let (lo, hi) = ([x.0 as f64 * STEP, x.1 as f64 * STEP], [(x.0 + 1) as f64 * STEP, (x.1 + 1) as f64 * STEP]);
                 if hi[0] < self.bbox[0] || hi[1] < self.bbox[1] || lo[0] > self.bbox[2] || lo[1] > self.bbox[3] {
                     return;
@@ -271,18 +304,49 @@ impl Sight {
                     }
                 }
             };
-            // the ring's cells in a fixed order: the order the caller sees them in
+            // the ring's busy cells (a cell off the grid is off the board) in a fixed order, the order the caller
+            // sees them in: its rows (y - k, y + k) by x, the lower first at each, then its columns (x - k,
+            // x + k) between them by y, the left first at each
+            let (o, (w, h)) = (self.origin, self.size);
+            let (cx, cy) = (c.0 - o.0, c.1 - o.1);
             if k == 0 {
-                visit(c);
+                if (0..w).contains(&cx) && (0..h).contains(&cy) && busy.row[(cy * w + cx) as usize] == cx as u32 {
+                    visit(c);
+                }
             } else {
-                for i in -k..=k {
-                    visit((c.0 + i, c.1 - k));
-                    visit((c.0 + i, c.1 + k));
-                }
-                for i in -k + 1..k {
-                    visit((c.0 - k, c.1 + i));
-                    visit((c.0 + k, c.1 + i));
-                }
+                // two lines of cells, a and b, each from `from` to `to` (in grid coordinates) where on the grid,
+                // their busy cells merged by position along them
+                let both = |a: Option<i64>, b: Option<i64>, from: i64, to: i64, along_x: bool, visit: &mut dyn FnMut(Cell)| {
+                    let (lo, hi) = (from.max(0), to.min(if along_x { w } else { h } - 1));
+                    if lo > hi {
+                        return;
+                    }
+                    let next = |line: Option<i64>, at: i64| -> i64 {
+                        match line {
+                            Some(q) if at <= hi => {
+                                let n = if along_x { busy.row[(q * w + at) as usize] } else { busy.col[(q * h + at) as usize] } as i64;
+                                if n <= hi { n } else { i64::MAX }
+                            }
+                            _ => i64::MAX,
+                        }
+                    };
+                    let cell = |q: i64, at: i64| if along_x { (at + o.0, q + o.1) } else { (q + o.0, at + o.1) };
+                    let (mut na, mut nb) = (next(a, lo), next(b, lo));
+                    while na.min(nb) != i64::MAX {
+                        let at = na.min(nb);
+                        if na == at {
+                            visit(cell(a.unwrap(), at));
+                            na = next(a, at + 1);
+                        }
+                        if nb == at {
+                            visit(cell(b.unwrap(), at));
+                            nb = next(b, at + 1);
+                        }
+                    }
+                };
+                let on = |q: i64, n: i64| (0..n).contains(&q).then_some(q);
+                both(on(cy - k, h), on(cy + k, h), cx - k, cx + k, true, &mut visit);
+                both(on(cx - k, w), on(cx + k, w), cy - k + 1, cy + k - 1, false, &mut visit);
             }
         }
     }

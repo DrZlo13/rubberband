@@ -1071,13 +1071,14 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
             by_cell[t.l][s].1.push(i);
         }
     }
+    let busy: Vec<crate::sight::Busy> = (0..nl).map(|l| sk.sight.busy(l, |i| !by_cell[l][i].0.is_empty() || !by_cell[l][i].1.is_empty())).collect();
     // the features and terminals p sees on layer l through free space, but `own`; `mine`: the pads of the copper
     // p is on (they hide nothing from it)
     let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
         let mut fs: HashMap<Feat, usize> = HashMap::default();
         let mut ts: Vec<usize> = Vec::new();
         let cells = &by_cell[l];
-        sk.sight.walk(m, l, p, mine, |i| !cells[i].0.is_empty() || !cells[i].1.is_empty(), |i| {
+        sk.sight.walk(m, l, p, mine, &busy[l], |i| !cells[i].0.is_empty() || !cells[i].1.is_empty(), |i| {
             let (f, t) = &cells[i];
             for &(f, w) in f {
                 fs.entry(f).or_insert(w);
