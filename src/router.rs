@@ -2489,13 +2489,24 @@ impl Router {
         f.hist_e.iter_mut().for_each(|x| *x = 0.0);
         f.hist_c.iter_mut().for_each(|x| *x = 0.0);
         (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
+        // each on a copy of the empty board of its own, all at once
         let mut alone: Vec<(f64, Vec<(usize, usize)>)> = vec![(0.0, Vec::new()); self.paths.len()];
-        for &n in &self.nets {
-            if !self.pour[n] && !failed.contains(&n) && f.route_net(n) {
-                let way = f.paths[n].iter().zip(&f.path_tris[n]).flat_map(|(st, ts)| st.iter().zip(ts).filter_map(|(s, t)| t.map(|t| (s.layer(), t as usize)))).collect();
-                alone[n] = (f.net_length(n), way);
-            }
-            f.ripup(n);
+        let ways: Vec<(usize, (f64, Vec<(usize, usize)>))> = {
+            use rayon::prelude::*;
+            self.nets
+                .par_iter()
+                .filter(|&&n| !self.pour[n] && !failed.contains(&n))
+                .filter_map(|&n| {
+                    let mut f = f.clone();
+                    f.route_net(n).then(|| {
+                        let way = f.paths[n].iter().zip(&f.path_tris[n]).flat_map(|(st, ts)| st.iter().zip(ts).filter_map(|(s, t)| t.map(|t| (s.layer(), t as usize)))).collect();
+                        (n, (f.net_length(n), way))
+                    })
+                })
+                .collect()
+        };
+        for (n, w) in ways {
+            alone[n] = w;
         }
         drop(f);
         let vias_of = |r: &Router, n: usize| r.vias.iter().filter(|&&x| x == Some(n as u32)).count();
@@ -2564,11 +2575,18 @@ impl Router {
                 (ok, vias_of(r, n), r.net_length(n) - len0, score(&r.conflicts()))
             };
             let mut cands: Vec<(f64, f64, usize, f64)> = Vec::new();
-            for k in 1..=TIDY_STEPS {
-                let price = self.p.via_cost * (1u32 << k) as f64;
-                let snap = self.snapshot();
-                let (ok, v1, more, c1) = at(self, price);
-                self.restore(snap);
+            // the prices tried at once, each on a copy of the state of its own
+            let tries: Vec<(f64, (bool, usize, f64, (usize, usize)))> = {
+                use rayon::prelude::*;
+                (1..=TIDY_STEPS)
+                    .into_par_iter()
+                    .map(|k| {
+                        let price = self.p.via_cost * (1u32 << k) as f64;
+                        (price, at(&mut self.clone(), price))
+                    })
+                    .collect()
+            };
+            for (price, (ok, v1, more, c1)) in tries {
                 let gain = (v0 as f64 - v1 as f64) * unit - more;
                 if ok && v1 < v0 && gain >= 0.0 && c1.0 <= c0.0 && c1.1 <= c0.1 {
                     cands.push((gain, price, v1, more));
