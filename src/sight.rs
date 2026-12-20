@@ -13,7 +13,7 @@
 use crate::fm::Portable;
 use crate::board::Pt;
 use crate::mesh::Mesh;
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use rustc_hash::FxHashSet as HashSet;
 use std::f64::consts::{PI, TAU};
 
 /// Grid step of the walk, mm.
@@ -26,12 +26,41 @@ pub fn cell(p: Pt) -> Cell {
     ((p[0] / STEP).floor() as i64, (p[1] / STEP).floor() as i64)
 }
 
-/// Blockers by cell, per layer: pads (index in the mesh) and board edge segments.
+/// Blockers by cell, per layer: pads (index in the mesh) and board edge segments, in a dense grid over the board
+/// (a cell past it is never walked).
 pub struct Sight {
-    pads: Vec<HashMap<Cell, Vec<u32>>>,
-    edges: HashMap<Cell, Vec<u32>>,
+    /// The grid's first cell and its size in cells.
+    origin: Cell,
+    size: (i64, i64),
+    /// Per layer, the pads of each cell: `items[start[i]..start[i + 1]]` for slot i.
+    pads: Vec<Lists>,
+    edges: Lists,
     edge_seg: Vec<(Pt, Pt)>,
     bbox: [f64; 4],
+}
+
+/// A list per slot of the grid.
+struct Lists {
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl Lists {
+    fn new(slots: usize, mut by_slot: Vec<(usize, u32)>) -> Lists {
+        by_slot.sort_by_key(|x| x.0);
+        let mut start = vec![0u32; slots + 1];
+        for &(i, _) in &by_slot {
+            start[i + 1] += 1;
+        }
+        for i in 0..slots {
+            start[i + 1] += start[i];
+        }
+        Lists { start, items: by_slot.into_iter().map(|x| x.1).collect() }
+    }
+
+    fn get(&self, i: usize) -> &[u32] {
+        &self.items[self.start[i] as usize..self.start[i + 1] as usize]
+    }
 }
 
 /// Angle span seen from p: (start, width), width under π, or none (p inside or the span half a turn or more).
@@ -104,31 +133,63 @@ impl Sight {
     /// `edges`: the board's boundary segments (outline and cutouts).
     pub fn new(m: &Mesh, edges: &[(Pt, Pt)]) -> Sight {
         let nl = m.layers.len();
-        let mut pads: Vec<HashMap<Cell, Vec<u32>>> = vec![HashMap::default(); nl];
+        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for &(a, b) in edges {
+            for q in [a, b] {
+                bbox = [bbox[0].min(q[0]), bbox[1].min(q[1]), bbox[2].max(q[0]), bbox[3].max(q[1])];
+            }
+        }
+        // every cell the walk may visit (one touching the board), and a cell more on each side
+        let (lo, hi) = if edges.is_empty() { ((0, 0), (0, 0)) } else { (cell([bbox[0], bbox[1]]), cell([bbox[2], bbox[3]])) };
+        let origin = (lo.0 - 1, lo.1 - 1);
+        let size = (hi.0 - lo.0 + 3, hi.1 - lo.1 + 3);
+        let slots = (size.0 * size.1) as usize;
+        let slot = |c: Cell| -> Option<usize> {
+            let (x, y) = (c.0 - origin.0, c.1 - origin.1);
+            (x >= 0 && y >= 0 && x < size.0 && y < size.1).then(|| (y * size.0 + x) as usize)
+        };
+        let mut pads: Vec<Vec<(usize, u32)>> = vec![Vec::new(); nl];
         for (i, p) in m.pads.iter().enumerate() {
             let (c0, c1) = (cell([p.bbox[0], p.bbox[1]]), cell([p.bbox[2], p.bbox[3]]));
             for l in (0..nl).filter(|&l| p.on(l)) {
                 for x in c0.0..=c1.0 {
                     for y in c0.1..=c1.1 {
-                        pads[l].entry((x, y)).or_default().push(i as u32);
+                        if let Some(s) = slot((x, y)) {
+                            pads[l].push((s, i as u32));
+                        }
                     }
                 }
             }
         }
-        let mut cells: HashMap<Cell, Vec<u32>> = HashMap::default();
-        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut cells: Vec<(usize, u32)> = Vec::new();
         for (i, &(a, b)) in edges.iter().enumerate() {
             let (c0, c1) = (cell([a[0].min(b[0]), a[1].min(b[1])]), cell([a[0].max(b[0]), a[1].max(b[1])]));
             for x in c0.0..=c1.0 {
                 for y in c0.1..=c1.1 {
-                    cells.entry((x, y)).or_default().push(i as u32);
+                    if let Some(s) = slot((x, y)) {
+                        cells.push((s, i as u32));
+                    }
                 }
             }
-            for q in [a, b] {
-                bbox = [bbox[0].min(q[0]), bbox[1].min(q[1]), bbox[2].max(q[0]), bbox[3].max(q[1])];
-            }
         }
-        Sight { pads, edges: cells, edge_seg: edges.to_vec(), bbox }
+        Sight {
+            origin,
+            size,
+            pads: pads.into_iter().map(|v| Lists::new(slots, v)).collect(),
+            edges: Lists::new(slots, cells),
+            edge_seg: edges.to_vec(),
+            bbox,
+        }
+    }
+
+    /// The grid's slot of a cell, none past it: `slots()` of them.
+    pub fn slot(&self, c: Cell) -> Option<usize> {
+        let (x, y) = (c.0 - self.origin.0, c.1 - self.origin.1);
+        (x >= 0 && y >= 0 && x < self.size.0 && y < self.size.1).then(|| (y * self.size.0 + x) as usize)
+    }
+
+    pub fn slots(&self) -> usize {
+        (self.size.0 * self.size.1) as usize
     }
 
     /// Length of the board's diagonal: longer than any line on it.
@@ -136,9 +197,10 @@ impl Sight {
         (self.bbox[2] - self.bbox[0]).phypot(self.bbox[3] - self.bbox[1])
     }
 
-    /// Calls `f` with every cell of layer l seen from p that `wanted` asks about (whether a cell is seen is the
-    /// dear part of the walk, and most cells hold nothing to see). Pads in `own` (the copper p is on) hide nothing.
-    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], wanted: impl Fn(Cell) -> bool, mut f: impl FnMut(Cell)) {
+    /// Calls `f` with the slot of every cell of layer l seen from p that `wanted` asks about (by slot; whether a cell is seen
+    /// is the dear part of the walk, and most cells hold nothing to see). Pads in `own` (the copper p is on) hide
+    /// nothing.
+    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], wanted: impl Fn(usize) -> bool, mut f: impl FnMut(usize)) {
         let c = cell(p);
         let reach = [p[0] - self.bbox[0], p[1] - self.bbox[1], self.bbox[2] - p[0], self.bbox[3] - p[1]].into_iter().fold(0.0f64, f64::max);
         let last = (reach / STEP).ceil() as i64 + 1;
@@ -161,31 +223,21 @@ impl Sight {
             if cover.full() {
                 break;
             }
-            let ring: Vec<Cell> = if k == 0 {
-                vec![c]
-            } else {
-                let mut v = Vec::with_capacity(8 * k as usize);
-                for i in -k..=k {
-                    v.extend([(c.0 + i, c.1 - k), (c.0 + i, c.1 + k)]);
-                }
-                for i in -k + 1..k {
-                    v.extend([(c.0 - k, c.1 + i), (c.0 + k, c.1 + i)]);
-                }
-                v
-            };
-            for x in ring {
+            let mut visit = |x: Cell| {
+                // a cell off the grid is off the board
+                let Some(i) = self.slot(x) else { return };
                 let (lo, hi) = ([x.0 as f64 * STEP, x.1 as f64 * STEP], [(x.0 + 1) as f64 * STEP, (x.1 + 1) as f64 * STEP]);
                 if hi[0] < self.bbox[0] || hi[1] < self.bbox[1] || lo[0] > self.bbox[2] || lo[1] > self.bbox[3] {
-                    continue;
+                    return;
                 }
-                if wanted(x) {
+                if wanted(i) {
                     let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
                     let hidden = k > 0 && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
                     if !hidden {
-                        f(x);
+                        f(i);
                     }
                 }
-                for &i in self.pads[l].get(&x).into_iter().flatten() {
+                for &i in self.pads[l].get(i) {
                     if own.contains(&(i as usize)) || !seen_pad.insert(i) {
                         continue;
                     }
@@ -194,7 +246,7 @@ impl Sight {
                         pending.push((far(&mut ring.iter().copied()), s));
                     }
                 }
-                for &i in self.edges.get(&x).into_iter().flatten() {
+                for &i in self.edges.get(i) {
                     if !seen_edge.insert(i) {
                         continue;
                     }
@@ -202,6 +254,19 @@ impl Sight {
                     if let Some(s) = span(p, [a, b].into_iter()) {
                         pending.push((far(&mut [a, b].into_iter()), s));
                     }
+                }
+            };
+            // the ring's cells in a fixed order: the order the caller sees them in
+            if k == 0 {
+                visit(c);
+            } else {
+                for i in -k..=k {
+                    visit((c.0 + i, c.1 - k));
+                    visit((c.0 + i, c.1 + k));
+                }
+                for i in -k + 1..k {
+                    visit((c.0 - k, c.1 + i));
+                    visit((c.0 + k, c.1 + i));
                 }
             }
         }

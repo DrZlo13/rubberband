@@ -1032,12 +1032,14 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     }
     // features (one vertex of each) and terminals by layer and cell of the walk (`crate::sight`) their copper
     // meets: a feature is near a point by its sides, not by its vertices
-    let mut by_cell: HashMap<(usize, crate::sight::Cell), (Vec<(Feat, usize)>, Vec<usize>)> = HashMap::default();
+    // (by the walk's slot of a cell: one past its grid is never walked)
+    let mut by_cell: Vec<Vec<(Vec<(Feat, usize)>, Vec<usize>)>> = vec![vec![Default::default(); sk.sight.slots()]; nl];
     let mut put = |l: usize, lo: Pt, hi: Pt, f: Feat, w: usize| {
         let (c0, c1) = (crate::sight::cell(lo), crate::sight::cell(hi));
         for x in c0.0..=c1.0 {
             for y in c0.1..=c1.1 {
-                let e = &mut by_cell.entry((l, (x, y))).or_default().0;
+                let Some(i) = sk.sight.slot((x, y)) else { continue };
+                let e = &mut by_cell[l][i].0;
                 if !e.iter().any(|z| z.0 == f) {
                     e.push((f, w));
                 }
@@ -1065,20 +1067,22 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
         }
     }
     for (i, t) in sk.terms.iter().enumerate().filter(|(_, t)| !in_via(r, t)) {
-        by_cell.entry((t.l, crate::sight::cell(t.e))).or_default().1.push(i);
+        if let Some(s) = sk.sight.slot(crate::sight::cell(t.e)) {
+            by_cell[t.l][s].1.push(i);
+        }
     }
     // the features and terminals p sees on layer l through free space, but `own`; `mine`: the pads of the copper
     // p is on (they hide nothing from it)
     let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
         let mut fs: HashMap<Feat, usize> = HashMap::default();
         let mut ts: Vec<usize> = Vec::new();
-        sk.sight.walk(m, l, p, mine, |c| by_cell.contains_key(&(l, c)), |c| {
-            if let Some((f, t)) = by_cell.get(&(l, c)) {
-                for &(f, w) in f {
-                    fs.entry(f).or_insert(w);
-                }
-                ts.extend_from_slice(t);
+        let cells = &by_cell[l];
+        sk.sight.walk(m, l, p, mine, |i| !cells[i].0.is_empty() || !cells[i].1.is_empty(), |i| {
+            let (f, t) = &cells[i];
+            for &(f, w) in f {
+                fs.entry(f).or_insert(w);
             }
+            ts.extend_from_slice(t);
         });
         if let Some(f) = own {
             fs.remove(&f);
