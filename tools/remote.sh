@@ -62,9 +62,24 @@ for kv in ${ENVS:-}; do penv="$penv\$env:${kv%%=*} = '${kv#*=}'; "; done
 IFS=';' read -r -a vars <<< "${VARIANTS:-}"
 [ ${#vars[@]} -eq 0 ] && vars=("")
 nv=${#vars[@]}
+# the longest jobs first (by a board's longest time in out/remote/; one never routed here before them all): a
+# long board started late runs on alone at the end
 for i in "${!vars[@]}"; do
   for b in $boards; do printf '%s\t%s\t%s\n' "$i" "$(basename "$b")" "${vars[$i]}"; done
-done > "$tmp/jobs.txt"
+done | python3 -c "
+import glob, json, os, sys
+jobs = [l.rstrip('\n') for l in sys.stdin if l.strip()]
+took_by = {}
+for f in glob.glob('out/remote/*.json'):
+    try:
+        took_by[os.path.basename(f)] = json.load(open(f))['stats']['seconds']
+    except Exception:
+        pass
+def took(board):
+    ts = [t for n, t in took_by.items() if n == board or n.endswith('_' + board)]
+    return max(ts) if ts else float('inf')
+print('\n'.join(sorted(jobs, key=lambda j: -took(j.split('\t')[1]))))
+" > "$tmp/jobs.txt"
 scp -q -o BatchMode=yes -o LogLevel=ERROR "$tmp/jobs.txt" "$REMOTE:$RDIR/"
 # the machine is shared: its load before routing says whether the times mean anything
 echo "remote load before routing: $($SSH '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average' | tr -d '\r')%"

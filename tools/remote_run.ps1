@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs the routing jobs of tools/remote.sh on the remote machine (from rbr\, with the boards in boards\ and the
 # router built in target\release): jobs.txt holds one job a line, "<variant>`t<board.json>`t<router args>".
-# At most $Jobs routers run at once, each at priority $Prio, the largest boards first: the machine is shared,
+# At most $Jobs routers run at once, each at priority $Prio, in the order of jobs.txt (the longest first, see
+# tools/remote.sh): the machine is shared,
 # and all of them at once (hundreds with variants) leave it no memory or time for anything else.
 param([int]$Jobs = 0, [string]$Prio = 'BelowNormal')
 $cpus = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
@@ -14,8 +15,8 @@ if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [int]($cpus / 2)) }
 if (-not $env:RAYON_NUM_THREADS) { $env:RAYON_NUM_THREADS = [Math]::Min($cpus, [Math]::Max(1, [Math]::Floor(2 * $cpus / $Jobs))) }
 $queue = Get-Content jobs.txt | Where-Object { $_ } | ForEach-Object {
     $f = $_ -split "`t"
-    [pscustomobject]@{ V = $f[0]; Board = $f[1]; Args = if ($f.Count -gt 2 -and $f[2]) { @($f[2] -split ' ' | Where-Object { $_ }) } else { @() }; Size = (Get-Item ("boards\" + $f[1])).Length }
-} | Sort-Object -Property Size -Descending
+    [pscustomobject]@{ V = $f[0]; Board = $f[1]; Args = if ($f.Count -gt 2 -and $f[2]) { @($f[2] -split ' ' | Where-Object { $_ }) } else { @() } }
+}
 $running = New-Object System.Collections.ArrayList
 foreach ($j in $queue) {
     while (@($running | Where-Object { -not $_.HasExited }).Count -ge $Jobs) { Start-Sleep -Milliseconds 500 }
