@@ -78,6 +78,8 @@ pub struct Mesh {
     /// crossings and both are constraints
     pub groups: Vec<Vec<usize>>,
     pub group_of: Vec<usize>,
+    /// the layers a group's pads have copper on (see [`Mesh::group_has`])
+    pub group_layers: Vec<LayerMask>,
     pub edges: Vec<[usize; 2]>,
     pub edge_tris: Vec<[Option<usize>; 2]>,
     /// edge i of a triangle joins tris[t][i] and tris[t][(i+1)%3]
@@ -125,11 +127,14 @@ impl Mesh {
     /// of two groups on different layers meet belongs to both), else the owner's group.
     pub fn group_on(&self, v: usize, l: usize) -> usize {
         let g = self.group_of[self.owner[v].unwrap()];
-        let on = |g: usize| self.groups[g].iter().any(|&p| self.pads[p].on(l));
         match self.owner2[v] {
-            Some(o) if !on(g) && on(self.group_of[o]) => self.group_of[o],
+            Some(o) if !self.group_has(g, l) && self.group_has(self.group_of[o], l) => self.group_of[o],
             _ => g,
         }
+    }
+    /// Has group g copper on layer l (a pad of it on l).
+    pub fn group_has(&self, g: usize, l: usize) -> bool {
+        self.group_layers[g] & (1 << l) != 0
     }
     /// Is pad vertex v on the ring of group g.
     pub fn in_group(&self, v: usize, g: usize) -> bool {
@@ -686,6 +691,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         owner2,
         tris,
         tri_pad,
+        group_layers: groups.iter().map(|g| g.iter().fold(0, |a, &p| a | pads[p].layers)).collect(),
         groups,
         group_of,
         edges,

@@ -60,14 +60,28 @@ fn key_f(k: u64) -> f64 {
     f64::from_bits(k)
 }
 
+/// `x.rem_euclid(3.0)`, without the division for the x boundary coordinates give (within a turn either way of
+/// [0, 3)): there one addition or subtraction, exact (Sterbenz), is the same value.
+fn rem3(x: f64) -> f64 {
+    if (0.0..3.0).contains(&x) {
+        x
+    } else if -3.0 < x && x < 0.0 {
+        x + 3.0
+    } else if (3.0..6.0).contains(&x) {
+        x - 3.0
+    } else {
+        x.rem_euclid(3.0)
+    }
+}
+
 fn between(x: f64, a: f64, b: f64) -> bool {
-    let d = (b - a).rem_euclid(3.0);
-    let y = (x - a).rem_euclid(3.0);
+    let d = rem3(b - a);
+    let y = rem3(x - a);
     1e-12 < y && y < d - 1e-12
 }
 
 fn same(a: f64, b: f64) -> bool {
-    ((a - b + 1.5).rem_euclid(3.0) - 1.5).abs() < 1e-12
+    (rem3(a - b + 1.5) - 1.5).abs() < 1e-12
 }
 
 pub fn chords_cross(p1: f64, p2: f64, q1: f64, q2: f64) -> bool {
@@ -803,10 +817,7 @@ impl Router {
                 cand.sort_unstable();
                 // an end that never becomes an obstacle on this layer (a pad vertex of
                 // another layer) is not needed by the cut; two via sites — only when close
-                let never = |w: usize| m.kind[w] == Kind::Pad && {
-                    let g = m.group_on(w, l);
-                    !m.groups[g].iter().any(|&p| m.pads[p].on(l))
-                };
+                let never = |w: usize| m.kind[w] == Kind::Pad && !m.group_has(m.group_on(w, l), l);
                 if never(u) {
                     return Vec::new();
                 }
@@ -1204,10 +1215,7 @@ impl Router {
     pub(crate) fn empty_pt(&self, v: usize, l: usize) -> bool {
         match self.m.kind[v] {
             Kind::Site => self.vias[v].is_none(),
-            Kind::Pad => {
-                let g = self.m.group_on(v, l);
-                !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l))
-            }
+            Kind::Pad => !self.m.group_has(self.m.group_on(v, l), l),
             Kind::Center => !self.m.pads[self.m.owner[v].unwrap()].on(l),
             Kind::Outline => false,
         }
@@ -1396,7 +1404,7 @@ impl Router {
                 // need clearance from the protrusion too
                 let g = self.m.group_on(v, l);
                 // no pad on this layer — empty site
-                if !self.m.groups[g].iter().any(|&p| self.m.pads[p].on(l)) {
+                if !self.m.group_has(g, l) {
                     return 0.0;
                 }
                 self.m.groups[g]
@@ -3375,6 +3383,21 @@ mod tests {
         }))
         .unwrap();
         crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn rem3_is_rem_euclid() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let edges = [-6.0, -3.0, -3.0 + 1e-16, -1e-300, -0.0, 0.0, 3.0 - 1e-16, 3.0, 6.0 - 1e-15, 6.0, 9.5];
+        for v in edges.into_iter().chain((0..100_000).map(|_| (next() >> 11) as f64 / (1u64 << 53) as f64 * 14.0 - 7.0)) {
+            assert_eq!(rem3(v).to_bits(), v.rem_euclid(3.0).to_bits(), "{v}");
+        }
     }
 
     #[test]
