@@ -345,7 +345,7 @@ pub struct Router {
     pub(crate) pair_gap: Vec<f64>,
     pub via_d: Vec<f64>,
     /// pairwise clearances from the board rules
-    pub clr: Clr,
+    pub clr: Arc<Clr>,
     /// router net → column of the clearance tables
     pub(crate) cn: Vec<usize>,
     net_pads: Vec<Vec<usize>>,
@@ -607,7 +607,7 @@ impl Router {
             partner,
             pair_gap,
             via_d,
-            clr,
+            clr: Arc::new(clr),
             cn,
             net_pads,
             pour_tris: pour_tris.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
