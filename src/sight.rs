@@ -136,8 +136,9 @@ impl Sight {
         (self.bbox[2] - self.bbox[0]).phypot(self.bbox[3] - self.bbox[1])
     }
 
-    /// Calls `f` with every cell of layer l seen from p. Pads in `own` (the copper p is on) hide nothing.
-    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], mut f: impl FnMut(Cell)) {
+    /// Calls `f` with every cell of layer l seen from p that `wanted` asks about (whether a cell is seen is the
+    /// dear part of the walk, and most cells hold nothing to see). Pads in `own` (the copper p is on) hide nothing.
+    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], wanted: impl Fn(Cell) -> bool, mut f: impl FnMut(Cell)) {
         let c = cell(p);
         let reach = [p[0] - self.bbox[0], p[1] - self.bbox[1], self.bbox[2] - p[0], self.bbox[3] - p[1]].into_iter().fold(0.0f64, f64::max);
         let last = (reach / STEP).ceil() as i64 + 1;
@@ -177,10 +178,12 @@ impl Sight {
                 if hi[0] < self.bbox[0] || hi[1] < self.bbox[1] || lo[0] > self.bbox[2] || lo[1] > self.bbox[3] {
                     continue;
                 }
-                let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
-                let hidden = k > 0 && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
-                if !hidden {
-                    f(x);
+                if wanted(x) {
+                    let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+                    let hidden = k > 0 && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
+                    if !hidden {
+                        f(x);
+                    }
                 }
                 for &i in self.pads[l].get(&x).into_iter().flatten() {
                     if own.contains(&(i as usize)) || !seen_pad.insert(i) {

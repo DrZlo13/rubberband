@@ -1072,7 +1072,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
         let mut fs: HashMap<Feat, usize> = HashMap::default();
         let mut ts: Vec<usize> = Vec::new();
-        sk.sight.walk(m, l, p, mine, |c| {
+        sk.sight.walk(m, l, p, mine, |c| by_cell.contains_key(&(l, c)), |c| {
             if let Some((f, t)) = by_cell.get(&(l, c)) {
                 for &(f, w) in f {
                     fs.entry(f).or_insert(w);
