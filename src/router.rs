@@ -140,6 +140,19 @@ struct TriEntry {
 
 const NO_SITE: u32 = u32::MAX;
 
+/// Per layer triangle (`it`), the places in its `CutSet::by_tri` of the cuts `tri_cuts` may price: both ends
+/// with copper, and with content, room for an empty one not sure, or a history. A place that may come in
+/// (a via at an end, content, a history) drops the list, one that goes leaves it (`tri_cuts` tests each
+/// anyway). A copy starts with none.
+#[derive(Default)]
+struct Live(Vec<Option<Box<[u32]>>>);
+
+impl Clone for Live {
+    fn clone(&self) -> Live {
+        Live::default()
+    }
+}
+
 #[derive(Default)]
 pub struct CutSet {
     pub cuts: Vec<Cut>,
@@ -397,6 +410,7 @@ pub struct Router {
     cut_free: Vec<f64>,
     cut_room: Vec<Option<[u32; 2]>>,
     hist_c: Vec<f64>,
+    live: Live,
     /// the board's pours filled before (shared between clones): `pour::check` of copper that changed away from
     /// a pour fills it again, not the others
     pub(crate) fills: Arc<crate::pour::Fills>,
@@ -646,6 +660,7 @@ impl Router {
             cut_free: Vec::new(),
             cut_room: Vec::new(),
             hist_c: Vec::new(),
+            live: Live::default(),
             fills: Arc::default(),
         };
         r.build_cuts();
@@ -903,6 +918,7 @@ impl Router {
             by_vert[c.v as usize].push(ci as u32);
         }
         self.cutset = Arc::new(CutSet { cuts, by_tri, by_vert });
+        self.live = Live::default();
         self.cut_nets = vec![Vec::new(); n];
         self.cut_need = vec![0.0; n];
         self.cut_free = vec![0.0; n];
@@ -929,6 +945,9 @@ impl Router {
         let cs = self.cutset.clone();
         let c = &cs.cuts[ci];
         let (nets, need, free, room) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.len, &c.steps);
+        if self.cut_nets[ci].is_empty() && !nets.is_empty() {
+            self.stale(ci);
+        }
         self.cut_nets[ci] = nets;
         self.cut_need[ci] = need;
         self.cut_free[ci] = free;
@@ -1311,9 +1330,10 @@ impl Router {
     /// does not hang on the chord, found once for all the chords a step tries in t.
     fn tri_cuts(&self, l: usize, t: usize, net: usize) -> Vec<TriCut> {
         let mut out = Vec::new();
-        let nt = self.m.tris.len();
+        let i = self.it(l, t);
         let cs = &self.cutset;
-        for e in &cs.by_tri[l * nt + t] {
+        let all = &cs.by_tri[i];
+        for e in self.live.0[i].as_ref().expect("live_at first").iter().map(|&k| &all[k as usize]) {
             // `empty_pt` of its ends
             if e.bare || e.sites.iter().any(|&v| v != NO_SITE && self.vias[v as usize].is_none()) {
                 continue;
@@ -1811,8 +1831,12 @@ impl Router {
                     if self.blocked(t, lu, net) {
                         continue;
                     }
+                    let i = self.it(lu, t);
+                    if !buf.tris.contains_key(&i) {
+                        self.live_at(i);
+                    }
                     let Bufs { gaps, tris, .. } = &mut *buf;
-                    let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
+                    let cuts = tris.entry(i).or_insert_with(|| self.tri_cuts(lu, t, net));
                     let c0 = self.coord_vert(t, vu);
                     let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
                     for w in [m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]] {
@@ -1828,8 +1852,12 @@ impl Router {
             S::E { l, e, key, t } => {
                 let (lu, e0, t) = (l as usize, e as usize, t as usize);
                 let c0 = self.coord_edge(t, e0, key_f(key));
+                let i = self.it(lu, t);
+                if !buf.tris.contains_key(&i) {
+                    self.live_at(i);
+                }
                 let Bufs { gaps, tris, .. } = &mut *buf;
-                let cuts = tris.entry(self.it(lu, t)).or_insert_with(|| self.tri_cuts(lu, t, net));
+                let cuts = tris.entry(i).or_insert_with(|| self.tri_cuts(lu, t, net));
                 let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
                 let w = self.m.tris[t][(i0 + 2) % 3];
                 if self.usable(w, lu, net) {
@@ -1979,8 +2007,44 @@ impl Router {
         ids.sort_unstable();
         ids.dedup();
         for ci in ids {
+            // a via there may give a cut its end
+            self.stale(ci as usize);
             self.refresh_cut(ci as usize);
         }
+    }
+
+    /// `Live` of the triangles cut `ci` runs through dropped.
+    fn stale(&mut self, ci: usize) {
+        if self.live.0.is_empty() {
+            return;
+        }
+        let c = &self.cutset.cuts[ci];
+        let base = c.l as usize * self.m.tris.len();
+        for s in &c.steps {
+            self.live.0[base + s.0 as usize] = None;
+        }
+    }
+
+    /// `Live` of layer triangle `i`, found if it is not.
+    fn live_at(&mut self, i: usize) {
+        if self.live.0.is_empty() {
+            self.live.0 = vec![None; self.nl * self.m.tris.len()];
+        }
+        if self.live.0[i].is_some() {
+            return;
+        }
+        let cs = &self.cutset;
+        let at: Box<[u32]> = cs.by_tri[i]
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.bare && e.sites.iter().all(|&v| v == NO_SITE || self.vias[v as usize].is_some()))
+            .filter(|(_, e)| {
+                let ci = e.ci as usize;
+                !(self.cut_nets[ci].is_empty() && cs.cuts[ci].empty_safe && self.hist_c[ci] == 0.0)
+            })
+            .map(|(k, _)| k as u32)
+            .collect();
+        self.live.0[i] = Some(at);
     }
 
     pub fn ripup(&mut self, net: usize) {
@@ -2273,6 +2337,7 @@ impl Router {
         self.cut_room = s.cut_room;
         self.cut_nets = s.cut_nets;
         self.stitch = s.stitch;
+        self.live = Live::default();
     }
 
     pub fn run(&mut self, log: &mut dyn FnMut(&str)) -> HashSet<usize> {
@@ -2831,6 +2896,9 @@ impl Router {
                 self.hist_e[i] += 1.0;
             }
             for &ci in &c.cuts {
+                if self.hist_c[ci] == 0.0 {
+                    self.stale(ci);
+                }
                 self.hist_c[ci] += 1.0;
             }
             self.p_cross *= self.p.growth;
@@ -2990,6 +3058,7 @@ impl Router {
     /// Clear the paths and the indexes, then commit `paths` (with the triangles of their chords) anew; the
     /// stitching vias stay.
     fn replay(&mut self, paths: &[Vec<Vec<S>>], tris: &[Vec<Vec<Option<u32>>>]) {
+        self.live = Live::default();
         self.crossings.iter_mut().for_each(Vec::clear);
         self.chords.iter_mut().for_each(Vec::clear);
         self.vias.iter_mut().for_each(|v| *v = None);
@@ -3276,6 +3345,7 @@ impl Router {
             }
             for (q, &c) in cis.iter().enumerate() {
                 (self.cut_nets[c], self.cut_need[c], self.cut_free[c], self.cut_room[c]) = saved_cuts[q].clone();
+                self.stale(c);
             }
             self.paths[net][pi] = st;
             self.path_tris[net][pi] = pt;
