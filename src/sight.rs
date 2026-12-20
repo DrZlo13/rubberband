@@ -64,9 +64,11 @@ impl Lists {
 }
 
 /// Angle span seen from p: (start, width), width under π, or none (p inside or the span half a turn or more).
-fn span(p: Pt, pts: impl Iterator<Item = Pt> + Clone) -> Option<(f64, f64)> {
-    let mut it = pts.clone();
-    let first = it.next()?;
+fn span(p: Pt, mut pts: impl Iterator<Item = Pt>) -> Option<(f64, f64)> {
+    let first = pts.next()?;
+    if (first[0] - p[0]).abs() < 1e-12 && (first[1] - p[1]).abs() < 1e-12 {
+        return None;
+    }
     let a0 = (first[1] - p[1]).patan2(first[0] - p[0]);
     let (mut lo, mut hi) = (0.0f64, 0.0f64);
     for q in pts {
@@ -100,10 +102,21 @@ impl Cover {
         }
     }
 
-    fn merge(&mut self) {
-        self.0.sort_by(|x, y| x.0.total_cmp(&y.0));
+    /// Merges the spans added since the last merge (`old` of them merged before) into the cover: the union
+    /// of them all, whatever their order.
+    fn merge(&mut self, old: usize) {
+        self.0[old..].sort_by(|x, y| x.0.total_cmp(&y.0));
+        let (done, new) = self.0.split_at(old);
         let mut out: Vec<(f64, f64)> = Vec::with_capacity(self.0.len());
-        for &(a, b) in &self.0 {
+        let (mut i, mut j) = (0, 0);
+        while i < done.len() || j < new.len() {
+            let (a, b) = if j == new.len() || i < done.len() && done[i].0 <= new[j].0 {
+                i += 1;
+                done[i - 1]
+            } else {
+                j += 1;
+                new[j - 1]
+            };
             match out.last_mut() {
                 Some(l) if a <= l.1 => l.1 = l.1.max(b),
                 _ => out.push((a, b)),
@@ -214,11 +227,12 @@ impl Sight {
             // the cells of ring k lie at least (k - 1) steps from p
             let near = (k - 1).max(0) as f64 * STEP;
             if pending.iter().any(|x| x.0 <= near) {
+                let old = cover.0.len();
                 for x in pending.iter().filter(|x| x.0 <= near) {
                     cover.add(x.1);
                 }
                 pending.retain(|x| x.0 > near);
-                cover.merge();
+                cover.merge(old);
             }
             if cover.full() {
                 break;
@@ -232,7 +246,8 @@ impl Sight {
                 }
                 if wanted(i) {
                     let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
-                    let hidden = k > 0 && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
+                    // nothing hides anything while nothing is covered
+                    let hidden = k > 0 && !cover.0.is_empty() && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
                     if !hidden {
                         f(i);
                     }
