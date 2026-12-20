@@ -34,7 +34,7 @@ use geo::algorithm::buffer::{BufferStyle, LineCap, LineJoin};
 use geo::algorithm::orient::{Direction, Orient};
 use geo::{Area, BooleanOps, Buffer, Contains, Coord, Distance, Euclidean, LineString, MultiPolygon, Point, Polygon, Relate};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// KiCad's slack on the minimum width (features of exactly that width survive).
 const EPS: f64 = 0.001;
@@ -200,16 +200,139 @@ struct Pour {
     reach: Vec<Vec<usize>>,
 }
 
+/// Pours of one board filled before, by what each is filled from (`Ctx::raw_key`): the same zone and layer
+/// with the same copper near it and the same pours filled before it is the same pour. A pour is known by a
+/// number never given twice. And the wires' clearance holes cut before, by the wire's points and the
+/// clearance: a pour whose copper changed somewhere cuts again only round what changed.
+#[derive(Default)]
+pub struct Fills(Mutex<FillsIn>);
+
+#[derive(Default)]
+struct FillsIn {
+    pours: HashMap<Vec<u64>, (u64, Arc<Pour>)>,
+    next: u64,
+    /// the box of each zone's outline within the board (`None`: no outline there)
+    boxes: HashMap<usize, Option<[f64; 4]>>,
+    capsules: HashMap<Vec<u64>, MultiPolygon<f64>>,
+}
+
+/// Pours and holes kept: past this many the older ones go (a board's pours are a few per zone and layer, its
+/// holes a few per wire).
+const FILLS: usize = 64;
+const CAPSULES: usize = 100_000;
+
+fn put_str(k: &mut Vec<u64>, s: &str) {
+    k.push(s.len() as u64);
+    k.extend(s.bytes().map(u64::from));
+}
+
 struct Ctx<'a> {
     b: &'a Board,
     cu: &'a Copper<'a>,
     clr: rules::Clr,
     board: MultiPolygon<f64>,
-    raw: HashMap<(usize, usize), Rc<Pour>>,
-    settled: HashMap<(usize, usize), Rc<Pour>>,
+    fills: &'a Fills,
+    raw: HashMap<(usize, usize), (u64, Arc<Pour>)>,
+    settled: HashMap<(usize, usize), Arc<Pour>>,
 }
 
 impl Ctx<'_> {
+    /// `capsule`, cut once for the same points and radius.
+    fn capsule(&self, pts: &[Pt], r: f64) -> MultiPolygon<f64> {
+        let mut key: Vec<u64> = pts.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]).collect();
+        key.push(r.to_bits());
+        if let Some(c) = self.fills.0.lock().unwrap().capsules.get(&key) {
+            return c.clone();
+        }
+        let c = capsule(pts, r);
+        let mut f = self.fills.0.lock().unwrap();
+        if f.capsules.len() >= CAPSULES {
+            f.capsules.clear();
+        }
+        f.capsules.insert(key, c.clone());
+        c
+    }
+
+    /// The zone's outline within the board.
+    fn outline(&self, zi: usize) -> MultiPolygon<f64> {
+        MultiPolygon(self.b.zones[zi].poly.iter().map(|p| poly(p)).collect()).intersection(&self.board)
+    }
+
+    /// What `pour` fills the zone on the layer from, but the board: the copper near the zone's outline (with
+    /// where it is in `Copper`, which numbers the items of `Pour::reach`) and the pours of the zones above it it
+    /// reads (`settled`: theirs on the layer, and whether any of theirs is reached).
+    fn raw_key(&mut self, zi: usize, li: usize) -> Vec<u64> {
+        let b = self.b;
+        let z = &b.zones[zi];
+        let ln = b.layers[li].name.as_str();
+        let cu = self.cu;
+        let mut k = vec![zi as u64, li as u64, cu.vias.len() as u64];
+        let known = self.fills.0.lock().unwrap().boxes.get(&zi).copied();
+        let obb = known.unwrap_or_else(|| {
+            let r: Vec<Pt> = self.outline(zi).0.iter().flat_map(ring).collect();
+            let x = (!r.is_empty()).then(|| bbox(&r));
+            self.fills.0.lock().unwrap().boxes.insert(zi, x);
+            x
+        });
+        if let Some(obb) = obb {
+            let near = |r: &[Pt], m: f64| {
+                let x = bbox(r);
+                x[0] - m <= obb[2] && x[2] + m >= obb[0] && x[1] - m <= obb[3] && x[3] + m >= obb[1]
+            };
+            for (t, (net, l, w, pts)) in cu.wires.iter().enumerate() {
+                if *l == ln && near(pts, NEAR + w) {
+                    k.push(t as u64);
+                    put_str(&mut k, net);
+                    k.push(w.to_bits());
+                    k.push(pts.len() as u64);
+                    k.extend(pts.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]));
+                }
+            }
+            for (v, (net, pos, d)) in cu.vias.iter().enumerate() {
+                if near(&[*pos], NEAR + d) {
+                    k.push(v as u64);
+                    put_str(&mut k, net);
+                    k.extend([pos[0].to_bits(), pos[1].to_bits(), d.to_bits()]);
+                }
+            }
+        }
+        let on = |o: &Zone| o.layers.iter().any(|l| l == ln);
+        for (oi, o) in b.zones.iter().enumerate() {
+            if o.above(z) && on(o) && (o.net == z.net || !o.net.is_empty()) {
+                let id = self.raw_id(oi, li).0;
+                k.extend([oi as u64, id, self.isolated(oi) as u64]);
+            }
+        }
+        k
+    }
+
+    /// The zone's layers in `Board::layers`.
+    fn layers(&self, zi: usize) -> Vec<usize> {
+        let b = self.b;
+        b.zones[zi].layers.iter().filter_map(|ln| b.layers.iter().position(|l| &l.name == ln)).collect()
+    }
+
+    fn raw_id(&mut self, zi: usize, li: usize) -> (u64, Arc<Pour>) {
+        if let Some(p) = self.raw.get(&(zi, li)) {
+            return p.clone();
+        }
+        let key = self.raw_key(zi, li);
+        let known = self.fills.0.lock().unwrap().pours.get(&key).cloned();
+        let p = known.unwrap_or_else(|| {
+            let p = Arc::new(self.pour(zi, li));
+            let mut f = self.fills.0.lock().unwrap();
+            if f.pours.len() >= FILLS {
+                f.pours.clear();
+            }
+            let id = f.next;
+            f.next += 1;
+            f.pours.insert(key, (id, p.clone()));
+            (id, p)
+        });
+        self.raw.insert((zi, li), p.clone());
+        p
+    }
+
     fn pour(&mut self, zi: usize, li: usize) -> Pour {
         let b = self.b;
         let z: &Zone = &b.zones[zi];
@@ -217,7 +340,7 @@ impl Ctx<'_> {
         // the outline within the board; the pour starts with the net's other pours on the layer that overlap it
         // (KiCad's smoothed outline: no notches where they meet), trimmed to the outline at the end
         let zpoly = |o: &Zone| MultiPolygon(o.poly.iter().map(|p| poly(p)).collect());
-        let outline = zpoly(z).intersection(&self.board);
+        let outline = self.outline(zi);
         let obb = {
             let r: Vec<Pt> = outline.0.iter().flat_map(ring).collect();
             if r.is_empty() {
@@ -273,7 +396,7 @@ impl Ctx<'_> {
         }
         for (net, l, w, pts) in &self.cu.wires {
             if *l == ln && *net != z.net && near(pts, NEAR + w) {
-                holes.push(capsule(pts, out(w / 2.0 + self.clr.zone(li, zi, rules::It::Track, self.clr.net(net)))));
+                holes.push(self.capsule(pts, out(w / 2.0 + self.clr.zone(li, zi, rules::It::Track, self.clr.net(net)))));
             }
         }
         for (net, pos, d) in &self.cu.vias {
@@ -406,7 +529,7 @@ impl Ctx<'_> {
                     // KiCad's tracks are segments: each one an item
                     let seg = [pts[s], pts[s + 1]];
                     let x = bbox(&seg);
-                    shapes.push((capsule(&seg, w / 2.0), [x[0] - w, x[1] - w, x[2] + w, x[3] + w], np + nv + 1_000_000 * t + s));
+                    shapes.push((self.capsule(&seg, w / 2.0), [x[0] - w, x[1] - w, x[2] + w, x[3] + w], np + nv + 1_000_000 * t + s));
                 }
             }
         }
@@ -446,28 +569,26 @@ impl Ctx<'_> {
         Pour { fill, thermal, blocked, landed, reach }
     }
 
+    /// Whether no piece of the zone's pours on any of its layers is reached.
+    fn isolated(&mut self, zi: usize) -> bool {
+        self.layers(zi).into_iter().all(|l| self.raw(zi, l).reach.iter().all(|r| r.is_empty()))
+    }
+
     /// The pour as filled, before islands go.
-    fn raw(&mut self, zi: usize, li: usize) -> Rc<Pour> {
-        if let Some(p) = self.raw.get(&(zi, li)) {
-            return p.clone();
-        }
-        let p = Rc::new(self.pour(zi, li));
-        self.raw.insert((zi, li), p.clone());
-        p
+    fn raw(&mut self, zi: usize, li: usize) -> Arc<Pour> {
+        self.raw_id(zi, li).1
     }
 
     /// The pour less its islands (pieces no copper of the net reaches) by the zone's mode, unless no piece on
     /// any of its layers is reached.
-    fn settled(&mut self, zi: usize, li: usize) -> Rc<Pour> {
+    fn settled(&mut self, zi: usize, li: usize) -> Arc<Pour> {
         if let Some(p) = self.settled.get(&(zi, li)) {
             return p.clone();
         }
         let b = self.b;
         let z = &b.zones[zi];
         let raw = self.raw(zi, li);
-        let layers: Vec<usize> = z.layers.iter().filter_map(|ln| b.layers.iter().position(|l| &l.name == ln)).collect();
-        let isolated = layers.iter().all(|&l| self.raw(zi, l).reach.iter().all(|r| r.is_empty()));
-        let p = if isolated || z.islands == 1 {
+        let p = if self.isolated(zi) || z.islands == 1 {
             raw
         } else {
             let keep = |pc: &Polygon<f64>, r: &Vec<usize>| {
@@ -475,7 +596,7 @@ impl Ctx<'_> {
             };
             let (fill, reach): (Vec<Polygon<f64>>, Vec<Vec<usize>>) =
                 raw.fill.0.iter().zip(&raw.reach).filter(|(pc, r)| keep(pc, r)).map(|(pc, r)| (pc.clone(), r.clone())).unzip();
-            Rc::new(Pour { fill: MultiPolygon(fill), thermal: raw.thermal.clone(), blocked: raw.blocked.clone(), landed: raw.landed.clone(), reach })
+            Arc::new(Pour { fill: MultiPolygon(fill), thermal: raw.thermal.clone(), blocked: raw.blocked.clone(), landed: raw.landed.clone(), reach })
         };
         self.settled.insert((zi, li), p.clone());
         p
@@ -562,10 +683,10 @@ impl Ctx<'_> {
     }
 }
 
-fn ctx<'a>(b: &'a Board, cu: &'a Copper<'a>) -> Ctx<'a> {
+fn ctx<'a>(b: &'a Board, cu: &'a Copper<'a>, fills: &'a Fills) -> Ctx<'a> {
     let board = MultiPolygon(b.outline.iter().map(|p| poly(p)).collect());
     let board = if b.rules.edge_clearance > 0.0 { grow(&board, -b.rules.edge_clearance) } else { board };
-    Ctx { b, cu, clr: rules::Clr::from_board(b), board, raw: HashMap::new(), settled: HashMap::new() }
+    Ctx { b, cu, clr: rules::Clr::from_board(b), board, fills, raw: HashMap::new(), settled: HashMap::new() }
 }
 
 /// A spoke that lands in its pour on the board without wires: (layer in `Board::layers`, the zone's net, axis
@@ -581,7 +702,8 @@ pub struct Lane {
 /// The spokes that land with no wires on the board, of the thermal pads that need all of them.
 pub fn lanes(b: &Board) -> Vec<Lane> {
     let cu = Copper { wires: Vec::new(), vias: Vec::new() };
-    let mut cx = ctx(b, &cu);
+    let fills = Fills::default();
+    let mut cx = ctx(b, &cu, &fills);
     let mut out = Vec::new();
     for (zi, z) in b.zones.iter().enumerate() {
         if z.net.is_empty() || b.rules.min_spokes == 0 {
@@ -598,9 +720,9 @@ pub fn lanes(b: &Board) -> Vec<Lane> {
     out
 }
 
-/// Pads whose thermal reliefs KiCad's DRC finds short of spokes.
-pub fn check(b: &Board, cu: &Copper) -> PourReport {
-    let mut cx = ctx(b, cu);
+/// Pads whose thermal reliefs KiCad's DRC finds short of spokes; `fills`: the board's pours filled before.
+pub fn check(b: &Board, cu: &Copper, fills: &Fills) -> PourReport {
+    let mut cx = ctx(b, cu, fills);
     let mut starved = Vec::new();
     for (zi, z) in b.zones.iter().enumerate() {
         if z.net.is_empty() {

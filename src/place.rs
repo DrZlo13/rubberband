@@ -350,7 +350,7 @@ pub fn starved_count(b: &Board, m: &Mesh, r: &Router) -> usize {
     let vias = r.vias.iter().enumerate()
         .filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_d[n as usize])))
         .collect();
-    crate::pour::check(b, &crate::pour::Copper { wires, vias }).starved.len()
+    crate::pour::check(b, &crate::pour::Copper { wires, vias }, &r.fills).starved.len()
 }
 
 struct Rng(u64);

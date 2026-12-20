@@ -322,7 +322,7 @@ fn main() -> anyhow::Result<()> {
         }
         "pourcheck" => {
             let t0 = Instant::now();
-            let rep = rubberband::pour::check(&b, &rubberband::pour::Copper::from_board(&b));
+            let rep = rubberband::pour::check(&b, &rubberband::pour::Copper::from_board(&b), &Default::default());
             eprintln!("pour check {:.2} s, starved {}:", t0.elapsed().as_secs_f64(), rep.starved.len());
             for s in &rep.starved {
                 println!("{} {}.{} spokes {}", s.layer, s.reference, s.num, s.spokes);

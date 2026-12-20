@@ -1786,7 +1786,7 @@ fn starved(r: &Router, b: &crate::board::Board, tracks: &[Track]) -> Vec<crate::
     let m = &r.m;
     let wires = tracks.iter().map(|t| (m.net_names[t.net].as_str(), m.layers[t.layer].as_str(), t.width, crate::check::axis(t))).collect();
     let vias = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_d[n as usize]))).collect();
-    crate::pour::check(b, &crate::pour::Copper { wires, vias }).starved
+    crate::pour::check(b, &crate::pour::Copper { wires, vias }, &r.fills).starved
 }
 
 /// Construction: each wire pulled taut around the forbidden zones of the features near its band.

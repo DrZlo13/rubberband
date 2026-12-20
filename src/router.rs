@@ -397,6 +397,9 @@ pub struct Router {
     cut_free: Vec<f64>,
     cut_room: Vec<Option<[u32; 2]>>,
     hist_c: Vec<f64>,
+    /// the board's pours filled before (shared between clones): `pour::check` of copper that changed away from
+    /// a pour fills it again, not the others
+    pub(crate) fills: Arc<crate::pour::Fills>,
 }
 
 /// A route's topology as written to `route.json` (`Router::topology`, `Router::set_topology`).
@@ -643,6 +646,7 @@ impl Router {
             cut_free: Vec::new(),
             cut_room: Vec::new(),
             hist_c: Vec::new(),
+            fills: Arc::default(),
         };
         r.build_cuts();
         r.build_site_near();
