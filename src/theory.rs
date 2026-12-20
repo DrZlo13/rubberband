@@ -289,6 +289,8 @@ pub struct Sketch {
     /// terminals of the bands that leave their end copper; `ends[b]`: band b's start and end terminal
     pub terms: Vec<Term>,
     ends: Vec<[Option<usize>; 2]>,
+    /// the terminals in the copper of each pad on each layer (`l * pads + pad`), in order
+    pad_terms: Vec<Vec<usize>>,
     grid: Vec<CellGrid>,
     /// the corners and ends of the clipped bands by layer and cell
     corner_grid: Vec<HashMap<(i64, i64), Vec<Pt>>>,
@@ -579,7 +581,19 @@ impl Sketch {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
         let sight = crate::sight::Sight::new(m, &outline.iter().map(|&(a, b, _)| (a, b)).collect::<Vec<_>>());
-        Sketch { runs, bands, terms, ends, grid, corner_grid, pads, outline, outline_grid, sight }
+        let np = m.pads.len();
+        let mut pad_terms = vec![Vec::new(); nl * np];
+        for (ti, t) in terms.iter().enumerate() {
+            if matches!(m.kind[t.v], Kind::Pad | Kind::Center) {
+                for &pad in &m.groups[m.group_on(t.v, t.l)] {
+                    let at: &mut Vec<usize> = &mut pad_terms[t.l * np + pad];
+                    if at.last() != Some(&ti) {
+                        at.push(ti);
+                    }
+                }
+            }
+        }
+        Sketch { runs, bands, terms, ends, pad_terms, grid, corner_grid, pads, outline, outline_grid, sight }
     }
 
     /// Corners and ends of the clipped bands of layer l in the box lo-hi.
@@ -1550,7 +1564,8 @@ fn half_cut(sk: &Sketch, r: &Router, l: usize, c: Pt, p: Pt, skip: Option<(usize
     let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().map(|x| (x.0, x.1 as u32)).collect();
     for pad in sk.pads_across(r, l, c, p, pads)? {
         let mut held = false;
-        for (ti, t) in sk.terms.iter().enumerate().filter(|(_, t)| t.l == l && matches!(r.m.kind[t.v], Kind::Pad | Kind::Center) && r.m.groups[r.m.group_on(t.v, l)].contains(&pad)) {
+        for &ti in &sk.pad_terms[l * r.m.pads.len() + pad] {
+            let t = &sk.terms[ti];
             let band = &sk.bands[t.band];
             let (pl, cl) = (&band.pts, &band.clip);
             // the band's run inside its end copper: from the clipped end to the end
