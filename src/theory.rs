@@ -1201,8 +1201,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     match &screen {
         Some(sc) => {
             let submit = |cuts: Vec<Cut>| {
-                let mut x = crate::screen::Cuts::default();
-                for c in &cuts {
+                let x = crate::screen::Cuts::of(cuts.par_iter().map(|c| {
                     let end = |e: End| -> (u32, bool, Hn) {
                         match e {
                             End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
@@ -1210,8 +1209,8 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                         }
                     };
                     let (a, b) = (end(c.a), end(c.b));
-                    x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
-                }
+                    (c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2)
+                }));
                 let p = sc.submit(&x);
                 (cuts, p)
             };

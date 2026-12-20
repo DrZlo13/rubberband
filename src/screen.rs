@@ -41,22 +41,30 @@ pub struct Sketch {
     pub nets: u32,
 }
 
-/// Cuts as the screen reads them.
-#[derive(Default)]
+/// Cuts as the screen reads them, as few bytes as they take: tens of millions go to the device in a cut test.
 pub struct Cuts {
-    /// per cut: its ends (x, y, x, y), nm
-    ends: Vec<i64>,
-    /// per cut: its layer, the bands of terminals at its ends (not its content), whether an end is a terminal
-    info: Vec<u32>,
+    /// per cut: its ends (x, y, x, y), nm (a board within ±2 m)
+    ends: Vec<[i32; 4]>,
+    /// per cut: its layer and, in bit 16, whether an end is a terminal; the bands of terminals at its ends (not its
+    /// content)
+    info: Vec<[u32; 3]>,
     /// per cut: the most its ends' clearances can take, half-nanometres
     bound: Vec<i64>,
 }
 
+/// A cut for the screen: its layer, ends (nm), the bands of terminals at its ends, whether an end is a terminal,
+/// the most its ends' clearances can take.
+pub type Cut = (usize, [i64; 2], [i64; 2], [u32; 2], bool, i64);
+
 impl Cuts {
-    pub fn push(&mut self, l: usize, a: [i64; 2], b: [i64; 2], bands: [u32; 2], term: bool, bound: i64) {
-        self.ends.extend_from_slice(&[a[0], a[1], b[0], b[1]]);
-        self.info.extend_from_slice(&[l as u32, bands[0], bands[1], term as u32]);
-        self.bound.push(bound);
+    /// The cuts `of`, put in their arrays together (many of them).
+    pub fn of(cuts: impl rayon::iter::IndexedParallelIterator<Item = Cut>) -> Cuts {
+        use rayon::prelude::*;
+        let nm = |x: i64| i32::try_from(x).expect("a board within ±2 m");
+        let (ends, (info, bound)) = cuts
+            .map(|(l, a, b, bands, term, bound)| ([nm(a[0]), nm(a[1]), nm(b[0]), nm(b[1])], ([l as u32 | (term as u32) << 16, bands[0], bands[1]], bound)))
+            .unzip();
+        Cuts { ends, info, bound }
     }
 
     pub fn len(&self) -> usize {
@@ -113,8 +121,8 @@ impl Screen {
         if n == 0 {
             return Pending { client: c, out: None, _inputs: Vec::new() };
         }
-        let ends = c.create_from_slice(i64::as_bytes(&cuts.ends));
-        let info = c.create_from_slice(u32::as_bytes(&cuts.info));
+        let ends = c.create_from_slice(i32::as_bytes(cuts.ends.as_flattened()));
+        let info = c.create_from_slice(u32::as_bytes(cuts.info.as_flattened()));
         let bound = c.create_from_slice(i64::as_bytes(&cuts.bound));
         let out = c.empty(n * 4);
         let b = |i: usize| unsafe { BufferArg::from_raw_parts(self.bufs[i].0.clone(), self.bufs[i].1) };
@@ -129,7 +137,7 @@ impl Screen {
                 CubeCount::Static(groups, 1, 1),
                 CubeDim::new_1d(DIM),
                 unsafe { BufferArg::from_raw_parts(ends.clone(), n * 4) },
-                unsafe { BufferArg::from_raw_parts(info.clone(), n * 4) },
+                unsafe { BufferArg::from_raw_parts(info.clone(), n * 3) },
                 unsafe { BufferArg::from_raw_parts(bound.clone(), n) },
                 b(0),
                 b(1),
@@ -237,7 +245,7 @@ fn cell_crossings(
 #[cube(launch)]
 #[allow(clippy::too_many_arguments)]
 fn screen_k(
-    ends: &[i64],
+    ends: &[i32],
     info: &[u32],
     bound: &[i64],
     seg: &[i64],
@@ -256,9 +264,10 @@ fn screen_k(
     let i = first + CUBE_POS_X * CUBE_DIM_X + UNIT_POS_X;
     if i < n {
         let iu = i as usize;
-        let (ax, ay, bx, by) = (ends[iu * 4], ends[iu * 4 + 1], ends[iu * 4 + 2], ends[iu * 4 + 3]);
-        let l = info[iu * 4];
-        let (skip_a, skip_b, term) = (info[iu * 4 + 1], info[iu * 4 + 2], info[iu * 4 + 3]);
+        let (ax, ay) = (i64::cast_from(ends[iu * 4]), i64::cast_from(ends[iu * 4 + 1]));
+        let (bx, by) = (i64::cast_from(ends[iu * 4 + 2]), i64::cast_from(ends[iu * 4 + 3]));
+        let l = info[iu * 3] & 0xffff;
+        let (skip_a, skip_b, term) = (info[iu * 3 + 1], info[iu * 3 + 2], info[iu * 3] >> 16);
         let mut verdict = 0u32.runtime();
         if ax != bx || ay != by {
             let lu = l as usize;
