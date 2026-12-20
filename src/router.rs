@@ -311,6 +311,39 @@ impl PinNeck {
     }
 }
 
+/// The routing a cut test reads (`theory::check`): the paths and what they lay down, the vias.
+#[derive(Clone)]
+struct Routed {
+    crossings: Vec<Vec<(f64, u32)>>,
+    chords: Vec<Vec<(u32, f64, f64)>>,
+    vias: Vec<Option<u32>>,
+    paths: Vec<Vec<Vec<S>>>,
+    path_tris: Vec<Vec<Vec<Option<u32>>>>,
+    stitch: Vec<(usize, u32)>,
+}
+
+impl Routed {
+    /// The same to the bit.
+    fn same(&self, o: &Routed) -> bool {
+        let f = |x: f64, y: f64| x.to_bits() == y.to_bits();
+        let cr = |a: &Vec<(f64, u32)>, b: &Vec<(f64, u32)>| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| f(x.0, y.0) && x.1 == y.1);
+        let ch = |a: &Vec<(u32, f64, f64)>, b: &Vec<(u32, f64, f64)>| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.0 == y.0 && f(x.1, y.1) && f(x.2, y.2));
+        self.vias == o.vias
+            && self.stitch == o.stitch
+            && self.paths == o.paths
+            && self.path_tris == o.path_tris
+            && self.crossings.len() == o.crossings.len()
+            && self.crossings.iter().zip(&o.crossings).all(|(a, b)| cr(a, b))
+            && self.chords.len() == o.chords.len()
+            && self.chords.iter().zip(&o.chords).all(|(a, b)| ch(a, b))
+    }
+}
+
+/// Cut tests of routings tested before, the latest last (the phases after negotiation test a routing one
+/// left again: `oracle`'s best, `drop_unsafe`, `undo_detours`, `tidy_vias`, `hold` begin where the one
+/// before ended).
+const CHECKED: usize = 2;
+
 /// Routing state for returning to the best negotiation iteration
 struct Snapshot {
     crossings: Vec<Vec<(f64, u32)>>,
@@ -411,6 +444,8 @@ pub struct Router {
     cut_room: Vec<Option<[u32; 2]>>,
     hist_c: Vec<f64>,
     live: Live,
+    /// cut tests of routings tested before (`checked`, shared between clones)
+    checked: Arc<std::sync::Mutex<Vec<(Routed, crate::theory::CutReport)>>>,
     /// the board's pours filled before (shared between clones): `pour::check` of copper that changed away from
     /// a pour fills it again, not the others
     pub(crate) fills: Arc<crate::pour::Fills>,
@@ -661,6 +696,7 @@ impl Router {
             cut_room: Vec::new(),
             hist_c: Vec::new(),
             live: Live::default(),
+            checked: Arc::default(),
             fills: Arc::default(),
         };
         r.build_cuts();
@@ -2309,6 +2345,32 @@ impl Router {
             moved += 1;
         }
         moved
+    }
+
+    fn routed(&self) -> Routed {
+        Routed {
+            crossings: self.crossings.clone(),
+            chords: self.chords.clone(),
+            vias: self.vias.clone(),
+            paths: self.paths.clone(),
+            path_tris: self.path_tris.clone(),
+            stitch: self.stitch.clone(),
+        }
+    }
+
+    /// The cut test of the routing as it is: `test`'s, or the one of the same routing tested before.
+    pub(crate) fn checked(&self, test: impl FnOnce() -> crate::theory::CutReport) -> crate::theory::CutReport {
+        let now = self.routed();
+        if let Some((_, rep)) = self.checked.lock().unwrap().iter().find(|(r, _)| r.same(&now)) {
+            return rep.clone();
+        }
+        let rep = test();
+        let mut known = self.checked.lock().unwrap();
+        if known.len() >= CHECKED {
+            known.remove(0);
+        }
+        known.push((now, rep.clone()));
+        rep
     }
 
     fn snapshot(&self) -> Snapshot {

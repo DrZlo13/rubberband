@@ -760,7 +760,7 @@ enum Start {
 const RUN: usize = 64;
 
 /// Result of the cut test.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct CutReport {
     /// cuts tested (with content)
     pub tested: usize,
@@ -1020,6 +1020,11 @@ fn end_bounds(r: &Router, sk: &Sketch) -> (Vec<Vec<Hn>>, Vec<Hn>) {
 }
 
 pub fn check(r: &Router, sk: &Sketch) -> CutReport {
+    r.checked(|| test_cuts(r, sk))
+}
+
+/// `check` of the routing as it is (`sk` its sketch).
+fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
     let nl = m.layers.len();
     // a terminal here is the disk of its wire's end at e: the copper a wire cannot avoid (where it leaves is the
