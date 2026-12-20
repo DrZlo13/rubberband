@@ -760,21 +760,21 @@ fn pour_spokes_and_keepouts() {
     };
     let none = pour::Copper { wires: vec![], vias: vec![] };
     let b = mk(json!([]));
-    assert_eq!(pour::check(&b, &none).starved.len(), 0);
+    assert_eq!(pour::check(&b, &none, &Default::default()).starved.len(), 0);
     // foreign tracks across the right, left and top spokes
     let cu = pour::Copper { wires: vec![
         ("X", "F.Cu", 0.2, vec![[10.65, 3.0], [10.65, 7.0]]),
         ("X", "F.Cu", 0.2, vec![[9.35, 3.0], [9.35, 7.0]]),
         ("X", "F.Cu", 0.2, vec![[8.0, 5.65], [12.0, 5.65]]),
     ], vias: vec![] };
-    assert_eq!(pour::check(&b, &cu).starved.len(), 1);
+    assert_eq!(pour::check(&b, &cu, &Default::default()).starved.len(), 1);
     // the same sides barred by keepouts
     let k = |r: Vec<Pt>| json!({"name": "K", "layers": ["F.Cu"], "poly": [[r]], "no_tracks": false, "no_vias": false, "no_pour": true});
     let b = mk(json!([k(rect(10.5, 3.0, 12.0, 7.0)), k(rect(8.0, 3.0, 9.5, 7.0)), k(rect(8.0, 5.5, 12.0, 7.0))]));
-    assert_eq!(pour::check(&b, &none).starved.len(), 1);
+    assert_eq!(pour::check(&b, &none, &Default::default()).starved.len(), 1);
     // keepouts that do not bar the pour change nothing
     let b = mk(json!([{"name": "K", "layers": ["F.Cu"], "poly": [[rect(10.5, 3.0, 12.0, 7.0)]], "no_tracks": true, "no_vias": true, "no_pour": false}]));
-    assert_eq!(pour::check(&b, &none).starved.len(), 0);
+    assert_eq!(pour::check(&b, &none, &Default::default()).starved.len(), 0);
 }
 
 /// The checks of this file see what they are for: a wire taken out leaves its net broken, a foreign track
