@@ -304,7 +304,7 @@ pub struct Sketch {
 fn in_copper(r: &Router, v: usize, l: usize, p: Pt) -> bool {
     let m = &r.m;
     match m.kind[v] {
-        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().any(|&i| m.pads[i].on(l) && in_ring(p, &m.pads[i].ring)),
+        Kind::Pad | Kind::Center => m.groups[m.group_on(v, l)].iter().any(|&i| m.pads[i].on(l) && m.pads[i].contains(p)),
         Kind::Site => r.vias[v].is_some_and(|n| dist(p, m.xy[v]) < r.via_d[n as usize] / 2.0),
         Kind::Outline => false,
     }

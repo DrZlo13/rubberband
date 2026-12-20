@@ -52,6 +52,14 @@ impl Pad {
         self.layers & (1 << l) != 0
     }
 
+    /// `in_ring(p, ring)`, a point off the ring's box (by more than the rounding of the crossings there) told
+    /// at once: none of the ring's edges spans its y, or all those that do lie to one side of it.
+    pub fn contains(&self, p: Pt) -> bool {
+        const PAST: f64 = 1e-9;
+        let b = self.bbox;
+        p[0] > b[0] - PAST && p[0] < b[2] + PAST && p[1] > b[1] - PAST && p[1] < b[3] + PAST && crate::geom::in_ring(p, &self.ring)
+    }
+
     /// Distance from p outside the ring to the true outline, at least (each edge less its sag).
     pub fn out_dist(&self, p: Pt) -> f64 {
         let n = self.ring.len();

@@ -95,9 +95,9 @@ pub struct Busy {
     col: Vec<u32>,
 }
 
-/// Disjoint covered angles in [0, 2π), merged.
+/// Disjoint covered angles in [0, 2π), merged (and room for the next merge).
 #[derive(Default)]
-struct Cover(Vec<(f64, f64)>);
+struct Cover(Vec<(f64, f64)>, Vec<(f64, f64)>);
 
 impl Cover {
     fn add(&mut self, (a, w): (f64, f64)) {
@@ -114,7 +114,8 @@ impl Cover {
     fn merge(&mut self, old: usize) {
         self.0[old..].sort_by(|x, y| x.0.total_cmp(&y.0));
         let (done, new) = self.0.split_at(old);
-        let mut out: Vec<(f64, f64)> = Vec::with_capacity(self.0.len());
+        let out = &mut self.1;
+        out.clear();
         let (mut i, mut j) = (0, 0);
         while i < done.len() || j < new.len() {
             let (a, b) = if j == new.len() || i < done.len() && done[i].0 <= new[j].0 {
@@ -129,7 +130,7 @@ impl Cover {
                 _ => out.push((a, b)),
             }
         }
-        self.0 = out;
+        std::mem::swap(&mut self.0, &mut self.1);
     }
 
     fn covers(&self, (a, w): (f64, f64)) -> bool {
