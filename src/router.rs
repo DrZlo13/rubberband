@@ -308,6 +308,7 @@ struct Snapshot {
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
     cut_nets: Vec<Vec<u32>>,
+    cut_room: Vec<Option<[u32; 2]>>,
     stitch: Vec<(usize, u32)>,
 }
 
@@ -388,11 +389,13 @@ pub struct Router {
     site_pads: Vec<Vec<(u32, f32)>>,
     site_nb: Vec<Vec<(u32, f32)>>,
     /// critical cuts (shared between clones) and their current contents: nets in order from u to v
-    /// (adjacent ones of the same net merged), required width and free length
+    /// (adjacent ones of the same net merged), required width and free length, the first and the last net
+    /// of those that take room (`strip_own`)
     pub cutset: Arc<CutSet>,
     cut_nets: Vec<Vec<u32>>,
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
+    cut_room: Vec<Option<[u32; 2]>>,
     hist_c: Vec<f64>,
 }
 
@@ -638,6 +641,7 @@ impl Router {
             cut_nets: Vec::new(),
             cut_need: Vec::new(),
             cut_free: Vec::new(),
+            cut_room: Vec::new(),
             hist_c: Vec::new(),
         };
         r.build_cuts();
@@ -898,6 +902,7 @@ impl Router {
         self.cut_nets = vec![Vec::new(); n];
         self.cut_need = vec![0.0; n];
         self.cut_free = vec![0.0; n];
+        self.cut_room = vec![None; n];
         self.hist_c = vec![0.0; n];
         // contents of the empty board (the free room of an empty cut is read by nothing, but a cut emptied
         // later holds it: the same state either way)
@@ -919,14 +924,15 @@ impl Router {
     fn refresh_cut(&mut self, ci: usize) {
         let cs = self.cutset.clone();
         let c = &cs.cuts[ci];
-        let (nets, need, free) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.len, &c.steps);
+        let (nets, need, free, room) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.len, &c.steps);
         self.cut_nets[ci] = nets;
         self.cut_need[ci] = need;
         self.cut_free[ci] = free;
+        self.cut_room[ci] = room;
     }
 
-    /// Cut contents: nets in order from u, required room, free room.
-    fn cut_content(&self, l: usize, u: usize, v: usize, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64) {
+    /// Cut contents: nets in order from u, required room, free room, the first and the last net taking room.
+    fn cut_content(&self, l: usize, u: usize, v: usize, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64, Option<[u32; 2]>) {
         let (pu, pv) = (self.m.xy[u], self.m.xy[v]);
         let d2 = len * len;
         let (nu, nv) = (self.vnet(u, l), self.vnet(v, l));
@@ -959,14 +965,18 @@ impl Router {
         }
         let nets: Vec<u32> = ys.iter().map(|x| x.0).collect();
         let room: Vec<u32> = self.strip_own(l, u, v, &ys).iter().map(|x| x.0).collect();
-        let (need, free) = if room.is_empty() {
-            (0.0, len)
-        } else {
-            let need = room.iter().map(|&n| self.w_at(n as usize, u).min(self.w_at(n as usize, v))).sum::<f64>() + self.spacing(l, room.iter().map(|&n| n as usize)) + self.p.cap_margin + room.len() as f64 * EPS;
-            let free = len - self.vclr_for(u, l, room[0] as usize) - self.vclr_for(v, l, room[room.len() - 1] as usize);
-            (need, free)
-        };
-        (nets, need, free)
+        if room.is_empty() {
+            return (nets, 0.0, len, None);
+        }
+        let need = room.iter().map(|&n| self.w_at(n as usize, u).min(self.w_at(n as usize, v))).sum::<f64>() + self.spacing(l, room.iter().map(|&n| n as usize)) + self.p.cap_margin + room.len() as f64 * EPS;
+        let ends = [room[0], room[room.len() - 1]];
+        (nets, need, self.room_free(l, u, v, len, ends), Some(ends))
+    }
+
+    /// Free room of a cut u–v whose room starts and ends with nets `ends`: its length less the clearances of
+    /// its ends.
+    fn room_free(&self, l: usize, u: usize, v: usize, len: f64, ends: [u32; 2]) -> f64 {
+        len - self.vclr_for(u, l, ends[0] as usize) - self.vclr_for(v, l, ends[1] as usize)
     }
 
     /// Chords of the topology crossed by the segment from vertex c to vertex o, in order from c: (distance,
@@ -1220,7 +1230,7 @@ impl Router {
                 if steps.len() < 2 {
                     continue; // mesh edge
                 }
-                let (nets, need, free) = self.cut_content(l, u, v, len, &steps);
+                let (nets, need, free, _) = self.cut_content(l, u, v, len, &steps);
                 if nets.is_empty() {
                     continue;
                 }
@@ -1277,7 +1287,7 @@ impl Router {
                 let full = ns.iter().map(|&n| self.width[n as usize]).sum::<f64>() + self.spacing(l, ns.iter().map(|&n| n as usize)) + self.p.cap_margin + ns.len() as f64 * EPS;
                 let names: Vec<String> = ns.iter().map(|&n| format!("{}:{:.2}/{:.2}/{:.2}", m.net_names[n as usize], self.width[n as usize], self.w_at(n as usize, lo), self.w_at(n as usize, hi))).collect();
                 let k = &self.cutset.cuts[ci];
-                let (fn_, fneed, ffree) = self.cut_content(l, lo, hi, k.len, &k.steps);
+                let (fn_, fneed, ffree, _) = self.cut_content(l, lo, hi, k.len, &k.steps);
                 format!("cut over {:.3} need {:.3} full {:.3} free {:.3} n {} fresh n {} need {:.3} free {:.3} {:?}", self.cut_over(ci), self.cut_need[ci], full, self.cut_free[ci], ns.len(), fn_.len(), fneed, ffree, names)
             }
             None => format!("nocut len {:.3}", dist(m.xy[u], m.xy[v])),
@@ -1736,8 +1746,18 @@ impl Router {
             if self.empty_pt(other, cl) || !self.cut_nets[ci].iter().any(|&n| n as usize != net) {
                 continue;
             }
-            let (nets, need, free) = self.cut_content(cl, cu, cv, c.len, &c.steps);
-            if !nets.is_empty() && need > free + 1e-9 {
+            // a net crossing it not: its chords and the nets taking room stay (none of them runs into the via's
+            // copper), only the via narrows the room at its end
+            let (need, free) = if self.cut_nets[ci].contains(&(net as u32)) {
+                let (_, need, free, _) = self.cut_content(cl, cu, cv, c.len, &c.steps);
+                (need, free)
+            } else {
+                match self.cut_room[ci] {
+                    Some(ends) => (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, ends)),
+                    None => continue,
+                }
+            };
+            if need > free + 1e-9 {
                 pen += self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + (need - free) / 0.5);
             }
         }
@@ -2232,6 +2252,7 @@ impl Router {
             path_tris: self.path_tris.clone(),
             cut_need: self.cut_need.clone(),
             cut_free: self.cut_free.clone(),
+            cut_room: self.cut_room.clone(),
             cut_nets: self.cut_nets.clone(),
             stitch: self.stitch.clone(),
         }
@@ -2245,6 +2266,7 @@ impl Router {
         self.path_tris = s.path_tris;
         self.cut_need = s.cut_need;
         self.cut_free = s.cut_free;
+        self.cut_room = s.cut_room;
         self.cut_nets = s.cut_nets;
         self.stitch = s.stitch;
     }
@@ -3016,7 +3038,7 @@ impl Router {
             }
         }
         for ci in 0..self.cut_need.len() {
-            if self.cut_nets[ci] != f.cut_nets[ci] || (self.cut_need[ci] - f.cut_need[ci]).abs() > 1e-9 || (self.cut_free[ci] - f.cut_free[ci]).abs() > 1e-9 {
+            if self.cut_nets[ci] != f.cut_nets[ci] || self.cut_room[ci] != f.cut_room[ci] || (self.cut_need[ci] - f.cut_need[ci]).abs() > 1e-9 || (self.cut_free[ci] - f.cut_free[ci]).abs() > 1e-9 {
                 out.push(format!("cut {ci}: nets {:?} need {} free {} rebuilt {:?} {} {}", self.cut_nets[ci], self.cut_need[ci], self.cut_free[ci], f.cut_nets[ci], f.cut_need[ci], f.cut_free[ci]));
             }
         }
@@ -3196,7 +3218,7 @@ impl Router {
         let before = badness(self);
         let saved_cross: Vec<Vec<(f64, u32)>> = es.iter().map(|&i| self.crossings[i].clone()).collect();
         let saved_chords: Vec<Vec<(u32, f64, f64)>> = ts.iter().map(|&i| self.chords[i].clone()).collect();
-        let saved_cuts: Vec<(Vec<u32>, f64, f64)> = cis.iter().map(|&c| (self.cut_nets[c].clone(), self.cut_need[c], self.cut_free[c])).collect();
+        let saved_cuts: Vec<(Vec<u32>, f64, f64, Option<[u32; 2]>)> = cis.iter().map(|&c| (self.cut_nets[c].clone(), self.cut_need[c], self.cut_free[c], self.cut_room[c])).collect();
         // remove the old: crossings of fan edges and chords in t_in, the fan and t_out
         let n32 = net as u32;
         let mut lt: Vec<(usize, usize)> = Vec::new();
@@ -3249,7 +3271,7 @@ impl Router {
                 self.chords[i] = saved_chords[q].clone();
             }
             for (q, &c) in cis.iter().enumerate() {
-                (self.cut_nets[c], self.cut_need[c], self.cut_free[c]) = saved_cuts[q].clone();
+                (self.cut_nets[c], self.cut_need[c], self.cut_free[c], self.cut_room[c]) = saved_cuts[q].clone();
             }
             self.paths[net][pi] = st;
             self.path_tris[net][pi] = pt;
