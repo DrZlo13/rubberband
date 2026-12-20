@@ -2574,37 +2574,36 @@ impl Router {
                 r.via_price = r.p.via_cost;
                 (ok, vias_of(r, n), r.net_length(n) - len0, score(&r.conflicts()))
             };
-            let mut cands: Vec<(f64, f64, usize, f64)> = Vec::new();
-            // the prices tried at once, each on a copy of the state of its own
-            let tries: Vec<(f64, (bool, usize, f64, (usize, usize)))> = {
+            // the prices tried at once, each on a copy of the state of its own, kept with the state it leaves
+            let tries: Vec<(Router, (bool, usize, f64, (usize, usize)))> = {
                 use rayon::prelude::*;
                 (1..=TIDY_STEPS)
                     .into_par_iter()
                     .map(|k| {
-                        let price = self.p.via_cost * (1u32 << k) as f64;
-                        (price, at(&mut self.clone(), price))
+                        let mut r = self.clone();
+                        let res = at(&mut r, self.p.via_cost * (1u32 << k) as f64);
+                        (r, res)
                     })
                     .collect()
             };
-            for (price, (ok, v1, more, c1)) in tries {
+            let mut cands: Vec<(f64, Router, usize, f64, (usize, usize))> = Vec::new();
+            for (r, (ok, v1, more, c1)) in tries {
                 let gain = (v0 as f64 - v1 as f64) * unit - more;
                 if ok && v1 < v0 && gain >= 0.0 && c1.0 <= c0.0 && c1.1 <= c0.1 {
-                    cands.push((gain, price, v1, more));
+                    cands.push((gain, r, v1, more, c1));
                 }
             }
             cands.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, price, v1, more) in cands {
-                let snap = self.snapshot();
-                let (_, _, _, c1) = at(self, price);
-                let u1 = unsafe_cuts(self);
+            for (_, r, v1, more, c1) in cands {
+                let u1 = unsafe_cuts(&r);
                 if u1 <= u0 {
+                    *self = r;
                     (c0, u0) = (c1, u1);
                     kept += 1;
                     dropped += v0 - v1;
                     added += more;
                     break;
                 }
-                self.restore(snap);
             }
         }
         log(&format!("tidy vias: {kept} nets, {dropped} vias fewer, {added:.1} mm more"));
