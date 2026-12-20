@@ -1702,6 +1702,8 @@ impl Router {
                 if k == Kind::Center {
                     out.push((S::V { l, v, ready: true }, None, 0.0));
                 }
+                // a via's price is the same to every layer: worked out once, if a layer is open to it
+                let mut via = None;
                 for l2 in 0..self.nl {
                     if l2 == l as usize {
                         continue;
@@ -1710,9 +1712,8 @@ impl Router {
                         if self.vias[vu].is_none_or(|x| x as usize != net) && !self.site_ok(vu, net) {
                             continue;
                         }
-                        let c = if self.pour[net] { self.pour_via_cost } else { self.via_price };
-                        let pen = self.via_penalty(vu, net);
-                        out.push((S::V { l: l2 as u8, v, ready: true }, None, c + pen));
+                        let c = *via.get_or_insert_with(|| (if self.pour[net] { self.pour_via_cost } else { self.via_price }) + self.via_penalty(vu, net));
+                        out.push((S::V { l: l2 as u8, v, ready: true }, None, c));
                     } else if k == Kind::Center && self.m.pads[self.m.owner[vu].unwrap()].on(l2) {
                         out.push((S::V { l: l2 as u8, v, ready: true }, None, 0.0));
                     }
