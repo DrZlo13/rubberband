@@ -1398,6 +1398,20 @@ impl<'a> Along<'a> {
         }
         Along { pts, len, place }
     }
+
+    /// `point_at` of the band: the first segment with length that ends at t or past it.
+    fn point_at(&self, t: f64) -> Pt {
+        let pl = self.pts;
+        let k0 = self.place[1..].partition_point(|&x| x < t);
+        for k in k0..self.len.len() {
+            let (d, acc) = (self.len[k], self.place[k]);
+            if d > 0.0 {
+                let u = ((t - acc) / d).clamp(0.0, 1.0);
+                return [pl[k][0] + u * (pl[k + 1][0] - pl[k][0]), pl[k][1] + u * (pl[k + 1][1] - pl[k][1])];
+            }
+        }
+        pl[pl.len() - 1]
+    }
 }
 
 /// Place along the band `bpts` of its point nearest to p, within the stretch [wa, wb] only.
@@ -1592,7 +1606,7 @@ fn half_cut(sk: &Sketch, r: &Router, l: usize, c: Pt, p: Pt, skip: Option<(usize
 /// near c (and the wires ending inside its turn) lies across one half-cut and not beside it. A half-cut through a
 /// pad (`pads` not skipped) keeps the passage's; `skip`: a wire's segment not counted (its end at c); `at_c`:
 /// the vertices of c's own copper (a wire turning on one stays round c).
-fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> Vec<(Vec<u32>, f64, f64, f64)> {
+fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, band: &Along, ps: &Passage, skip: Option<(usize, u32)>, pads: &[usize], at_c: &dyn Fn(usize) -> bool) -> Vec<(Vec<u32>, f64, f64, f64)> {
     let across = |p: Pt| half_cut(sk, r, l, c, p, skip, pads);
     // the nearest half-cut shut: the pieces whose own half-cut is free still hold
     let (near, shut_near) = match across(ps.q) {
@@ -1602,13 +1616,11 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
     if near.is_empty() && !shut_near {
         return vec![(Vec::new(), ps.lo, ps.hi, ps.along)];
     }
-    let mut at = vec![0.0];
-    for w in bpts.windows(2) {
-        at.push(at[at.len() - 1] + dist(w[0], w[1]));
-    }
+    let (bpts, at) = (band.pts, &band.place);
     let (a, b) = (ps.lo.max(0.0), ps.hi.min(at[at.len() - 1]));
     // where the half-cut sweeps over a corner or an end of a wire: the half-line from c through it meets the stretch
-    let segs: Vec<usize> = (0..bpts.len() - 1).filter(|&k| at[k + 1] > a && at[k] < b).collect();
+    // (the segments ending past a and starting before b)
+    let segs: Vec<usize> = (at.partition_point(|&x| x <= a).max(1) - 1..at.partition_point(|&x| x < b).min(bpts.len() - 1)).collect();
     let (mut lo, mut hi) = (c, c);
     for p in segs.iter().flat_map(|&k| [bpts[k], bpts[k + 1]]) {
         (lo, hi) = ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]);
@@ -1646,12 +1658,12 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, bpts: &[Pt], ps: &Passage, s
         // the piece of the passage itself has its half-cut to the nearest point, as has one whose half-cut runs
         // through a pad (c's own among them); with the nearest shut, each piece its own or none
         let x = if shut_near {
-            let Some(x) = across(point_at(bpts, (w[0] + w[1]) / 2.0)) else { continue };
+            let Some(x) = across(band.point_at((w[0] + w[1]) / 2.0)) else { continue };
             x
         } else if w[0] <= ps.along && ps.along <= w[1] {
             near.clone()
         } else {
-            let p = point_at(bpts, (w[0] + w[1]) / 2.0);
+            let p = band.point_at((w[0] + w[1]) / 2.0);
             if let Some(x) = across(p).filter(|x| sub(x)) {
                 // the passage's wires in order, those of x matched one by one; a wire round c lies round it once
                 let (mut k, mut kept) = (0, Vec::new());
@@ -1920,7 +1932,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 // every wire across the half-cut, this one's other passes of the feature too (its copper lies there),
                 // by the pieces of the stretch it stays the same over
                 let at_c = |v: usize| v == w || m.kind[w] == Kind::Pad && m.kind[v] == Kind::Pad && m.group_on(v, l) == m.group_on(w, l);
-                let parts = pieces(&sk, r, l, c, bpts, &ps, None, &end_pads, &at_c);
+                let parts = pieces(&sk, r, l, c, &along, &ps, None, &end_pads, &at_c);
                 let open = [ps.lo == f64::NEG_INFINITY, ps.hi == f64::INFINITY];
                 for (crossed, lo, hi, along) in parts {
                     let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
@@ -1963,7 +1975,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     let at_c = |v: usize| v == t.v || matches!(m.kind[t.v], Kind::Pad | Kind::Center) && matches!(m.kind[v], Kind::Pad | Kind::Center) && m.group_on(v, l) == m.group_on(t.v, l);
                     // the terminal's own wire leaves c by its end segment; its other passes by c lie across like any wire
                     let end_seg = if sk.ends[t.band][0] == Some(ti) { 0 } else { sk.bands[t.band].clip.len().saturating_sub(2) as u32 };
-                    let parts = pieces(&sk, r, l, c, bpts, &ps, Some((t.band, end_seg)), &skip, &at_c);
+                    let parts = pieces(&sk, r, l, c, &along, &ps, Some((t.band, end_seg)), &skip, &at_c);
                     let open = [ps.lo == f64::NEG_INFINITY, ps.hi == f64::INFINITY];
                     for (crossed, lo, hi, along) in parts {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
