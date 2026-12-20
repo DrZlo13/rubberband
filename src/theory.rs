@@ -1019,8 +1019,9 @@ fn end_bounds(r: &Router, sk: &Sketch) -> (Vec<Vec<Hn>>, Vec<Hn>) {
     (verts, terms)
 }
 
-pub fn check(r: &Router, sk: &Sketch) -> CutReport {
-    r.checked(|| test_cuts(r, sk))
+/// The cut test of the routing as it is (its sketch built only for a routing not tested before).
+pub fn check(r: &Router) -> CutReport {
+    r.checked(|| test_cuts(r, &Sketch::new(r)))
 }
 
 /// `check` of the routing as it is (`sk` its sketch).
@@ -1745,7 +1746,7 @@ impl Finished {
     pub fn new(r: &Router, b: &crate::board::Board) -> Finished {
         let t = std::time::Instant::now();
         let sk = Sketch::new(r);
-        let cuts = check(r, &sk);
+        let cuts = r.checked(|| test_cuts(r, &sk));
         let check_s = t.elapsed().as_secs_f64();
         let t = std::time::Instant::now();
         let (mut tracks, stats) = inflate_core(r, &sk);
