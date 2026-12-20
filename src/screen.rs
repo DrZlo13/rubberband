@@ -105,13 +105,14 @@ impl Screen {
         Some(Screen { client, bufs, nets: sk.nets })
     }
 
-    /// Each cut's verdict: `UNTESTED`, `FITS` or `MAYBE`.
-    pub fn run(&self, cuts: &Cuts) -> Vec<u8> {
+    /// The cuts sent to the device, their verdicts to be read when they are needed: the processor goes on (listing
+    /// the next run of cuts) while the device tests these.
+    pub fn submit(&self, cuts: &Cuts) -> Pending {
         let n = cuts.len();
-        if n == 0 {
-            return Vec::new();
-        }
         let c = self.client;
+        if n == 0 {
+            return Pending { client: c, out: None, _inputs: Vec::new() };
+        }
         let ends = c.create_from_slice(i64::as_bytes(&cuts.ends));
         let info = c.create_from_slice(u32::as_bytes(&cuts.info));
         let bound = c.create_from_slice(i64::as_bytes(&cuts.bound));
@@ -146,7 +147,24 @@ impl Screen {
             // its own submission: launches queued together run (and are timed) as one
             c.flush().expect("GPU screen");
         }
-        u32::from_bytes(&c.read_one_unchecked(out)).iter().map(|&v| v as u8).collect()
+        Pending { client: c, out: Some(out), _inputs: vec![ends, info, bound] }
+    }
+}
+
+/// Cuts on the device (`Screen::submit`), with their buffers.
+pub struct Pending {
+    client: &'static Client,
+    out: Option<cubecl::server::Handle>,
+    _inputs: Vec<cubecl::server::Handle>,
+}
+
+impl Pending {
+    /// Each cut's verdict, `UNTESTED`, `FITS` or `MAYBE`, once the device is done with them.
+    pub fn verdicts(self) -> Vec<u8> {
+        match self.out {
+            Some(out) => u32::from_bytes(&self.client.read_one_unchecked(out)).iter().map(|&v| v as u8).collect(),
+            None => Vec::new(),
+        }
     }
 }
 

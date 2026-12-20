@@ -1176,31 +1176,7 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
     let screen = screen_of(r, sk);
     let bounds = if screen.is_some() { end_bounds(r, sk) } else { Default::default() };
     let mut rep = CutReport::default();
-    // a run of starts at a time: their cuts listed, then tested together
-    for run in starts.chunks(RUN) {
-        let cuts: Vec<Cut> = run.par_iter().map(|&s| match s { Start::V(l, v) => from_vertex(l, v), Start::T(t) => from_term(t) }).collect::<Vec<_>>().concat();
-        let out: Vec<(bool, Option<BadCut>)> = match &screen {
-            Some(sc) => {
-                let mut x = crate::screen::Cuts::default();
-                for c in &cuts {
-                    let end = |e: End| -> (u32, bool, Hn) {
-                        match e {
-                            End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
-                            End::T(t) => (sk.terms[t].band as u32, true, bounds.1[t]),
-                        }
-                    };
-                    let (a, b) = (end(c.a), end(c.b));
-                    x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
-                }
-                let v = sc.run(&x);
-                cuts.par_iter().zip(v).map(|(c, v)| match v {
-                    crate::screen::UNTESTED => (false, None),
-                    crate::screen::FITS => (true, None),
-                    _ => test(c),
-                }).collect()
-            }
-            None => cuts.par_iter().map(test).collect(),
-        };
+    let mut tally = |out: Vec<(bool, Option<BadCut>)>| {
         for (t, c) in out {
             rep.tested += t as usize;
             let Some(c) = c else { continue };
@@ -1213,6 +1189,49 @@ pub fn check(r: &Router, sk: &Sketch) -> CutReport {
                 rep.worst_add = rep.worst_add.max(c.need_add);
             }
             rep.cuts.push(c);
+        }
+    };
+    // a run of starts at a time: their cuts listed, then tested together
+    let list = |run: &[Start]| -> Vec<Cut> { run.par_iter().map(|&s| match s { Start::V(l, v) => from_vertex(l, v), Start::T(t) => from_term(t) }).collect::<Vec<_>>().concat() };
+    match &screen {
+        Some(sc) => {
+            let submit = |cuts: Vec<Cut>| {
+                let mut x = crate::screen::Cuts::default();
+                for c in &cuts {
+                    let end = |e: End| -> (u32, bool, Hn) {
+                        match e {
+                            End::V(v) => (crate::screen::NONE, false, bounds.0[c.l][v]),
+                            End::T(t) => (sk.terms[t].band as u32, true, bounds.1[t]),
+                        }
+                    };
+                    let (a, b) = (end(c.a), end(c.b));
+                    x.push(c.l, nm(c.p), nm(c.q), [a.0, b.0], a.1 || b.1, a.2 + b.2);
+                }
+                let p = sc.submit(&x);
+                (cuts, p)
+            };
+            let settle = |(cuts, p): (Vec<Cut>, crate::screen::Pending)| -> Vec<(bool, Option<BadCut>)> {
+                cuts.par_iter().zip(p.verdicts()).map(|(c, v)| match v {
+                    crate::screen::UNTESTED => (false, None),
+                    crate::screen::FITS => (true, None),
+                    _ => test(c),
+                }).collect()
+            };
+            // a run's cuts on the device while the next run's are listed
+            let mut pending = None;
+            for run in starts.chunks(RUN) {
+                if let Some(prev) = pending.replace(submit(list(run))) {
+                    tally(settle(prev));
+                }
+            }
+            if let Some(prev) = pending {
+                tally(settle(prev));
+            }
+        }
+        None => {
+            for run in starts.chunks(RUN) {
+                tally(list(run).par_iter().map(test).collect());
+            }
         }
     }
     rep.cuts.sort_by(|a, b| b.need_add.total_cmp(&a.need_add).then(b.need.total_cmp(&a.need)));
