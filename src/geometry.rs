@@ -354,30 +354,36 @@ fn shrink_opposite(nodes: &mut [Nd]) {
     for _ in 0..3 {
         for k in 0..nodes.len().saturating_sub(1) {
             let (a, b) = (nodes[k], nodes[k + 1]);
-            if a.s * b.s >= 0.0 {
-                continue;
-            }
-            let d = dist(a.c, b.c);
-            let (sa, sb) = (a.s.abs(), b.s.abs());
-            // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
-            let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
-            let lim = (d - 1e-3).max(0.0);
-            if sa + sb <= lim {
-                continue;
-            }
-            let (ra, rb) = if na + nb <= lim {
-                let t = (sa + sb - lim) / (sa + sb - na - nb);
-                (sa - t * (sa - na), sb - t * (sb - nb))
-            } else {
-                let q = lim / (na + nb).max(1e-12);
-                (na * q, nb * q)
-            };
+            let Some((ra, rb)) = opposite_fit(a, b) else { continue };
             nodes[k].s = ra * a.s.signum();
             nodes[k + 1].s = rb * b.s.signum();
             nodes[k].n = nodes[k].n.min(ra);
             nodes[k + 1].n = nodes[k + 1].n.min(rb);
         }
     }
+}
+
+/// The radii two nodes on opposite sides of the path are shrunk to where their circles touch or overlap
+/// (see `shrink_opposite`), none where they leave a gap.
+pub(crate) fn opposite_fit(a: Nd, b: Nd) -> Option<(f64, f64)> {
+    if a.s * b.s >= 0.0 {
+        return None;
+    }
+    let d = dist(a.c, b.c);
+    let (sa, sb) = (a.s.abs(), b.s.abs());
+    // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
+    let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
+    let lim = (d - 1e-3).max(0.0);
+    if sa + sb <= lim {
+        return None;
+    }
+    Some(if na + nb <= lim {
+        let t = (sa + sb - lim) / (sa + sb - na - nb);
+        (sa - t * (sa - na), sb - t * (sb - nb))
+    } else {
+        let q = lim / (na + nb).max(1e-12);
+        (na * q, nb * q)
+    })
 }
 
 /// Funnel over circles: portals `np` are pairs (left node, s >= 0; right, s <= 0), first and last are
