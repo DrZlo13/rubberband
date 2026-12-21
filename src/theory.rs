@@ -2173,20 +2173,13 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         (nd.s, nd.tight, nd.n) = (rr * nd.s.signum(), tight, nr);
                     }
                 }
-                // two zones across the path that overlap where the wire must pass between them at its end: a fixed end
-                // lies outside both, closer to each than the wire's width (it could not pass round either) and both are shrunk to it
-                // or the band runs between them. The path shrinks them to leave a gap (that misfit is counted
-                // apart) and keeps out of this one only so far
-                let w = r.width[net];
-                let pinch = |x: &Nd| {
-                    let near = |e: Pt, z: &Nd| (-1e-9..w).contains(&(dist(e, z.c) - z.s.abs()));
-                    [s0, e0].iter().any(|&e| near(e, &nd) && near(e, x))
-                        && (nd.tight && x.tight || bpts.windows(2).any(|q| cross_t(q[0], q[1], nd.c, x.c).is_some()))
-                };
+                // two zones across the path both shrunk to the wire's end (it lies between them) that overlap: the
+                // path shrinks them to leave a gap (that misfit is counted apart) and keeps out of this one only so far
                 let rr = cand
                     .iter()
                     .map(|x| x.0)
-                    .filter_map(|x| crate::geometry::opposite_fit(nd, x).filter(|_| pinch(&x)))
+                    .filter(|x| nd.tight && x.tight)
+                    .filter_map(|x| crate::geometry::opposite_fit(nd, x))
                     .fold(nd.s.abs(), |r, f| r.min(f.0));
                 // the path may also clear the zone by passing the feature on the other side: the band and
                 // the path over that stretch then wind round the feature (a change of homotopy, as deep as
