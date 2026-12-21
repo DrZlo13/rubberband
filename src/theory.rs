@@ -2210,6 +2210,10 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     // as the path holds them (a pair of zones across it may have shrunk: that misfit is counted apart)
                     let held_r = |z: &Nd| kept.iter().find(|x| x.id == z.id).map_or(z.s.abs(), |x| x.s.abs());
                     let (ra, rb) = (held_r(&za), held_r(&zb));
+                    // a fixed end of the wire inside the hull (between two disks shrunk to it) is where the wire
+                    // must reach: the path there goes no deeper than the end does, not past the notch
+                    let last = path.len() - 1;
+                    let forced = |k: usize| [(k == 0).then_some(path[0]), (k + 1 == last).then_some(path[last])].into_iter().flatten().map(|e| hull_pen(za.c, ra, zb.c, rb, e, e).0).fold(0.0f64, f64::max);
                     for k in 0..path.len().saturating_sub(1) {
                         let (s0, s1) = (owner[k], owner[k + 1]);
                         // a segment from one end of the wall to the other is the side of the hull
@@ -2230,6 +2234,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                                 // into a disk the path does not hold: that zone goes in by itself (a held one cut
                                 // again here is the same case as the notch: the path wraps it again)
                                 let cut = |z: &Nd, r: f64| if held(z.id).is_some() { 0.0 } else { r - crate::geometry::seg_dist(z.c, p, q) };
+                                let hull = hull - forced(k);
                                 (hull - cut(&za, ra).max(cut(&zb, rb)).max(0.0), hull, t)
                             })
                             .max_by(|x, y| x.0.total_cmp(&y.0))
