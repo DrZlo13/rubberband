@@ -14,6 +14,40 @@
 //!
 //! Router state is cheap to clone (the mesh is shared, `Arc`), so placement variants can be
 //! evaluated in parallel.
+//!
+//! # Caches
+//!
+//! Each holds an answer worked out before and is right only while what it was worked out from is unchanged.
+//! A change to a price, a rule or a test must keep that true: put what it newly reads into the cache's key, or
+//! drop the cache where that changes. `RB_CHECK=1` (`rb_check`) works each kept answer out again where it is
+//! taken and prints `check: stale …` where the two differ; one run of a board with it after such a change.
+//!
+//! - `Bufs::tris`, `Bufs::sites` (one search): a triangle's `tri_cuts` and a site's via price for the net
+//!   searched. The state does not change during a search; the next search starts empty.
+//! - `Live` (per layer triangle, the router's, not copied): the cuts through it `tri_cuts` must read (it
+//!   may hold more, not less): both ends with copper, and content, or room for an empty one not sure, or
+//!   a history (`live_now`). Dropped (`stale`) for the triangles of a cut whose nets go from none to some,
+//!   at whose ends a via comes or goes (`refresh_cuts_at_verts`), whose history goes from 0 to more, whose
+//!   content `restore` puts back; all of it at `restore`, `replay` and a new cut set. A new reason for a
+//!   cut to cost a chord goes into `live_now` and drops it where that reason can come.
+//! - `cut_room` (per cut, with `cut_nets`/`cut_need`/`cut_free`): the first and the last net taking the
+//!   cut's room. `via_penalty` prices a via of a net not in the cut from it, the room at the via's end new;
+//!   kept with the rest of the cut's content (`refresh_cut`, `Snapshot`; `index_drift` rebuilds it).
+//! - `checked` (shared between copies): the cut test (`theory::check`) of the last two routings, by
+//!   `Routed`: paths, crossings, chords, vias, stitching, to the bit. A test that reads anything else of
+//!   the router (a price, a rule, the history) must put it into `Routed`.
+//! - `alone` (shared between copies): each net `undo_detours` laid alone on the empty board (`empty_board`),
+//!   by `empty_key`: that board's `Routed` and the via prices. `alone_lengths` lays them again from it. A
+//!   price `route_net` reads that `empty_board` does not reset goes into `empty_key`.
+//! - `fills` (`pour::Fills`, shared between copies, one board): pours filled before, by `Ctx::raw_key`
+//!   (zone, layer, the wires and vias near the zone's outline, the pours above it), each with a number
+//!   never given twice; clearance capsules by points and radius; the pours above others grown, by number,
+//!   isolation and clearance; each zone outline's box, by zone. The board's zones, pads and outline are not
+//!   in a key: a `Fills` serves the board its router was made for. What a check did not use is dropped
+//!   after it (`Kept`). A pour that newly reads other copper or a rule puts it into `raw_key`.
+//!
+//! Built once from what does not change and not checked: `TriEntry` (with the cut set), `Clr` (the
+//! rules), `Mesh::bare` and `Mesh::group_has` (the mesh), and in `theory` a sketch's `Along` and `pad_terms`.
 
 use crate::fm::Portable;
 use crate::board::{Board, Pt};
@@ -39,6 +73,13 @@ impl S {
             S::V { l, .. } | S::E { l, .. } => l as usize,
         }
     }
+}
+
+/// The debug check (`RB_CHECK`): the paths and the derived indexes against ones rebuilt, and each cache's
+/// answer against one worked out again (the module's "Caches"); what differs goes to stderr.
+pub(crate) fn rb_check() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("RB_CHECK").is_ok())
 }
 
 /// Places for a new crossing on an edge with crossings at `ks` (0..1 along it): the middle of each gap.
@@ -108,6 +149,7 @@ pub struct Cut {
 /// A cut through a triangle that may cost a chord of a net there (`Router::tri_cuts`): where it enters and
 /// leaves the triangle, its history and its overflow penalty to the chord crossing it, the ends where the
 /// net's own copper may take the chord (no penalty then).
+#[derive(PartialEq, Debug)]
 struct TriCut {
     cin: f64,
     cout: f64,
@@ -1819,8 +1861,16 @@ impl Router {
                 let (_, need, free, _) = self.cut_content(cl, cu, cv, c.len, &c.steps);
                 (need, free)
             } else {
-                match self.cut_room[ci] {
-                    Some(ends) => (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, ends)),
+                let kept = self.cut_room[ci].map(|ends| (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, ends)));
+                if rb_check() {
+                    let (_, need, free, room) = self.cut_content(cl, cu, cv, c.len, &c.steps);
+                    let now = room.map(|_| (need, free));
+                    if kept.map(|(a, b)| [a.to_bits(), b.to_bits()]) != now.map(|(a, b)| [a.to_bits(), b.to_bits()]) {
+                        eprintln!("check: stale room of cut {ci} with a via of net {net} at v{v}: kept (need, free) {kept:?}, now {now:?}");
+                    }
+                }
+                match kept {
+                    Some(x) => x,
                     None => continue,
                 }
             };
@@ -1847,10 +1897,19 @@ impl Router {
                 // a via's price at a site is the same to every layer and on every arrival there: worked out once
                 // in a search (none where the net may not have one), when the site is first met
                 let via = if k == Kind::Site {
-                    *buf.sites.entry(vu).or_insert_with(|| {
-                        (self.vias[vu].is_some_and(|x| x as usize == net) || self.site_ok(vu, net))
-                            .then(|| (if self.pour[net] { self.pour_via_cost } else { self.via_price }) + self.via_penalty(vu, net))
-                    })
+                    let price = |r: &mut Self| {
+                        (r.vias[vu].is_some_and(|x| x as usize == net) || r.site_ok(vu, net))
+                            .then(|| (if r.pour[net] { r.pour_via_cost } else { r.via_price }) + r.via_penalty(vu, net))
+                    };
+                    match buf.sites.get(&vu) {
+                        Some(&c) => {
+                            if rb_check() && price(self).map(f64::to_bits) != c.map(f64::to_bits) {
+                                eprintln!("check: stale via price at v{vu} for net {net}: kept {c:?}, now {:?}", price(self));
+                            }
+                            c
+                        }
+                        None => *buf.sites.entry(vu).or_insert(price(self)),
+                    }
                 } else {
                     None
                 };
@@ -1874,12 +1933,8 @@ impl Router {
                     if self.blocked(t, lu, net) {
                         continue;
                     }
-                    let i = self.it(lu, t);
-                    if !buf.tris.contains_key(&i) {
-                        self.live_at(i);
-                    }
                     let Bufs { gaps, tris, .. } = &mut *buf;
-                    let cuts = tris.entry(i).or_insert_with(|| self.tri_cuts(lu, t, net));
+                    let cuts = self.kept_tri_cuts(tris, lu, t, net);
                     let c0 = self.coord_vert(t, vu);
                     let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
                     for w in [m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]] {
@@ -1895,12 +1950,8 @@ impl Router {
             S::E { l, e, key, t } => {
                 let (lu, e0, t) = (l as usize, e as usize, t as usize);
                 let c0 = self.coord_edge(t, e0, key_f(key));
-                let i = self.it(lu, t);
-                if !buf.tris.contains_key(&i) {
-                    self.live_at(i);
-                }
                 let Bufs { gaps, tris, .. } = &mut *buf;
-                let cuts = tris.entry(i).or_insert_with(|| self.tri_cuts(lu, t, net));
+                let cuts = self.kept_tri_cuts(tris, lu, t, net);
                 let i0 = self.m.tri_edges[t].iter().position(|&x| x == e0).unwrap();
                 let w = self.m.tris[t][(i0 + 2) % 3];
                 if self.usable(w, lu, net) {
@@ -2073,11 +2124,15 @@ impl Router {
         if self.live.0.is_empty() {
             self.live.0 = vec![None; self.nl * self.m.tris.len()];
         }
-        if self.live.0[i].is_some() {
-            return;
+        if self.live.0[i].is_none() {
+            self.live.0[i] = Some(self.live_now(i));
         }
+    }
+
+    /// The cuts through layer triangle `i` a chord there may cost (`Live`), as the state is now.
+    fn live_now(&self, i: usize) -> Box<[u32]> {
         let cs = &self.cutset;
-        let at: Box<[u32]> = cs.by_tri[i]
+        cs.by_tri[i]
             .iter()
             .enumerate()
             .filter(|(_, e)| !e.bare && e.sites.iter().all(|&v| v == NO_SITE || self.vias[v as usize].is_some()))
@@ -2086,8 +2141,29 @@ impl Router {
                 !(self.cut_nets[ci].is_empty() && cs.cuts[ci].empty_safe && self.hist_c[ci] == 0.0)
             })
             .map(|(k, _)| k as u32)
-            .collect();
-        self.live.0[i] = Some(at);
+            .collect()
+    }
+
+    /// `tri_cuts` of a triangle of layer `l` kept in a search's `tris`, found when the search first meets it.
+    /// Under `rb_check`: the kept `Live` and cuts against ones found again.
+    fn kept_tri_cuts<'b>(&mut self, tris: &'b mut HashMap<usize, Vec<TriCut>>, l: usize, t: usize, net: usize) -> &'b [TriCut] {
+        let i = self.it(l, t);
+        self.live_at(i);
+        if rb_check() {
+            // `Live` may hold more than it must (`tri_cuts` passes those over), not less
+            let kept = self.tri_cuts(l, t, net);
+            let fresh = self.live_now(i);
+            let live = self.live.0[i].replace(fresh);
+            let now = self.tri_cuts(l, t, net);
+            self.live.0[i] = live;
+            if kept != now {
+                eprintln!("check: stale Live of layer {l} triangle {t} for net {net}: cuts {kept:?}, now {now:?}");
+            }
+            if tris.get(&i).is_some_and(|x| *x != now) {
+                eprintln!("check: stale cuts of layer {l} triangle {t} in the search of net {net}: kept {:?}, now {now:?}", tris[&i]);
+            }
+        }
+        tris.entry(i).or_insert_with(|| self.tri_cuts(l, t, net))
     }
 
     pub fn ripup(&mut self, net: usize) {
@@ -2368,8 +2444,15 @@ impl Router {
     /// The cut test of the routing as it is: `test`'s, or the one of the same routing tested before.
     pub(crate) fn checked(&self, test: impl FnOnce() -> crate::theory::CutReport) -> crate::theory::CutReport {
         let now = self.routed();
-        if let Some((_, rep)) = self.checked.lock().unwrap().iter().find(|(r, _)| r.same(&now)) {
-            return rep.clone();
+        let kept = self.checked.lock().unwrap().iter().find(|(r, _)| r.same(&now)).map(|x| x.1.clone());
+        if let Some(rep) = kept {
+            if rb_check() {
+                let (a, b) = (format!("{rep:?}"), format!("{:?}", test()));
+                if a != b {
+                    eprintln!("check: stale cut test: kept {a}, now {b}");
+                }
+            }
+            return rep;
         }
         let rep = test();
         let mut known = self.checked.lock().unwrap();
@@ -2884,7 +2967,7 @@ impl Router {
         while self.reduce_backtracks() > 0 {
             n += self.straighten_empty();
         }
-        if std::env::var("RB_CHECK").is_ok() {
+        if rb_check() {
             self.check_paths();
             for d in self.index_drift().iter().take(20) {
                 eprintln!("check: index drift: {d}");
@@ -3528,6 +3611,13 @@ impl Router {
         };
         let mut out = vec![0.0; f.paths.len()];
         for &n in &self.nets {
+            if let Some(kept) = laid.get(&n).filter(|_| rb_check()) {
+                let mut g = f.clone();
+                let now = g.route_net(n).then(|| (g.paths[n].clone(), g.path_tris[n].clone()));
+                if now != *kept {
+                    eprintln!("check: stale lay of net {n} alone: kept {kept:?}, now {now:?}");
+                }
+            }
             let ok = match laid.get(&n) {
                 Some(Some((ps, ts))) => {
                     for (p, t) in ps.iter().zip(ts) {

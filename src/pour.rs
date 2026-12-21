@@ -81,6 +81,7 @@ pub struct Starved {
     pub landed: Vec<([Pt; 2], f64)>,
 }
 
+#[derive(Debug)]
 pub struct PourReport {
     pub starved: Vec<Starved>,
 }
@@ -757,7 +758,19 @@ pub fn lanes(b: &Board) -> Vec<Lane> {
 }
 
 /// Pads whose thermal reliefs KiCad's DRC finds short of spokes; `fills`: the board's pours filled before.
+/// Under `rb_check`, against the pours filled anew.
 pub fn check(b: &Board, cu: &Copper, fills: &Fills) -> PourReport {
+    let rep = check_in(b, cu, fills);
+    if crate::router::rb_check() {
+        let (a, now) = (format!("{rep:?}"), format!("{:?}", check_in(b, cu, &Fills::default())));
+        if a != now {
+            eprintln!("check: stale pours: kept {a}, now {now}");
+        }
+    }
+    rep
+}
+
+fn check_in(b: &Board, cu: &Copper, fills: &Fills) -> PourReport {
     let check = {
         let mut f = fills.0.lock().unwrap();
         f.check += 1;
