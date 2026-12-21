@@ -2175,9 +2175,9 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 }
                 // two zones across the path both shrunk to the wire's end (it lies between them) that overlap: the
                 // path shrinks them to leave a gap (that misfit is counted apart) and keeps out of this one only so far
-                let rr = kept
+                let rr = cand
                     .iter()
-                    .map(|x| nodes.iter().find(|n| n.id == x.id).copied().unwrap_or(*x))
+                    .map(|x| x.0)
                     .filter(|x| nd.tight && x.tight)
                     .filter_map(|x| crate::geometry::opposite_fit(nd, x))
                     .fold(nd.s.abs(), |r, f| r.min(f.0));
