@@ -1522,6 +1522,9 @@ fn subtend(c: Pt, p: Pt, q: Pt) -> f64 {
 /// than this between them.
 const PASS_SEP: f64 = 0.1;
 
+/// Places of zones along a band closer than this (mm) are one place: the construction orders them by the path.
+const TIE: f64 = 0.01;
+
 /// A passage of a band by a point: where the band comes closest, and the stretch of the band it owns.
 #[derive(Clone, Copy, Debug)]
 struct Passage {
@@ -2311,6 +2314,25 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 }
                 continue;
             }
+            // places along the band a hair apart (the corner of a pad the band bends round, the zone of a pad across
+            // from it) do not tell the order: the path does, the first place where it holds the zone (the other order
+            // turns it into an S it cannot hold)
+            let tie = |x: f64| (x - a).abs() < TIE;
+            let (mut lo, mut hi) = (pos, pos);
+            while lo > 1 && tie(ranks[lo - 1]) {
+                lo -= 1;
+            }
+            while hi < nodes.len() - 1 && tie(ranks[hi]) {
+                hi += 1;
+            }
+            let holds = |p: usize| {
+                let (mut tn, mut tr) = (nodes.clone(), ranks.clone());
+                tn.insert(p, nd);
+                tr.insert(p, a);
+                let keep = |ia: usize, ik: usize, ib: usize, x: Pt, y: Pt| winds_round(tn[ik].c, bpts, total, tr[ia], tr[ib], &[x, y]);
+                disk_path_keep(&tn, &pin, &keep).2.iter().any(|x| x.id == nd.id)
+            };
+            let pos = if lo == hi { pos } else { std::iter::once(pos).chain((lo..=hi).filter(|&p| p != pos)).find(|&p| holds(p)).unwrap_or(pos) };
             nodes.insert(pos, nd);
             ranks.insert(pos, a);
         }
