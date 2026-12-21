@@ -6,7 +6,7 @@
     "$PY" kicad/write_route.py board.kicad_pcb route.json out.kicad_pcb [board.json]
 
 Takes `tracks` (tracks with width; their `arcs` are written as arcs, the chords under them dropped); old tracks, vias and teardrops are removed, zones are refilled. Via drill comes from
-the net class (from board.json: in KiCad 10 the board settings are not accessible from Python). .kicad_pro/.kicad_dru
+the route (`drill`), else the net class (from board.json: in KiCad 10 the board settings are not accessible from Python). .kicad_pro/.kicad_dru
 are copied alongside; with board.json its rules (intent included) are the .kicad_dru.
 """
 import json
@@ -70,10 +70,11 @@ def main():
         via = pcbnew.PCB_VIA(b)
         via.SetPosition(pcbnew.VECTOR2I(mm(v['pos'][0]), mm(v['pos'][1])))
         via.SetWidth(mm(v['diameter']))
-        drill = None
-        if bj and v['net'] in bj['nets']:
+        # the router's (a via where its class's does not fit is the board's smallest), else the net class's
+        drill = v.get('drill')
+        if not drill and bj and v['net'] in bj['nets']:
             drill = bj['classes'][bj['nets'][v['net']]['class']]['via_drill']
-        else:
+        elif not drill:
             try:
                 drill = n.GetNetClass().GetViaDrill() * 1e-6 if n else None
             except Exception:

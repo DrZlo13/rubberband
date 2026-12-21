@@ -129,7 +129,7 @@ impl<'a> Layout<'a> {
         for (v, n) in r.vias.iter().enumerate() {
             let Some(n) = n.map(|n| n as usize) else { continue };
             for l in 0..m.layers.len() {
-                items.push(Item { l, net: Some(n), a: m.xy[v], b: m.xy[v], rad: r.via_d[n] / 2.0, kind: Kind::Via(v) });
+                items.push(Item { l, net: Some(n), a: m.xy[v], b: m.xy[v], rad: r.via_dia(v, n) / 2.0, kind: Kind::Via(v) });
             }
         }
         for (pi, pad) in m.pads.iter().enumerate() {

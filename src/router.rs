@@ -417,6 +417,9 @@ pub const EPS: f64 = 2.5e-4;
 
 /// Starting prices of a crossing and of an overflow in negotiation.
 const P_CROSS: f64 = 4.0;
+/// `site_fit`: a via fits by every net's pads, by none's
+const FIT_ANY: u32 = u32::MAX - 1;
+const FIT_NONE: u32 = u32::MAX;
 const P_OVER: f64 = 2.0;
 
 pub type ChordIdx = HashMap<(usize, usize, usize), Vec<(usize, usize, f64, f64)>>;
@@ -435,9 +438,16 @@ pub struct Router {
     /// a differential pair net's partner (`crate::pairs`) and the gap the two keep
     pub(crate) partner: Vec<Option<usize>>,
     pub(crate) pair_gap: Vec<f64>,
+    /// a net's via (its class's): diameter and drill; where it does not fit, the board's smallest (`via_dh`)
     pub via_d: Vec<f64>,
-    /// a net's via drill
     pub(crate) via_h: Vec<f64>,
+    /// the board's smallest via: diameter and drill
+    via_min: (f64, f64),
+    /// a net's kind of via: its class's size and clearance column (index into the rows of `site_fit`)
+    via_kind: Vec<u32>,
+    /// per via site and kind of via, for the kind's own size and the smallest: the nets whose pads it
+    /// does not fit by (`FIT_ANY`: none, `FIT_NONE`: two or more, or the edge, or a keepout)
+    site_fit: Arc<Vec<[u32; 2]>>,
     /// pairwise clearances from the board rules
     pub clr: Arc<Clr>,
     /// router net → column of the clearance tables
@@ -479,8 +489,8 @@ pub struct Router {
     vzone: Vec<Vec<u32>>,
     pub net_zones: Vec<Vec<u32>>,
     /// at a via site: nearby pads (mesh index, distance to the ring) and nearby sites
-    site_pads: Vec<Vec<(u32, f32)>>,
-    site_nb: Vec<Vec<(u32, f32)>>,
+    site_pads: Arc<Vec<Vec<(u32, f32)>>>,
+    site_nb: Arc<Vec<Vec<(u32, f32)>>>,
     /// critical cuts (shared between clones) and their current contents: nets in order from u to v
     /// (adjacent ones of the same net merged), required width and free length, the first and the last net
     /// of those that take room (`strip_own`)
@@ -583,6 +593,17 @@ impl Router {
                 width[n] = w;
             }
         }
+        let via_min = ((b.rules.min_via).max(b.rules.min_drill + 2.0 * b.rules.min_annular), b.rules.min_drill);
+        let mut kinds: Vec<(u64, u64, usize)> = Vec::new();
+        let via_kind: Vec<u32> = (0..nn)
+            .map(|n| {
+                let k = (via_d[n].to_bits(), via_h[n].to_bits(), cn[n]);
+                (kinds.iter().position(|&x| x == k).unwrap_or_else(|| {
+                    kinds.push(k);
+                    kinds.len() - 1
+                })) as u32
+            })
+            .collect();
         let mut no_wire = vec![false; nl * nn];
         for (l, name) in m.layers.iter().enumerate() {
             for n in b.net_rules.no_track.get(name).into_iter().flatten().filter_map(|x| m.net_id(x)) {
@@ -738,8 +759,11 @@ impl Router {
             neck_zones,
             vzone,
             net_zones,
-            site_pads: Vec::new(),
-            site_nb: Vec::new(),
+            site_pads: Arc::default(),
+            site_nb: Arc::default(),
+            via_min,
+            via_kind,
+            site_fit: Arc::default(),
             m,
             cutset: Arc::new(CutSet::default()),
             cut_nets: Vec::new(),
@@ -785,8 +809,8 @@ impl Router {
                 }
             }
         }
-        self.site_pads = vec![Vec::new(); nv];
-        self.site_nb = vec![Vec::new(); nv];
+        let mut site_pads = vec![Vec::new(); nv];
+        let mut site_nb = vec![Vec::new(); nv];
         for v in 0..nv {
             if m.kind[v] != Kind::Site {
                 continue;
@@ -796,7 +820,7 @@ impl Router {
             for &i in pads.get(&k).into_iter().flatten() {
                 let d = crate::geom::ring_dist(c, &m.pads[i].ring);
                 if d < SITE_REACH {
-                    self.site_pads[v].push((i as u32, d as f32));
+                    site_pads[v].push((i as u32, d as f32));
                 }
             }
             for x in k.0 - 1..=k.0 + 1 {
@@ -804,12 +828,80 @@ impl Router {
                     for &w in sites.get(&(x, y)).into_iter().flatten() {
                         let d = dist(c, m.xy[w]);
                         if w != v && d < SITE_REACH {
-                            self.site_nb[v].push((w as u32, d as f32));
+                            site_nb[v].push((w as u32, d as f32));
                         }
                     }
                 }
             }
         }
+        self.site_pads = Arc::new(site_pads);
+        self.site_nb = Arc::new(site_nb);
+        // which size of each kind of via fits each site, by whose pads
+        let nk = self.via_kind.iter().max().map_or(0, |&k| k as usize + 1);
+        let mut kinds = vec![usize::MAX; nk];
+        for (n, &k) in self.via_kind.iter().enumerate() {
+            if kinds[k as usize] == usize::MAX {
+                kinds[k as usize] = n;
+            }
+        }
+        let mut fit = vec![[FIT_NONE; 2]; nv * nk];
+        for v in (0..nv).filter(|&v| m.kind[v] == Kind::Site) {
+            for (k, &n) in kinds.iter().enumerate() {
+                for (j, (d, h)) in [(self.via_d[n], self.via_h[n]), self.via_min].into_iter().enumerate() {
+                    let (r, hole) = (d / 2.0, h / 2.0 + m.walls.hole_clearance);
+                    if r > m.site_room[v] + 1e-9 {
+                        continue;
+                    }
+                    let mut by = FIT_ANY;
+                    for &(i, dd) in &self.site_pads[v] {
+                        if self.pad_bars(v, i as usize, dd as f64, r, hole, self.cn[n]) {
+                            let p = &m.pads[i as usize];
+                            by = match (by, p.net) {
+                                (FIT_ANY, Some(pn)) if p.src != crate::mesh::KEEPOUT => pn as u32,
+                                (b, Some(pn)) if b == pn as u32 => b,
+                                _ => FIT_NONE,
+                            };
+                        }
+                    }
+                    fit[v * nk + k][j] = by;
+                }
+            }
+        }
+        self.site_fit = Arc::new(fit);
+    }
+
+    /// Does pad i (at distance d from site v) bar a via there of copper radius r, hole plus hole clearance
+    /// `hole`, clearance column c: its copper on any layer, or the end of its own net's wire at its centre (on
+    /// a pad narrower than that wire the end sticks out).
+    fn pad_bars(&self, v: usize, i: usize, d: f64, r: f64, hole: f64, c: usize) -> bool {
+        let p = &self.m.pads[i];
+        if p.src != crate::mesh::KEEPOUT && d < hole + p.sag - 1e-6 {
+            return true;
+        }
+        (0..self.nl).filter(|&l| p.on(l)).any(|l| {
+            d < r + p.sag + self.clr.pad(l, p.src, It::Via, c) - 1e-6
+                || p.net.is_some_and(|pn| dist(self.m.xy[v], self.m.xy[p.center]) < r + self.w_at(pn, p.center) / 2.0 + self.clr.ww(l, (It::Track, self.cn[pn]), (It::Via, c)) - 1e-6)
+        })
+    }
+
+    /// The via of net n at site v: diameter and drill, its class's where that fits by the pads, the board edge
+    /// and the areas barring vias, else the board's smallest; None where neither does.
+    pub fn via_dh(&self, v: usize, n: usize) -> Option<(f64, f64)> {
+        let nk = self.site_fit.len() / self.m.xy.len().max(1);
+        let ok = |b: u32| b == FIT_ANY || b == n as u32;
+        let f = self.site_fit.get(v * nk + self.via_kind[n] as usize)?;
+        if ok(f[0]) {
+            Some((self.via_d[n], self.via_h[n]))
+        } else if ok(f[1]) {
+            Some(self.via_min)
+        } else {
+            None
+        }
+    }
+
+    /// Diameter of the via of net n at site v (`via_dh`; a via is placed only where one fits).
+    pub fn via_dia(&self, v: usize, n: usize) -> f64 {
+        self.via_dh(v, n).map_or(self.via_d[n], |x| x.0)
     }
 
     /// Can a via of net `net` be placed at site v: within the room the board edge and the areas barring vias
@@ -818,34 +910,17 @@ impl Router {
     /// and to vias of foreign nets at neighbouring sites; its hole no closer than the hole clearance to their
     /// copper, nor their holes to its.
     fn site_ok(&self, v: usize, net: usize) -> bool {
+        let Some((_, h)) = self.via_dh(v, net) else { return false };
         // copper at the via: the via circle or the end of the connecting trace, whichever is wider
-        let cu = |n: usize, w: usize| (self.via_d[n] / 2.0).max(self.w_at(n, w) / 2.0);
+        let cu = |n: usize, w: usize| (self.via_dia(w, n) / 2.0).max(self.w_at(n, w) / 2.0);
         let r = cu(net, v);
         if r > self.m.site_room[v] + 1e-9 {
             return false;
         }
-        if self.site_pads.is_empty() {
-            return true;
-        }
-        let hole = self.via_h[net] / 2.0 + self.m.walls.hole_clearance;
+        let hole = h / 2.0 + self.m.walls.hole_clearance;
         for &(i, d) in &self.site_pads[v] {
-            let p = &self.m.pads[i as usize];
-            if p.net == Some(net) {
-                continue;
-            }
-            if p.src != crate::mesh::KEEPOUT && (d as f64) < hole + p.sag - 1e-6 {
+            if self.m.pads[i as usize].net != Some(net) && self.pad_bars(v, i as usize, d as f64, r, hole, self.cn[net]) {
                 return false;
-            }
-            for l in 0..self.nl {
-                if p.on(l) && (d as f64) < r + p.sag + self.clr.pad(l, p.src, It::Via, self.cn[net]) - 1e-6 {
-                    return false;
-                }
-                if let Some(pn) = p.net.filter(|_| p.on(l)) {
-                    let end = self.w_at(pn, p.center) / 2.0 + self.clr.ww(l, (It::Track, self.cn[pn]), (It::Via, self.cn[net]));
-                    if dist(self.m.xy[v], self.m.xy[p.center]) < r + end - 1e-6 {
-                        return false;
-                    }
-                }
             }
         }
         // a foreign trace circling the site (its spoke crossings span more than half a turn):
@@ -857,7 +932,8 @@ impl Router {
             if let Some(n) = self.vias[w as usize] {
                 let n = n as usize;
                 let other = cu(n, w as usize);
-                let need = (r + other + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n]))).max(hole + other).max(self.via_h[n] / 2.0 + self.m.walls.hole_clearance + r);
+                let oh = self.via_dh(w as usize, n).map_or(self.via_h[n], |x| x.1);
+                let need = (r + other + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n]))).max(hole + other).max(oh / 2.0 + self.m.walls.hole_clearance + r);
                 if n != net && (d as f64) < need - 1e-6 {
                     return false;
                 }
@@ -1601,7 +1677,7 @@ impl Router {
                     })
                     .fold(0.0, f64::max)
             }
-            Kind::Site => self.vias[v].map_or(0.0, |n| (self.via_d[n as usize] / 2.0).max(self.w_at(n as usize, v) / 2.0) + self.clr.max_ww),
+            Kind::Site => self.vias[v].map_or(0.0, |n| (self.via_dia(v, n as usize) / 2.0).max(self.w_at(n as usize, v) / 2.0) + self.clr.max_ww),
             Kind::Center => {
                 if self.m.pads[self.m.owner[v].unwrap()].on(l) {
                     0.0
@@ -1711,7 +1787,7 @@ impl Router {
                 Some(n) if n as usize == net => 0.0,
                 Some(n) => {
                     let n = n as usize;
-                    let c = self.via_d[n] / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]));
+                    let c = self.via_dia(v, n) / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]));
                     if bulge { c.max(self.w_at(n, v) / 2.0 + self.cw(l, n, net)) } else { c }
                 }
                 None => 0.0,
@@ -2687,7 +2763,7 @@ impl Router {
                         .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| seg_seg_dist(a, q, w[0], w[1]) < half + t.width / 2.0))
                         .map(|t| t.net)
                         .collect();
-                    nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && seg_dist(self.m.xy[v], a, q) < half + self.via_d[n] / 2.0)));
+                    nets.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && seg_dist(self.m.xy[v], a, q) < half + self.via_dia(v, n) / 2.0)));
                     lanes.push((l, [a, q], half, nets));
                 }
                 // a piece of pour cut off from the rest: the other nets' copper along its edge
@@ -2702,7 +2778,7 @@ impl Router {
                         .filter(|t| t.layer == l && Some(t.net) != own && crate::check::axis(t).windows(2).any(|w| near(w[0], w[1], t.width)))
                         .map(|t| t.net)
                         .collect();
-                    ns.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && near(self.m.xy[v], self.m.xy[v], self.via_d[n]))));
+                    ns.extend(self.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| n as usize).filter(|&n| Some(n) != own && near(self.m.xy[v], self.m.xy[v], self.via_dia(v, n)))));
                     spots.push((l, c, dist(c, [x[0], x[1]]) + edge, ns));
                     if let Some(net) = own {
                         stitch.push((l, net, ring.clone(), format!("{} ({}.{})", p.net, p.reference, p.num)));

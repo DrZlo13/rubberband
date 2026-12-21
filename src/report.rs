@@ -55,7 +55,7 @@ pub fn route_json(m: &Mesh, r: &Router, f: &Finished, alone: &[f64], t: &Times, 
     let tracks: Vec<_> = f.tracks.iter().map(|t| json!({
         "net": m.net_names[t.net], "layer": m.layers[t.layer], "width": t.width, "arcs": t.drawn_arcs().iter().map(|a| json!({"from": a.from, "to": a.to, "start": a.at(0.0), "mid": a.at(0.5), "end": a.at(1.0)})).collect::<Vec<_>>(), "pts": t.pts})).collect();
     let vias_j: Vec<_> = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| json!({
-        "pos": m.xy[v], "diameter": r.via_d[n as usize], "net": m.net_names[n as usize]}))).collect();
+        "pos": m.xy[v], "diameter": r.via_dia(v, n as usize), "drill": r.via_dh(v, n as usize).map(|x| x.1), "net": m.net_names[n as usize]}))).collect();
     let bad_t: Vec<_> = c.tris.iter().map(|&(l, t)| json!({"layer": m.layers[l], "pos": m.tri_centroid(t)})).collect();
     let bad_e: Vec<_> = c.edges.iter().map(|&(l, e)| json!({"layer": m.layers[l],
         "a": m.xy[m.edges[e][0]], "b": m.xy[m.edges[e][1]]})).collect();

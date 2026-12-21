@@ -25,6 +25,9 @@ pub struct Rules {
     pub min_drill: f64,
     pub edge_clearance: f64,
     pub hole_clearance: f64,
+    /// smallest annular ring of a via (0 in boards exported before it was)
+    #[serde(default)]
+    pub min_annular: f64,
     /// spokes a thermal relief needs (KiCad's min_resolved_spokes)
     #[serde(default = "two")]
     pub min_spokes: usize,
