@@ -47,7 +47,7 @@
 //!   after it (`Kept`). A pour that newly reads other copper or a rule puts it into `raw_key`.
 //!
 //! Built once from what does not change and not checked: `TriEntry` (with the cut set), `Clr` (the
-//! rules), `Mesh::bare` and `Mesh::group_has` (the mesh), and in `theory` a sketch's `Along` and `pad_terms`.
+//! rules), `Mesh::bare` and `Mesh::group_on` (the mesh), and in `theory` a sketch's `Along` and `pad_terms`.
 
 use crate::fm::Portable;
 use crate::board::{Board, Pt};
@@ -436,6 +436,8 @@ pub struct Router {
     pub(crate) partner: Vec<Option<usize>>,
     pub(crate) pair_gap: Vec<f64>,
     pub via_d: Vec<f64>,
+    /// a net's via drill
+    pub(crate) via_h: Vec<f64>,
     /// pairwise clearances from the board rules
     pub clr: Arc<Clr>,
     /// router net → column of the clearance tables
@@ -570,11 +572,12 @@ impl Router {
         }
         let clr = Clr::from_board(b);
         let cn: Vec<usize> = m.net_names.iter().map(|n| clr.net(n)).collect();
-        let (mut width, mut via_d) = (vec![0.3; nn], vec![0.6; nn]);
+        let (mut width, mut via_d, mut via_h) = (vec![0.3; nn], vec![0.6; nn], vec![b.rules.min_drill; nn]);
         for (n, name) in m.net_names.iter().enumerate() {
             if let Some(c) = b.nets.get(name).and_then(|i| b.classes.get(&i.class)) {
                 width[n] = c.track_width;
                 via_d[n] = c.via_diameter;
+                via_h[n] = c.via_drill;
             }
             if let Some(&w) = b.net_rules.width.get(name) {
                 width[n] = w;
@@ -710,6 +713,7 @@ impl Router {
             partner,
             pair_gap,
             via_d,
+            via_h,
             clr: Arc::new(clr),
             cn,
             net_pads,
@@ -808,20 +812,29 @@ impl Router {
         }
     }
 
-    /// Can a via of net `net` be placed at site v: no closer than the rule clearance to foreign pads (on all
-    /// their layers), to the ends of their wires (on a pad narrower than its wire the end at its centre sticks
-    /// out), and to vias of foreign nets at neighbouring sites.
+    /// Can a via of net `net` be placed at site v: within the room the board edge and the areas barring vias
+    /// leave there (`Mesh::site_room`), no closer than the rule clearance to foreign pads (on all their
+    /// layers), to the ends of their wires (on a pad narrower than its wire the end at its centre sticks out),
+    /// and to vias of foreign nets at neighbouring sites; its hole no closer than the hole clearance to their
+    /// copper, nor their holes to its.
     fn site_ok(&self, v: usize, net: usize) -> bool {
-        if self.site_pads.is_empty() {
-            return true;
-        }
         // copper at the via: the via circle or the end of the connecting trace, whichever is wider
         let cu = |n: usize, w: usize| (self.via_d[n] / 2.0).max(self.w_at(n, w) / 2.0);
         let r = cu(net, v);
+        if r > self.m.site_room[v] + 1e-9 {
+            return false;
+        }
+        if self.site_pads.is_empty() {
+            return true;
+        }
+        let hole = self.via_h[net] / 2.0 + self.m.walls.hole_clearance;
         for &(i, d) in &self.site_pads[v] {
             let p = &self.m.pads[i as usize];
             if p.net == Some(net) {
                 continue;
+            }
+            if p.src != crate::mesh::KEEPOUT && (d as f64) < hole + p.sag - 1e-6 {
+                return false;
             }
             for l in 0..self.nl {
                 if p.on(l) && (d as f64) < r + p.sag + self.clr.pad(l, p.src, It::Via, self.cn[net]) - 1e-6 {
@@ -843,7 +856,9 @@ impl Router {
         for &(w, d) in &self.site_nb[v] {
             if let Some(n) = self.vias[w as usize] {
                 let n = n as usize;
-                if n != net && (d as f64) < r + cu(n, w as usize) + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n])) - 1e-6 {
+                let other = cu(n, w as usize);
+                let need = (r + other + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n]))).max(hole + other).max(self.via_h[n] / 2.0 + self.m.walls.hole_clearance + r);
+                if n != net && (d as f64) < need - 1e-6 {
                     return false;
                 }
             }
@@ -960,7 +975,7 @@ impl Router {
                 cand.sort_unstable();
                 // an end that never becomes an obstacle on this layer (a pad vertex of
                 // another layer) is not needed by the cut; two via sites — only when close
-                let never = |w: usize| m.kind[w] == Kind::Pad && !m.group_has(m.group_on(w, l), l);
+                let never = |w: usize| m.kind[w] == Kind::Pad && m.bare(w, l);
                 if never(u) {
                     return Vec::new();
                 }
@@ -1570,11 +1585,11 @@ impl Router {
             Kind::Pad => {
                 // pad narrower than its own net's trace: the trace copper sticks out past its edges — neighbours
                 // need clearance from the protrusion too
-                let g = self.m.group_on(v, l);
                 // no pad on this layer — empty site
-                if !self.m.group_has(g, l) {
+                if self.m.bare(v, l) {
                     return 0.0;
                 }
+                let g = self.m.group_on(v, l);
                 self.m.groups[g]
                     .iter()
                     .map(|&p| &self.m.pads[p])
@@ -2371,7 +2386,7 @@ impl Router {
         let vnew: HashMap<(u64, u64), usize> = m.xy.iter().enumerate().map(|(i, &p)| (key(p), i)).collect();
         // a vertex is the same only with the same copper: a part flipped in place keeps the points of its pads,
         // not their layers
-        let copper = |mm: &crate::mesh::Mesh, v: usize| [mm.owner[v], mm.owner2[v]].map(|o| o.map(|o| mm.pads[o].layers));
+        let copper = |mm: &crate::mesh::Mesh, v: usize| ([mm.owner[v], mm.owner2[v]].map(|o| o.map(|o| mm.pads[o].layers)), mm.bare[v]);
         let vmap: Vec<Option<usize>> = pm.xy.iter().enumerate().map(|(i, &p)| vnew.get(&key(p)).copied().filter(|&v| pm.kind[i] == m.kind[v] && copper(pm, i) == copper(&m, v))).collect();
         let enew: HashMap<(usize, usize), usize> = m.edges.iter().enumerate().map(|(i, e)| ((e[0].min(e[1]), e[0].max(e[1])), i)).collect();
         let tri_of = |t: usize| -> Option<usize> {

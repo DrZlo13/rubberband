@@ -5,7 +5,7 @@
 
     "$PY" kicad/write_route.py board.kicad_pcb route.json out.kicad_pcb [board.json]
 
-Takes `tracks` (tracks with width; their `arcs` are written as arcs, the chords under them dropped); old tracks and vias are removed, zones are refilled. Via drill comes from
+Takes `tracks` (tracks with width; their `arcs` are written as arcs, the chords under them dropped); old tracks, vias and teardrops are removed, zones are refilled. Via drill comes from
 the net class (from board.json: in KiCad 10 the board settings are not accessible from Python). .kicad_pro/.kicad_dru
 are copied alongside; with board.json its rules (intent included) are the .kicad_dru.
 """
@@ -24,6 +24,9 @@ def main():
     b = pcbnew.LoadBoard(src)
     for t in list(b.GetTracks()):
         b.Remove(t)
+    # the teardrops joined the old tracks to their pads and vias: gone with them
+    for z in [z for z in b.Zones() if z.IsTeardropArea()]:
+        b.Remove(z)
     # to nm, rounded: pcbnew.FromMM truncates (0.1524 mm → 152399 nm, under a 0.1524 mm minimum)
     def mm(x):
         return int(round(x * 1e6))

@@ -188,7 +188,9 @@ def main(src, dst, intent=None):
     zones, keepouts = [], []
     # the board's zones, and rule areas inside footprints (a mounting hole's keepout)
     fp_areas = [z for fp in b.GetFootprints() for z in fp.Zones() if z.GetIsRuleArea()]
-    for z in list(b.Zones()) + fp_areas:
+    # teardrops (KiCad's own zones joining a track to a pad or via) belong to the board's routing, which is
+    # dropped: not pours
+    for z in [z for z in b.Zones() if not z.IsTeardropArea()] + fp_areas:
         layers = [lname(l) for l in copper if z.IsOnLayer(l)]
         poly = polyset(z.Outline())
         if z.GetIsRuleArea():

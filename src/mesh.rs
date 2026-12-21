@@ -86,8 +86,9 @@ pub struct Mesh {
     /// crossings and both are constraints
     pub groups: Vec<Vec<usize>>,
     pub group_of: Vec<usize>,
-    /// the layers a group's pads have copper on (see [`Mesh::group_has`])
-    pub group_layers: Vec<LayerMask>,
+    /// per pad vertex and layer: the group with copper at the vertex there, `NONE` for none:
+    /// vgroup[v * nl + l] (see [`Mesh::group_on`])
+    pub vgroup: Vec<u32>,
     /// per vertex: the layers it has no copper on (see [`Mesh::bare`]; a via site's copper is the router's)
     pub bare: Vec<LayerMask>,
     pub edges: Vec<[usize; 2]>,
@@ -97,6 +98,9 @@ pub struct Mesh {
     pub vert_tris: Vec<Vec<usize>>,
     pub elen: Vec<f64>,
     pub pads: Vec<Pad>,
+    /// per via site: the largest via radius the board edge (less its clearance) and the areas barring vias
+    /// leave room for (infinite off sites)
+    pub site_room: Vec<f64>,
     /// per vertex: how far the true outline of its pads sticks out past the ring edges at it (0 off pads)
     pub vsag: Vec<f64>,
     /// per vertex: the ring of the board edge it lies on (an outline or a cutout; u32::MAX off the edge)
@@ -133,23 +137,18 @@ impl Mesh {
         let (cx0, cy0, cx1, cy1) = ((x0 / VGRID).floor() as i64, (y0 / VGRID).floor() as i64, (x1 / VGRID).floor() as i64, (y1 / VGRID).floor() as i64);
         (cx0..=cx1).flat_map(move |x| (cy0..=cy1).flat_map(move |y| self.vgrid.get(&(x, y)).into_iter().flatten().copied()))
     }
-    /// Group of a pad vertex on layer l: of the owner whose group has copper on l (a vertex where rings
-    /// of two groups on different layers meet belongs to both), else the owner's group.
+    /// Group of a pad vertex on layer l: the one with copper at it there (see `copper_at`), else the
+    /// owner's group.
     pub fn group_on(&self, v: usize, l: usize) -> usize {
-        let g = self.group_of[self.owner[v].unwrap()];
-        match self.owner2[v] {
-            Some(o) if !self.group_has(g, l) && self.group_has(self.group_of[o], l) => self.group_of[o],
-            _ => g,
+        match self.vgroup[v * self.layers.len() + l] {
+            NONE => self.group_of[self.owner[v].unwrap()],
+            g => g as usize,
         }
     }
     /// Has vertex v no copper on layer l: a pad vertex whose group has none there, a center off its pad's
     /// layers, a via site (whether a via is there is the router's).
     pub fn bare(&self, v: usize, l: usize) -> bool {
         self.bare[v] & (1 << l) != 0
-    }
-    /// Has group g copper on layer l (a pad of it on l).
-    pub fn group_has(&self, g: usize, l: usize) -> bool {
-        self.group_layers[g] & (1 << l) != 0
     }
     /// Is pad vertex v on the ring of group g.
     pub fn in_group(&self, v: usize, g: usize) -> bool {
@@ -358,19 +357,22 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         groups[g].push(i);
         group_of[i] = g;
     }
-    // via sites: a grid; a site keeps the largest via of the board clear of every pad (by that pad's
-    // clearance to a foreign via, or the hole clearance from the drill) and of the board edge. Beyond
+    // via sites: a grid; a site keeps the smallest via of the board clear of every pad (by that pad's
+    // clearance to a foreign via, or the hole clearance from the drill), of the board edge and of the
+    // areas barring vias; whether the via of a given net fits is the router's (`site_room`: how big a
+    // via the edge and those areas leave room for; the pads it checks itself). Beyond
     // site_near from pads only every site_far-th grid point (a dense grid over empty space only bloats
     // the search). Near pads a finer grid fills the places the coarse one misses (a free spot between
     // pads narrower than the step): a fine point is taken where no site is within the step.
     let mut site_pts: Vec<Pt> = Vec::new();
     let ob = b.bbox();
-    let via_r = b.classes.values().map(|c| c.via_diameter).fold(b.rules.min_via, f64::max) / 2.0;
-    let drill_r = b.classes.values().map(|c| c.via_drill).fold(b.rules.min_drill, f64::max) / 2.0;
-    let edge_keep = via_r + b.rules.edge_clearance;
+    let via_r = b.classes.values().map(|c| c.via_diameter).reduce(f64::min).unwrap_or(b.rules.min_via) / 2.0;
+    let drill_r = b.classes.values().map(|c| c.via_drill).reduce(f64::min).unwrap_or(b.rules.min_drill) / 2.0;
     let margin = |p: &Pad| if p.src == KEEPOUT { via_r } else { (via_r + p.clearance).max(drill_r + b.rules.hole_clearance) };
     // keepout areas where vias may not go (a via goes through every layer)
     let no_via: Vec<&Vec<Vec<Pt>>> = areas.iter().filter(|k| k.no_vias).flat_map(|k| k.poly.iter()).collect();
+    // the largest via radius the edge and those areas leave room for at q
+    let room = |q: Pt| no_via.iter().flat_map(|poly| poly.iter()).map(|r| ring_dist(q, r)).fold(edge_dist(q) - b.rules.edge_clearance, f64::min);
     let m_max = pads.iter().map(margin).fold(0.0, f64::max);
     let reach = m_max.max(opt.site_near);
     let cell = 2.0;
@@ -392,8 +394,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     };
     let fits = |q: Pt| {
         b.on_board(q)
-            && edge_dist(q) >= edge_keep
-            && no_via.iter().all(|poly| !in_poly(q, poly) && poly.iter().all(|r| ring_dist(q, r) >= via_r))
+            && no_via.iter().all(|poly| !in_poly(q, poly))
+            && room(q) >= via_r
             && buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().map(|&i| &pads[i]).all(|p| {
                 let mg = margin(p);
                 q[0] < p.bbox[0] - mg || q[0] > p.bbox[2] + mg || q[1] < p.bbox[1] - mg || q[1] > p.bbox[3] + mg || (!in_ring(q, &p.ring) && ring_dist(q, &p.ring) >= mg)
@@ -577,9 +579,11 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     }
 
     // via sites go into the mesh after the centers (read earlier: they cast feet onto pad sides)
+    let mut site_room = vec![f64::INFINITY; xy.len()];
     for &q in &site_pts {
         add(&mut xy, q, Kind::Site, None);
         owner2.push(None);
+        site_room.push(room(q));
     }
 
     // constrained triangulation
@@ -625,8 +629,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         let (p, q, r) = (xy[t[0]], xy[t[1]], xy[t[2]]);
         let c = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
         // triangle inside group rings (several: groups on different layers overlap in plan); on a layer
-        // it belongs to the pad of the group with copper there that covers it, else to any pad of that
-        // group on the layer (with margin), else it is free
+        // it belongs to the pad of a group on that layer that covers it (see `copper_at`), else it is free
         let gs: Vec<usize> = group_ring
             .iter()
             .enumerate()
@@ -637,13 +640,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             .map(|x| x.0)
             .collect();
         for l in 0..nl {
-            for &g in &gs {
-                let on: Vec<usize> = groups[g].iter().copied().filter(|&i| pads[i].on(l)).collect();
-                if let Some(p) = on.iter().copied().find(|&i| in_ring(c, &pads[i].ring)).or(on.first().copied()) {
-                    tri_pad[ti * nl + l] = Some(p);
-                    break;
-                }
-            }
+            tri_pad[ti * nl + l] = gs.iter().flat_map(|&g| groups[g].iter().copied()).find(|&i| copper_at(&pads[i], l, c));
         }
     }
 
@@ -707,7 +704,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         owner2,
         tris,
         tri_pad,
-        group_layers: groups.iter().map(|g| g.iter().fold(0, |a, &p| a | pads[p].layers)).collect(),
+        vgroup: Vec::new(),
         groups,
         group_of,
         edges,
@@ -717,18 +714,39 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         elen,
         pads,
         vsag,
+        site_room,
         edge_ring,
         edge_clearance: b.rules.edge_clearance,
         walls,
         vgrid,
     };
     let nl = m.layers.len();
+    // a group's ring is its pads' outline in plan, over all its layers: on a layer, a vertex of it has
+    // copper only where a pad of the group on that layer covers it (an exposed pad's outline on the inner
+    // layers its thermal vias reach, a big pad on the back seen from the front). Of the two groups whose
+    // rings meet at a vertex, the first with copper there
+    m.vgroup = (0..m.xy.len())
+        .flat_map(|v| {
+            let m = &m;
+            (0..nl).map(move |l| {
+                if m.kind[v] != Kind::Pad {
+                    return NONE;
+                }
+                [m.owner[v], m.owner2[v]]
+                    .into_iter()
+                    .flatten()
+                    .map(|o| m.group_of[o])
+                    .find(|&g| m.groups[g].iter().any(|&i| copper_at(&m.pads[i], l, m.xy[v])))
+                    .map_or(NONE, |g| g as u32)
+            })
+        })
+        .collect();
     m.bare = (0..m.xy.len())
         .map(|v| {
             (0..nl)
                 .filter(|&l| match m.kind[v] {
                     Kind::Site => true,
-                    Kind::Pad => !m.group_has(m.group_on(v, l), l),
+                    Kind::Pad => m.vgroup[v * nl + l] == NONE,
                     Kind::Center => !m.pads[m.owner[v].unwrap()].on(l),
                     Kind::Outline => false,
                 })
@@ -935,6 +953,15 @@ fn clip_to_board(b: &Board, area: &[crate::board::Poly]) -> Vec<Vec<Pt>> {
         .map(|p| open_ring(&p.exterior().coords().map(|c| snap([c.x, c.y])).collect::<Vec<_>>()))
         .filter(|r| r.len() >= 3)
         .collect()
+}
+
+/// No group (`Mesh::vgroup`).
+const NONE: u32 = u32::MAX;
+
+/// Is point q copper of pad p on layer l: inside its ring, or off it by no more than a group's ring is off
+/// its pads' (simplified by RING_TOL; a triangle in the seam of two touching pads).
+fn copper_at(p: &Pad, l: usize, q: Pt) -> bool {
+    p.on(l) && (in_ring(q, &p.ring) || ring_dist(q, &p.ring) <= RING_TOL)
 }
 
 /// Tolerance of the pads' rings: the true outline lies up to this outside a ring's edges (the sag,
