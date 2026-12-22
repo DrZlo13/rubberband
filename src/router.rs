@@ -324,7 +324,6 @@ pub struct Params {
     pub pour_discount: f64,
     pub pour_via_factor: f64,
     pub iters: usize,
-    pub search_limit: usize,
     /// edge capacity margin, mm: traces need this much more room (for placement evaluation —
     /// the per-edge capacity model is optimistic near dense packages)
     pub cap_margin: f64,
@@ -405,7 +404,7 @@ struct Snapshot {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, search_limit: 400_000, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
+        Params { via_cost: 4.0, via_worth: 8.0, pour_discount: 0.2, pour_via_factor: 0.25, iters: 30, cap_margin: 0.0, pin_neck: PinNeck::from_env(), growth: 1.2 }
     }
 }
 
@@ -2118,7 +2117,6 @@ impl Router {
         }
         let mut nb = Vec::new();
         let mut buf = Bufs::default();
-        let mut n = 0;
         while let Some(Item { g: gs, s, .. }) = heap.pop() {
             if gs > g.get(&s).map_or(f64::INFINITY, |v| v.0) + 1e-12 {
                 continue;
@@ -2132,10 +2130,6 @@ impl Router {
                 }
                 path.reverse();
                 return Some(path);
-            }
-            n += 1;
-            if n > self.p.search_limit {
-                break;
             }
             let p0 = self.pos(&s);
             let l = s.layer();

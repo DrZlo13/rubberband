@@ -250,7 +250,7 @@ class Router:
             c1 = self.coord_edge(t, e, key)
             yield ('e', L, int(e), key, int(t2)), t, pen_over + self.crossing_cost(L, t, c0, c1, net)
 
-    def route_connection(self, net, sources, targets, limit=400000):
+    def route_connection(self, net, sources, targets):
         tpts = np.array([self.m.xy[v] for (_, _, v) in targets])
 
         hk = self.pour_discount if net in self.pour_nets else 1.0   # so the heuristic does not overestimate
@@ -266,7 +266,6 @@ class Router:
             parent[s] = None
             heapq.heappush(heap, (h(s), 0.0, s))
         tset = set(targets)
-        n = 0
         while heap:
             f, gs, s = heapq.heappop(heap)
             if gs > g.get(s, math.inf) + 1e-12:
@@ -278,9 +277,6 @@ class Router:
                     path.append((prev, t))
                 path.reverse()
                 return path, gs
-            n += 1
-            if n > limit:
-                break
             p0 = self.pos(s)
             pt = self.pour_tris.get((net, s[1])) if net in self.pour_nets else None
             for s2, t, pen in self.neighbors(s, net):
