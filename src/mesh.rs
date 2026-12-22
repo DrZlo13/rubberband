@@ -248,7 +248,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let mut spot: Vec<Option<Pt>> = Vec::new();
     for (i, p) in b.pads.iter().enumerate() {
         let Some((_, shp)) = p.shapes.iter().next() else { continue };
-        let ring = simplify_ring(&shp[0][0], SIMPLIFY);
+        let ring = hold_outline(&simplify_ring(&shp[0][0], SIMPLIFY), p.shapes.values().flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied()));
         // copper at or past the board edge (an edge connector, a pad over the outline): in the mesh only the part
         // on the board, kept off the edge as keepout areas are (a ring on the edge shares its corners and sides)
         let ring = if ring.iter().any(|&q| edge_dist(q) < inset || !b.on_board(q)) {
@@ -771,6 +771,53 @@ fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
         es[k] = es[k].max(d);
     }
     es.iter().map(|&s| s + crate::geometry::GRAZE).collect()
+}
+
+/// A simplified ring moved out to hold its true outline `pts`: each side shifted out by as far as the outline
+/// sticks out past it (the sagitta of a rounding arc over its chord), each corner where the shifted sides
+/// beside it meet (on the bisector, as far as the larger shift, where they are near parallel). A rounded corner
+/// cut by one chord leaves no copper outside the ring, so the zones at its vertices need no sag added, and the
+/// sides beside it (a pad's straight flank) stay where the copper is.
+fn hold_outline(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<Pt> {
+    let n = ring.len();
+    let mut out = vec![0.0f64; n];
+    for q in pts {
+        if n < 3 || in_ring(q, ring) {
+            continue;
+        }
+        let (k, d) = (0..n).map(|k| (k, seg_dist(q, ring[k], ring[(k + 1) % n]))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
+        out[k] = out[k].max(d);
+    }
+    if out.iter().all(|&d| d < 1e-9) {
+        return ring.to_vec();
+    }
+    let area: f64 = (0..n).map(|k| ring[k][0] * ring[(k + 1) % n][1] - ring[(k + 1) % n][0] * ring[k][1]).sum();
+    // the outward normal of side k (counterclockwise ring: to the right of travel)
+    let normal = |k: usize| {
+        let (a, b) = (ring[k], ring[(k + 1) % n]);
+        let l = dist(a, b).max(1e-12);
+        let (nx, ny) = ((b[1] - a[1]) / l, -(b[0] - a[0]) / l);
+        if area > 0.0 { [nx, ny] } else { [-nx, -ny] }
+    };
+    (0..n)
+        .map(|k| {
+            let j = (k + n - 1) % n;
+            let (nj, nk) = (normal(j), normal(k));
+            let (dj, dk) = (out[j], out[k]);
+            // corner k on side j shifted by dj and side k shifted by dk: c + u nj + v tj = c + dk nk + w tk ...
+            // solve for the point x with x·nj = c·nj + dj and x·nk = c·nk + dk
+            let c = ring[k];
+            let det = nj[0] * nk[1] - nj[1] * nk[0];
+            if det.abs() < 0.2 {
+                let d = dj.max(dk);
+                let (bx, by) = (nj[0] + nk[0], nj[1] + nk[1]);
+                let bl = (bx * bx + by * by).sqrt().max(1e-12);
+                return [c[0] + bx / bl * d, c[1] + by / bl * d];
+            }
+            let (r1, r2) = (dj, dk);
+            [c[0] + (r1 * nk[1] - r2 * nj[1]) / det, c[1] + (nj[0] * r2 - nk[0] * r1) / det]
+        })
+        .collect()
 }
 
 /// feet on the board edge are cast from pad and keepout vertices closer than this, mm

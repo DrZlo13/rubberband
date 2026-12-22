@@ -641,7 +641,19 @@ impl Router {
                 let (x0, y0, x1, y1) = (pad.bbox[0] - e, pad.bbox[1] - e, pad.bbox[2] + e, pad.bbox[3] + e);
                 // the largest sag of the pads the trace passes between (its own and those by it)
                 let sag = m.pads.iter().filter(|q| q.bbox[0] < x1 + q.clearance && q.bbox[2] > x0 - q.clearance && q.bbox[1] < y1 + q.clearance && q.bbox[3] > y0 - q.clearance).map(|q| q.sag).fold(pad.sag, f64::max);
-                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (sag + EPS)).max(floor);
+                // the trace ends at the pad's center: as wide at most as that end keeps its clearance from the
+                // foreign pads beside it (a pin closer to a neighbour than its clearance and half the trace)
+                let c = m.xy[pad.center];
+                let room = m
+                    .pads
+                    .iter()
+                    .filter(|q| q.net != pad.net && q.layers & pad.layers != 0 && q.bbox[0] < c[0] + e + q.clearance && q.bbox[2] > c[0] - e - q.clearance && q.bbox[1] < c[1] + e + q.clearance && q.bbox[3] > c[1] - e - q.clearance)
+                    .map(|q| {
+                        let cl = (0..nl).filter(|l| pad.layers & q.layers & 1 << l != 0).map(|l| clr.pad(l, q.src, It::Track, cn[n])).fold(0.0, f64::max);
+                        2.0 * (q.out_dist(c) - cl - EPS)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (sag + EPS)).min(room).max(floor);
                 if narrow >= width[n] - 1e-9 {
                     continue;
                 }
