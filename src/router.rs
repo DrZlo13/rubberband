@@ -477,6 +477,10 @@ pub struct Router {
     via_price: f64,
     /// nets the last `run` failed to route
     pub failed: HashSet<usize>,
+    /// nets no routing of the others lets through (`find_impossible`): failed from the start, never routed
+    impossible: HashSet<usize>,
+    /// the search passes no gap between fixed copper its wire alone does not fit (`find_impossible`)
+    strict: bool,
     /// abort negotiation if the optimistic lower bound of the cost (no conflicts) is not better than
     /// this threshold — the candidate cannot win anyway (placement evaluation)
     pub abort_above: Option<f64>,
@@ -765,6 +769,8 @@ impl Router {
             pour_via_cost,
             via_price,
             failed: HashSet::default(),
+            impossible: HashSet::default(),
+            strict: false,
             abort_above: None,
             aborted: false,
             neck_zones,
@@ -1864,6 +1870,23 @@ impl Router {
         s
     }
 
+    /// Does a wire of `net` alone not fit across edge e of layer l, between two pieces of fixed copper (pads, the
+    /// board edge), as the cut test measures it (`theory::need` of a cut with this wire alone, from the copper of
+    /// the features: their clearances to it, its width at its narrowest there, a band EPS; past the test's
+    /// tolerance of a nanometre; the cut between the features is no longer than the edge): what no other net
+    /// yielding frees, and what the cut test rips the net up for in the end. (A via site is fixed copper only
+    /// while a via stands there.)
+    fn alone_short(&self, l: usize, e: usize, net: usize) -> bool {
+        let [a, b] = self.m.edges[e];
+        // a wire beside copper of its own net takes no room of the cut there
+        let fixed = |v: usize| self.m.kind[v] != Kind::Site && !self.m.bare(v, l) && self.vnet(v, l) != Some(net);
+        if !fixed(a) || !fixed(b) || self.edge_in_pad(e, l) {
+            return false;
+        }
+        let need = self.clr_for(a, l, net) + self.clr_for(b, l, net) + self.w_at(net, a).min(self.w_at(net, b)) + EPS;
+        need - self.m.elen[e] > 1e-6
+    }
+
     /// How much the traces do not fit into the edge (mm), including the added net (net, position on edge).
     /// Adjacent traces of one net on an edge share copper; across a foreign one — separate (A B A — three).
     fn overflow(&self, l: usize, e: usize, extra: Option<(usize, f64)>) -> f64 {
@@ -2077,6 +2100,9 @@ impl Router {
             return;
         }
         let skip_cap = self.in_pad(t, l) || self.in_pad(t2, l);
+        if self.strict && !skip_cap && self.alone_short(l, e, net) {
+            return;
+        }
         self.gaps(l, e, gaps);
         for &key in gaps.iter() {
             let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
@@ -2305,6 +2331,9 @@ impl Router {
     }
 
     pub fn route_net(&mut self, net: usize) -> bool {
+        if self.impossible.contains(&net) {
+            return false;
+        }
         let m = self.m.clone();
         let mut pads = self.net_pads[net].clone();
         let pts: Vec<Pt> = pads.iter().map(|&p| m.xy[m.pads[p].center]).collect();
@@ -2593,17 +2622,18 @@ impl Router {
         let signals: Vec<usize> = self.nets.iter().copied().filter(|&n| !self.pour[n]).collect();
         let pours: Vec<usize> = self.nets.iter().copied().filter(|&n| self.pour[n]).collect();
         let all = self.nets.clone();
-        let mut failed: HashSet<usize> = HashSet::default();
+        self.find_impossible(log);
+        let mut failed: HashSet<usize> = self.impossible.clone();
         for (phase, nets) in [("signals", signals), ("pour", pours), ("all", all)] {
             if nets.is_empty() {
                 continue;
             }
             let todo: Vec<usize> = if phase == "all" {
                 let c = self.conflicts();
-                if c.is_empty() && failed.is_empty() {
+                if c.is_empty() && failed.is_subset(&self.impossible) {
                     break;
                 }
-                nets.iter().copied().filter(|n| c.nets.contains(n) || failed.contains(n)).collect()
+                nets.iter().copied().filter(|n| (c.nets.contains(n) || failed.contains(n)) && !self.impossible.contains(n)).collect()
             } else {
                 nets.iter().copied().filter(|n| !self.warm_clean.contains(n)).collect()
             };
@@ -2622,6 +2652,25 @@ impl Router {
         self.drop_unsafe(&mut failed, log);
         self.failed = failed.clone();
         failed
+    }
+
+    /// Nets no routing of the others lets through: a connection every way of which passes a gap between fixed copper
+    /// (pads, the board edge) its wire alone does not fit (`alone_short`), searched for on the board without the other
+    /// nets (their vias bar sites only as long as they stand). Negotiation cannot clear such an overflow; the net
+    /// would hold every phase to its last iteration and be ripped up by the cut test in the end (`drop_unsafe`).
+    fn find_impossible(&mut self, log: &mut dyn FnMut(&str)) {
+        let mut bare = self.clone();
+        for n in 0..bare.paths.len() {
+            bare.ripup(n);
+        }
+        bare.strict = true;
+        for n in self.nets.clone() {
+            if !bare.route_net(n) {
+                log(&format!("impossible: {} (a connection's every way passes a gap its wire alone does not fit)", self.m.net_names[n]));
+                self.impossible.insert(n);
+            }
+            bare.ripup(n);
+        }
     }
 
     /// Crossings (and lassos) the negotiation could not resolve: no geometry separates two crossing wires, so such a
@@ -3121,7 +3170,7 @@ impl Router {
             }
             // every net in a conflict yields, not only the phase's: a pour net that crosses a signal no detour
             // of its own avoids would go round the same conflict until the iterations run out
-            todo = self.nets.iter().copied().filter(|n| c.nets.contains(n) || nets.contains(n) && failed.contains(n)).collect();
+            todo = self.nets.iter().copied().filter(|n| (c.nets.contains(n) || nets.contains(n) && failed.contains(n)) && !self.impossible.contains(n)).collect();
             if todo.is_empty() {
                 best = None;
                 break;
