@@ -2189,8 +2189,14 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 // the zone and the distance together). That is the passage's, not a piece's: its piece at the
                 // passage's place takes it (another piece, placed at the end of its stretch, would go in
                 // among the nodes away from the feature and the path could not hold it there)
-                let pen = if dmin < rr - 1e-4 {
-                    rr - dmin
+                // a bare pad's zone (no wire between) is larger by the graze a path may pass inside a zone it drops
+                // as only touched (`geometry::GRAZE`, in the pad's sag): so far in its copper keeps its clearance
+                let slack = match z.src {
+                    Src::Feat(w) if !nd.tight && z.stack.is_empty() && m.kind[w] == Kind::Pad => m.vsag[w].min(crate::geometry::GRAZE),
+                    _ => 0.0,
+                };
+                let pen = if dmin < rr - slack - 1e-4 {
+                    rr - slack - dmin
                 } else if z.home && !over.is_empty() && winds_round(nd.c, bpts, total, ranks[owner[over[0]]], ranks[owner[over[over.len() - 1] + 1]], &path[over[0]..=over[over.len() - 1] + 1]) {
                     // the distance of that part of the path, wherever along the band its points lie nearest
                     rr + over.iter().map(|&j| crate::geometry::seg_dist(nd.c, path[j], path[j + 1])).fold(f64::INFINITY, f64::min)
