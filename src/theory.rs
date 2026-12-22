@@ -1889,6 +1889,9 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     (term_radius(r, t, l, net, stack, off, EPS), term_radius(r, t, l, net, stack, off, 0.0), t.v)
                 }
             };
+            // (the exact need of the narrowest wire it may be drawn there: a necked net is drawn narrow wherever it
+            // does not fit wide, `geometry::tracks_from`)
+            let exact = exact - narrow(r.w_at(net, wv));
             let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
             let mut rr = full;
             if open[0] {

@@ -245,8 +245,13 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
                 if nd.s.abs() < 1e-9 || sw <= std::f64::consts::PI {
                     return None;
                 }
-                // removal allowed only if the tangent past the node stays outside its circle and on the right side
-                let (a, b) = tangent(nodes[k - 1], nodes[k + 1]);
+                // removal allowed only if the tangent past the node stays outside its circle and on the right side;
+                // the neighbours it leaves side by side, on opposite sides and overlapping, shrunk as they then are
+                let (mut x, mut y) = (nodes[k - 1], nodes[k + 1]);
+                if let Some((rx, ry)) = opposite_fit(x, y) {
+                    (x.s, y.s) = (rx * x.s.signum(), ry * y.s.signum());
+                }
+                let (a, b) = tangent(x, y);
                 let side = cross2([b[0] - a[0], b[1] - a[1]], [nd.c[0] - a[0], nd.c[1] - a[1]]);
                 let margin = seg_dist(nd.c, a, b) - nd.s.abs();
                 // a pinned node turned back a little is kept as a kink while the path past it would touch it; once
