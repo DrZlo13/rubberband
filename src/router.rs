@@ -293,6 +293,10 @@ const APART: f64 = 1.0;
 /// occupied for it to matter). A bound on cost alone: the oracle's test (`theory::check`) has none, and a
 /// longer cut over its room (a wide bundle between the rows of a DIP) is routed again from there.
 pub(crate) const CUT_R: f64 = 5.0;
+/// Steps of a search before one back from its targets starts (`Back`): most searches end sooner.
+const BACK_FROM: usize = 500;
+/// `Back::cells`: the open states' box in this many cells a side.
+const BACK_GRID: usize = 8;
 /// Rounds of the cut-test oracle after negotiation.
 const ORACLE_ROUNDS: usize = 3;
 /// A negotiation ends when its state (failed nets, the conflicts, vias, length) has come back to what it was two
@@ -563,6 +567,50 @@ impl Ord for Item {
 impl PartialOrd for Item {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
+    }
+}
+
+/// A search from the targets back (Dijkstra's, by `Router::before`), what is left to pay from a state on: the
+/// straight line to a target knows of no price on the way, and a target every way to which crosses other nets
+/// (a pin boxed in by its neighbours' wires) had the search go through all of the board cheaper than that
+/// crossing first. From the target back the crossing is met in a few steps. The two go in turns, as many steps
+/// each (`Router::route_search`): at worst about twice the steps of the search alone.
+struct Back {
+    /// state → (least cost from it to a target, whether final)
+    d: HashMap<S, (f64, bool)>,
+    heap: BinaryHeap<Item>,
+    steps: usize,
+    /// the states met and not final yet, by cells of a grid: the least cost of a cell's and the box of their
+    /// points, cheapest first. A path from a state not final leaves the last such state on it for a final one,
+    /// at that cost at least.
+    cells: Vec<(f64, [f64; 4])>,
+}
+
+impl Back {
+    fn new(targets: &[S]) -> Back {
+        Back {
+            d: targets.iter().map(|&s| (s, (0.0, false))).collect(),
+            heap: targets.iter().map(|&s| Item { f: 0.0, g: 0.0, s }).collect(),
+            steps: 0,
+            cells: Vec::new(),
+        }
+    }
+
+    /// No path from `s` at point `p` to a target costs less (infinite: there is none), a mm of it costing `hk`
+    /// at least.
+    fn bound(&self, s: &S, p: Pt, hk: f64) -> f64 {
+        if let Some(&(c, true)) = self.d.get(s) {
+            return c;
+        }
+        let mut b = f64::INFINITY;
+        for (c, [x0, y0, x1, y1]) in &self.cells {
+            if *c >= b {
+                break;
+            }
+            let (dx, dy) = ((x0 - p[0]).max(p[0] - x1).max(0.0), (y0 - p[1]).max(p[1] - y1).max(0.0));
+            b = b.min(c + hk * dx.phypot(dy));
+        }
+        b
     }
 }
 
@@ -2008,6 +2056,24 @@ impl Router {
     }
 
     // ---- search
+    /// A via's price at site `v` (none where the net may not have one), the same to every layer and on every
+    /// arrival there: worked out once in a search, when the site is first met, and kept in its `sites`.
+    fn kept_via_price(&mut self, sites: &mut HashMap<usize, Option<f64>>, v: usize, net: usize) -> Option<f64> {
+        let price = |r: &mut Self| {
+            (r.vias[v].is_some_and(|x| x as usize == net) || r.site_ok(v, net))
+                .then(|| (if r.pour[net] { r.pour_via_cost } else { r.via_price }) + r.via_penalty(v, net))
+        };
+        match sites.get(&v) {
+            Some(&c) => {
+                if rb_check() && price(self).map(f64::to_bits) != c.map(f64::to_bits) {
+                    eprintln!("check: stale via price at v{v} for net {net}: kept {c:?}, now {:?}", price(self));
+                }
+                c
+            }
+            None => *sites.entry(v).or_insert(price(self)),
+        }
+    }
+
     fn neighbors(&mut self, s: &S, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
         out.clear();
         match *s {
@@ -2019,25 +2085,7 @@ impl Router {
                 if k == Kind::Center {
                     out.push((S::V { l, v, ready: true }, None, 0.0));
                 }
-                // a via's price at a site is the same to every layer and on every arrival there: worked out once
-                // in a search (none where the net may not have one), when the site is first met
-                let via = if k == Kind::Site {
-                    let price = |r: &mut Self| {
-                        (r.vias[vu].is_some_and(|x| x as usize == net) || r.site_ok(vu, net))
-                            .then(|| (if r.pour[net] { r.pour_via_cost } else { r.via_price }) + r.via_penalty(vu, net))
-                    };
-                    match buf.sites.get(&vu) {
-                        Some(&c) => {
-                            if rb_check() && price(self).map(f64::to_bits) != c.map(f64::to_bits) {
-                                eprintln!("check: stale via price at v{vu} for net {net}: kept {c:?}, now {:?}", price(self));
-                            }
-                            c
-                        }
-                        None => *buf.sites.entry(vu).or_insert(price(self)),
-                    }
-                } else {
-                    None
-                };
+                let via = if k == Kind::Site { self.kept_via_price(&mut buf.sites, vu, net) } else { None };
                 for l2 in 0..self.nl {
                     if l2 == l as usize {
                         continue;
@@ -2105,18 +2153,146 @@ impl Router {
         }
         self.gaps(l, e, gaps);
         for &key in gaps.iter() {
-            let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
-            let he = self.hist_e[self.ie(l, e)];
-            // edge history as an additive term (PathFinder), as for cuts
-            let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * HIST_UNIT };
-            let lane = if self.lanes.get(&self.ie(l, e)).is_some_and(|ns| ns.iter().any(|&n| n as usize != net)) { LANE } else { 0.0 };
             let c1 = self.coord_edge(t, e, key);
             out.push((
                 S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t2 as u32 },
                 Some(t),
-                pen_over + lane + self.crossing_cost(l, t, c0, c1, net, cuts),
+                self.edge_price(l, e, key, net, skip_cap) + self.crossing_cost(l, t, c0, c1, net, cuts),
             ));
         }
+    }
+
+    /// Price of crossing edge `e` at `key`: the room the net lacks there (`skip_cap`: by a pad, none asked), the
+    /// edge's history, a spoke's lane.
+    fn edge_price(&self, l: usize, e: usize, key: f64, net: usize, skip_cap: bool) -> f64 {
+        let over = if skip_cap { 0.0 } else { self.overflow(l, e, Some((net, key))) };
+        let he = self.hist_e[self.ie(l, e)];
+        // edge history as an additive term (PathFinder), as for cuts
+        let pen_over = if over > 0.0 { self.p_over * (1.0 + he) * (1.0 + over / 0.5) } else { 0.0 } + if skip_cap { 0.0 } else { he * HIST_UNIT };
+        let lane = if self.lanes.get(&self.ie(l, e)).is_some_and(|ns| ns.iter().any(|&n| n as usize != net)) { LANE } else { 0.0 };
+        pen_over + lane
+    }
+
+    /// Length of a step from a state at `p0` to state `s2` through triangle `t`, as the search counts it:
+    /// longer away from the partner of a pair (`follow`), shorter over the net's pour (its triangles on the layer).
+    fn step_len(&self, p0: Pt, s2: &S, t: Option<usize>, net: usize, follow: Option<usize>, pour: Option<&Vec<bool>>) -> f64 {
+        let mut step = dist(p0, self.pos(s2));
+        if let (Some(q), S::E { l, e, key, .. }) = (follow, *s2) {
+            if !self.beside(l as usize, e as usize, key_f(key), net, q) {
+                step *= 1.0 + APART;
+            }
+        }
+        if let (Some(pour), Some(t)) = (pour, t) {
+            if pour[t] {
+                step *= self.p.pour_discount;
+            }
+        }
+        step
+    }
+
+    /// The states a step before `s2`, each with the triangle and the penalty of that step: `neighbors`
+    /// backwards. States no search gets to may be among them.
+    fn before(&mut self, s2: &S, net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
+        out.clear();
+        let m = self.m.clone();
+        // the triangle passed, where the chord ends in it, the edge and the vertices it may start from
+        let (l, t, c1, pen, edges, verts) = match *s2 {
+            S::V { l, v, ready: true } => {
+                let vu = v as usize;
+                let site = m.kind[vu] == Kind::Site;
+                let price = if site { self.kept_via_price(&mut buf.sites, vu, net) } else { Some(0.0) };
+                if let Some(c) = price {
+                    out.extend((0..self.nl).filter(|&l1| !site || l1 != l as usize).map(|l1| (S::V { l: l1 as u8, v, ready: false }, None, c)));
+                }
+                return;
+            }
+            S::V { l, v, ready: false } => {
+                let (lu, vu) = (l as usize, v as usize);
+                if self.usable(vu, lu, net) {
+                    for &t in &m.vert_tris[vu] {
+                        let i = m.tris[t].iter().position(|&x| x == vu).unwrap();
+                        let (a, b) = (m.tris[t][(i + 1) % 3], m.tris[t][(i + 2) % 3]);
+                        self.before_in(lu, t, self.coord_vert(t, vu), 0.0, &[m.tri_edges[t][(i + 1) % 3]], &[a, b], net, out, buf);
+                    }
+                }
+                return;
+            }
+            S::E { l, e, key, t: t2 } => {
+                let (lu, e, t2) = (l as usize, e as usize, t2 as usize);
+                let Some(t) = m.other_tri(e, t2) else { return };
+                let skip_cap = self.in_pad(t, lu) || self.in_pad(t2, lu);
+                if self.blocked(t2, lu, net) || self.strict && !skip_cap && self.alone_short(lu, e, net) {
+                    return;
+                }
+                let i = m.tri_edges[t].iter().position(|&x| x == e).unwrap();
+                let edges = [m.tri_edges[t][(i + 1) % 3], m.tri_edges[t][(i + 2) % 3]];
+                (lu, t, self.coord_edge(t, e, key_f(key)), self.edge_price(lu, e, key_f(key), net, skip_cap), edges, [m.tris[t][(i + 2) % 3]])
+            }
+        };
+        self.before_in(l, t, c1, pen, &edges, &verts, net, out, buf);
+    }
+
+    /// `before` through triangle `t`: the states on its edges `edges` and at its vertices `verts` a chord to its
+    /// place `c1` may start from; `pen`: the penalty of what is at `c1`.
+    #[allow(clippy::too_many_arguments)]
+    fn before_in(&mut self, l: usize, t: usize, c1: f64, pen: f64, edges: &[usize], verts: &[usize], net: usize, out: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
+        if self.blocked(t, l, net) {
+            return;
+        }
+        let Bufs { gaps, tris, .. } = &mut *buf;
+        let cuts = self.kept_tri_cuts(tris, l, t, net);
+        for &e in edges {
+            if self.m.other_tri(e, t).is_none() {
+                continue;
+            }
+            self.gaps(l, e, gaps);
+            for &key in gaps.iter() {
+                let c0 = self.coord_edge(t, e, key);
+                out.push((S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t as u32 }, Some(t), pen + self.crossing_cost(l, t, c0, c1, net, cuts)));
+            }
+        }
+        for &v in verts {
+            if self.usable(v, l, net) {
+                let c0 = self.coord_vert(t, v);
+                out.push((S::V { l: l as u8, v: v as u32, ready: true }, Some(t), pen + self.crossing_cost(l, t, c0, c1, net, cuts)));
+            }
+        }
+    }
+
+    /// `back` taken on to `steps` steps in all.
+    fn search_back(&mut self, back: &mut Back, steps: usize, net: usize, follow: Option<usize>, nb: &mut Vec<(S, Option<usize>, f64)>, buf: &mut Bufs) {
+        while back.steps < steps {
+            let Some(Item { g, s, .. }) = back.heap.pop() else { break };
+            let x = back.d.get_mut(&s).unwrap();
+            if x.1 {
+                continue;
+            }
+            x.1 = true;
+            back.steps += 1;
+            self.before(&s, net, nb, buf);
+            let pour = self.pour_tris.get(&(net, s.layer())).filter(|_| self.pour[net]);
+            for &(s0, t, pen) in nb.iter() {
+                let cost = g + self.step_len(self.pos(&s0), &s, t, net, follow, pour.map(|x| &**x)) + pen;
+                let x = back.d.entry(s0).or_insert((f64::INFINITY, false));
+                if !x.1 && cost < x.0 {
+                    x.0 = cost;
+                    back.heap.push(Item { f: cost, g: cost, s: s0 });
+                }
+            }
+        }
+        let open: Vec<(Pt, f64)> = back.d.iter().filter(|x| !x.1 .1).map(|(s, x)| (self.pos(s), x.0)).collect();
+        let grown = |b: [f64; 4], p: Pt| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        let none = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let all = open.iter().fold(none, |b, x| grown(b, x.0));
+        let mut grid = vec![(f64::INFINITY, none); BACK_GRID * BACK_GRID];
+        for (p, c) in open {
+            let at = |k: usize| (((p[k] - all[k]) / (all[k + 2] - all[k]).max(1e-9) * BACK_GRID as f64) as usize).min(BACK_GRID - 1);
+            let x = &mut grid[at(0) * BACK_GRID + at(1)];
+            *x = (x.0.min(c), grown(x.1, p));
+        }
+        grid.retain(|x| x.0 < f64::INFINITY);
+        grid.sort_by(|a, b| a.0.total_cmp(&b.0));
+        back.cells = grid;
     }
 
     fn route_connection(&mut self, net: usize, sources: &[S], targets: &[S]) -> Option<Vec<(S, Option<usize>)>> {
@@ -2132,17 +2308,22 @@ impl Router {
     fn route_search(&mut self, net: usize, sources: &[S], targets: &[S], g: &mut Scratch) -> Option<Vec<(S, Option<usize>)>> {
         let tpts: Vec<Pt> = targets.iter().map(|s| self.pos(s)).collect();
         let hk = if self.pour[net] { self.p.pour_discount } else { 1.0 };
-        let h = |p: Pt| hk * tpts.iter().map(|&q| dist(p, q)).fold(f64::INFINITY, f64::min);
+        let h = |back: &Option<Back>, s: &S, p: Pt| {
+            let line = hk * tpts.iter().map(|&q| dist(p, q)).fold(f64::INFINITY, f64::min);
+            back.as_ref().map_or(line, |b| line.max(b.bound(s, p, hk)))
+        };
         let tset: HashSet<S> = targets.iter().copied().collect();
         // a pair net follows its partner once that is routed
         let follow = self.partner[net].filter(|&q| !self.paths[q].is_empty());
         let mut heap = BinaryHeap::new();
         for &s in sources {
             g.insert(s, (0.0, None));
-            heap.push(Item { f: h(self.pos(&s)), g: 0.0, s });
+            heap.push(Item { f: h(&None, &s, self.pos(&s)), g: 0.0, s });
         }
         let mut nb = Vec::new();
         let mut buf = Bufs::default();
+        let mut back: Option<Back> = None;
+        let (mut steps, mut turn) = (0, BACK_FROM);
         while let Some(Item { g: gs, s, .. }) = heap.pop() {
             if gs > g.get(&s).map_or(f64::INFINITY, |v| v.0) + 1e-12 {
                 continue;
@@ -2158,28 +2339,32 @@ impl Router {
                 return Some(path);
             }
             let p0 = self.pos(&s);
-            let l = s.layer();
-            let pt = if self.pour[net] { self.pour_tris.get(&(net, l)).cloned() } else { None };
+            let pour = if self.pour[net] { self.pour_tris.get(&(net, s.layer())).cloned() } else { None };
             self.neighbors(&s, net, &mut nb, &mut buf);
             for &(s2, t, pen) in &nb {
-                let p2 = self.pos(&s2);
-                let mut step = dist(p0, p2);
-                if let (Some(q), S::E { l, e, key, .. }) = (follow, s2) {
-                    if !self.beside(l as usize, e as usize, key_f(key), net, q) {
-                        step *= 1.0 + APART;
+                let cost = gs + self.step_len(p0, &s2, t, net, follow, pour.as_deref()) + pen;
+                if rb_check() {
+                    let (here, by) = (h(&back, &s, p0), cost - gs + h(&back, &s2, self.pos(&s2)));
+                    if here > by + 1e-9 {
+                        eprintln!("check: the bound at {s:?} for net {net} is over the way by {s2:?}: {here} > {by}");
                     }
                 }
-                if let (Some(pt), Some(t)) = (&pt, t) {
-                    if pt[t] {
-                        step *= self.p.pour_discount;
-                    }
-                }
-                let cost = gs + step + pen;
                 let e = g.entry(s2).or_insert((f64::INFINITY, None));
                 if cost < e.0 - 1e-12 {
                     *e = (cost, Some((s, t)));
-                    heap.push(Item { f: cost + h(p2), g: cost, s: s2 });
+                    let f = cost + h(&back, &s2, self.pos(&s2));
+                    if f < f64::INFINITY {
+                        heap.push(Item { f, g: cost, s: s2 });
+                    }
                 }
+            }
+            steps += 1;
+            if steps == turn {
+                let mut b = back.take().unwrap_or_else(|| Back::new(targets));
+                self.search_back(&mut b, steps, net, follow, &mut nb, &mut buf);
+                back = Some(b);
+                heap = heap.into_iter().map(|x| Item { f: x.g + h(&back, &x.s, self.pos(&x.s)), ..x }).filter(|x| x.f < f64::INFINITY).collect();
+                turn *= 2;
             }
         }
         None
