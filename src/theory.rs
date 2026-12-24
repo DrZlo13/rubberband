@@ -393,6 +393,32 @@ fn inset(r: &Router, v: usize, l: usize, q: Pt, depth: f64) -> Pt {
     best.map_or(c, |e| e.1)
 }
 
+/// The end q of a wire of net `net`, width w, in the pad at vertex v, moved back toward the pad's axis where it took
+/// more than its share of the room beside the pins next to it: their wires end at their centers' height with a
+/// clearance of their own, and of what the two leave between them each end may take half (none in a row of pins
+/// the wires just fit; both ends placed independently, each sees the other's half free).
+fn beside_pins(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64, mut q: Pt) -> Pt {
+    let m = &r.m;
+    if m.kind[v] != Kind::Center {
+        return q;
+    }
+    let c = m.xy[v];
+    let reach = dist(c, q) * 2.0 + w + r.clr.max_ww + 0.5;
+    for i in pads.in_box(c[0] - reach, c[1] - reach, c[0] + reach, c[1] + reach) {
+        let p = &m.pads[i];
+        let Some(o) = p.net.filter(|&o| o != net && r.net_pads[o].len() >= 2) else { continue };
+        let x = m.xy[p.center];
+        let d = dist(c, x);
+        let free = ((d - r.cw(l, net, o) - (w + r.w_at(o, p.center)) / 2.0) / 2.0).max(0.0);
+        let u = [(x[0] - c[0]) / d, (x[1] - c[1]) / d];
+        let over = (q[0] - c[0]) * u[0] + (q[1] - c[1]) * u[1] - free;
+        if over > 0.0 {
+            q = [q[0] - over * u[0], q[1] - over * u[1]];
+        }
+    }
+    q
+}
+
 /// Where the end of a wire of net `net`, width w, stands in the copper at vertex v: q (the exit's axis, w/2
 /// deep) if the wire's copper there keeps its clearance from the foreign pads and vias, else the closest
 /// such point of the copper at least w/2 deep, else the one with the most margin. Only
@@ -557,7 +583,8 @@ impl Sketch {
                     let a = (rr / d).pacos();
                     [a, -a].into_iter().map(|a| [c[0] + rr * (u[0] * a.pcos() - u[1] * a.psin()), c[1] + rr * (u[0] * a.psin() + u[1] * a.pcos())]).find(|&t| orient(p, t, c) * s > 0.0).unwrap_or(next)
                 });
-                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, inset(r, v, band.l, toward_edge(r, v, band.l, aim, x), w / 2.0));
+                let q = inset(r, v, band.l, toward_edge(r, v, band.l, aim, x), w / 2.0);
+                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, beside_pins(r, &pads[band.l], v, band.l, run.net, w, q));
                 ends[b][i] = Some(terms.len());
                 terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
             }

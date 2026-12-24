@@ -473,7 +473,7 @@ pub struct Router {
     pub clr: Arc<Clr>,
     /// router net → column of the clearance tables
     pub(crate) cn: Vec<usize>,
-    net_pads: Vec<Vec<usize>>,
+    pub(crate) net_pads: Vec<Vec<usize>>,
     pour_tris: HashMap<(usize, usize), Arc<Vec<bool>>>,
     /// mesh edges (`ie`) across the lanes of spokes that land in their pour on the board without wires, with
     /// the nets of those pads: another net's wire there takes a spoke (`pour::lanes`)
@@ -722,7 +722,20 @@ impl Router {
                         2.0 * (q.out_dist(c) - cl - EPS)
                     })
                     .fold(f64::INFINITY, f64::min);
-                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (sag + EPS)).min(room).max(floor);
+                // and it leaves the pin beside the traces of the pins by it, as near as their centers: what their clearance
+                // leaves of that distance is the two traces' halves, shared evenly or, where the other needs less, the rest
+                let beside = m
+                    .pads
+                    .iter()
+                    .filter(|q| q.net != pad.net && q.layers & pad.layers != 0)
+                    .filter_map(|q| {
+                        let o = q.net.filter(|&o| net_pads[o].len() >= 2)?;
+                        let cl = (0..nl).filter(|l| pad.layers & q.layers & 1 << l != 0).map(|l| clr.ww(l, (It::Track, cn[n]), (It::Track, cn[o]))).fold(0.0, f64::max);
+                        let half = dist(c, m.xy[q.center]) - cl - 2.0 * EPS;
+                        Some(half.max(2.0 * half - width[o]))
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                let narrow = ((pad.bbox[2] - pad.bbox[0]).min(pad.bbox[3] - pad.bbox[1]) - 2.0 * (sag + EPS)).min(room).min(beside).max(floor);
                 if narrow >= width[n] - 1e-9 {
                     continue;
                 }
@@ -2853,6 +2866,7 @@ impl Router {
         self.drop_loops(log);
         self.drop_crossing(&mut failed, log);
         self.drop_unsafe(&mut failed, log);
+        self.refit(&mut failed, log);
         self.failed = failed.clone();
         failed
     }
@@ -2937,6 +2951,41 @@ impl Router {
             self.ripup(net);
             failed.insert(net);
         }
+    }
+
+    /// Failed nets put back: with the nets that conflicted off the board the rest is a clean routing, and each failed
+    /// net in turn is routed on it, those it conflicts with yielding (a negotiation of its own); what still conflicts
+    /// is ripped up as before, and the result kept when fewer nets fail. A net is tried again only on a
+    /// board changed since, until none gets on.
+    fn refit(&mut self, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        let n0 = failed.len();
+        // the nets to try, and how many in a row were tried on the board as it is
+        let mut todo: std::collections::VecDeque<usize> = self.nets.iter().copied().filter(|n| failed.contains(n) && !self.impossible.contains(n)).collect();
+        let mut idle = 0;
+        while idle < todo.len() {
+            let n = todo.pop_front().unwrap();
+            let snap = self.snapshot();
+            let mut f = failed.clone();
+            if !self.negotiate("refit", &[n], vec![n], &mut f, log) {
+                return;
+            }
+            self.straighten(log);
+            self.drop_crossing(&mut f, log);
+            self.drop_unsafe(&mut f, log);
+            log(&format!("refit {}: failed {} -> {}", self.m.net_names[n], failed.len(), f.len()));
+            if f.len() < failed.len() {
+                *failed = f;
+                idle = 0;
+                todo.retain(|x| failed.contains(x));
+                let new: Vec<usize> = self.nets.iter().copied().filter(|x| failed.contains(x) && !self.impossible.contains(x) && !todo.contains(x)).collect();
+                todo.extend(new);
+            } else {
+                self.restore(snap);
+                todo.push_back(n);
+                idle += 1;
+            }
+        }
+        log(&format!("refit: failed {n0} -> {}", failed.len()));
     }
 
     /// The theory's cut test as the oracle of negotiation: cuts whose content does not fit (with our
