@@ -2665,4 +2665,14 @@ mod wall_tests {
         let both = len(&[s, a, b, c, e]);
         assert!(both < one + 0.05, "{both} over {one}");
     }
+
+    /// Two circles of a row's pins, one inside the other as shrunk against the pin across: the path into the inner
+    /// one, pinned, went half round it, through the next pin (shorts on tinytapeout).
+    #[test]
+    fn a_pinned_circle_inside_the_next_is_left_out() {
+        let nd = |c: Pt, s: f64, id: usize| Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false };
+        let ns = [nd([85.996, 115.805], 0.0, 0), nd([86.405, 114.642], -1.233, 1), nd([86.347, 114.7], -1.122, 2), nd([86.363, 116.5], 0.677, 3), nd([87.85, 116.891], 0.0, 9)];
+        let len = disk_path_pin(&ns, &[1, 2, 3]).0.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>();
+        assert!(len < dist(ns[0].c, ns[4].c) + 0.3, "{len}");
+    }
 }

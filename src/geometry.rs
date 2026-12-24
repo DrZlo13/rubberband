@@ -267,6 +267,16 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             orig.remove(j);
         }
         shrink_opposite(&mut nodes, &|i, j| between(orig[i], orig[j]));
+        // shrunk, a circle may have come to lie inside the one next to it on its side: no tangent between them
+        let within = |k: usize, j: usize| {
+            let (a, b) = (nodes[k], nodes[j]);
+            a.s * b.s > 0.0 && dist(a.c, b.c) + a.s.abs() <= b.s.abs() + 1e-9
+        };
+        if let Some(k) = (1..nodes.len().saturating_sub(1)).find(|&k| k > 1 && within(k, k - 1) || k + 2 < nodes.len() && within(k, k + 1)) {
+            nodes.remove(k);
+            orig.remove(k);
+            continue;
+        }
         let tans: Vec<(Pt, Pt)> = nodes.windows(2).map(|w| tangent(w[0], w[1])).collect();
         // of such nodes remove the one the detour passes with the largest margin (greedily taking
         // the first in a tight gap may remove the wrong one, and the needed one turns out "needed")
