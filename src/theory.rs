@@ -1443,6 +1443,27 @@ fn along_in(p: Pt, bpts: &Along, wa: f64, wb: f64) -> f64 {
     best.1
 }
 
+/// The place of each corner along the band, in the band's order: the band runs through each corner a hair off it,
+/// the first such point after the corner before; a corner it passes twice (a wire turning back past it) has two
+/// places, and the nearest point of the whole band would give both the same one. A corner the band does not run
+/// through (cut off with the end copper, the wire's own end there) gets the nearest point after the corner before,
+/// and says nothing of the place of the next: where the wire comes back past its own pad, that point is on the way
+/// back.
+fn corner_places(nodes: &[Nd], band: &Along) -> Vec<f64> {
+    let (at, total) = (&band.place, band.place[band.place.len() - 1]);
+    let mut prev = 0.0;
+    nodes
+        .iter()
+        .map(|nd| {
+            let Some(k) = (0..band.pts.len()).find(|&k| at[k] >= prev && dist(band.pts[k], nd.c) <= nd.s.abs() + 1e-6) else {
+                return along_in(nd.c, band, prev, total);
+            };
+            prev = at[k];
+            prev
+        })
+        .collect()
+}
+
 /// The parts of the segment a-b whose points lie over the stretch [lo, hi] of the band `bpts`: nearest to it
 /// of the stretch `follows` the segment follows (between the places of its two nodes). The band nearest to
 /// a point may be another stretch: where the band turns back on itself (a wire round the end of another),
@@ -2065,24 +2086,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         }
         // a corner of the band takes the zone of the passage it lies in
         let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
-        // the place of each corner along the band, in the band's order: the band runs through each corner a
-        // hair off it, the first such point after the corner before; a corner it passes twice (a wire turning
-        // back past it) has two places, and the nearest point of the whole band would give both the same one
-        let corner_at: Vec<f64> = {
-            let mut at = vec![0.0];
-            for w in bpts.windows(2) {
-                at.push(at[at.len() - 1] + dist(w[0], w[1]));
-            }
-            let mut prev = 0.0;
-            band.nodes
-                .iter()
-                .map(|nd| {
-                    let a = (0..bpts.len()).find(|&k| at[k] >= prev && dist(bpts[k], nd.c) <= nd.s.abs() + 1e-6).map_or_else(|| along_in(nd.c, &along, prev, total), |k| at[k]);
-                    prev = a;
-                    a
-                })
-                .collect()
-        };
+        let corner_at = corner_places(&band.nodes, &along);
         // start from the corners of the band, with their zones, on the sides the band wraps them
         // the ends slide over the end copper: they start where the band leaves it
         let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false }];
@@ -2604,6 +2608,17 @@ mod wall_tests {
             let d = pts.windows(2).map(|w| crate::geometry::seg_dist(z.c, w[0], w[1])).fold(f64::INFINITY, f64::min);
             assert!(d >= z.s.abs() - EPS, "{:?}: {}", z.c, d);
         }
+    }
+
+    /// A wire that leaves its pad, turns round a corner and comes back past the pad (GND, lily58-pro-v2): the centre
+    /// of the pad, cut off the band, is nearest to the way back; the corner after it is still at the start.
+    #[test]
+    fn a_wire_back_past_its_own_pad_keeps_its_corners_in_order() {
+        let nd = |c: Pt, s: f64, v: usize| Nd { c, s, id: v, v, tight: false, n: s.abs(), neck: false };
+        // starts 1 off the centre (0, 0), out to x = -3, back along y = -0.5
+        let pl = [[-1.0, 0.0], [-3.0, 0.0], [-3.0, -0.5], [3.0, -0.5]];
+        let at = corner_places(&[nd([0.0, 0.0], 0.0, usize::MAX), nd([-3.0, 0.0], 1e-3, 1), nd([-3.0, -0.5], 1e-3, 2)], &Along::new(&pl));
+        assert!((at[1] - 2.0).abs() < 1e-9 && (at[2] - 2.5).abs() < 1e-9, "{at:?}");
     }
 
     /// Two circles on one side of the path, one nearly in the other, in the wrong order (a pin of a row between the
