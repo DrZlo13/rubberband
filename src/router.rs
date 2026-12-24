@@ -2018,7 +2018,10 @@ impl Router {
         n as f64 * self.p_cross * (1.0 + self.hist_t[i]) + self.cut_cost(l, t, c1, c2, cuts)
     }
 
-    /// Penalty for a via at site v: the via takes room from the traces on the edges around it.
+    /// Penalty for a via at site v: the via takes room from the traces on the edges around it. The history of the
+    /// edges and cuts it would be an end of counts by itself, as for a wire across them: what the net's own next wire
+    /// overfills there is not seen yet (two vias a wire each side of which has no other way out between them stayed
+    /// where they were, both nets paying for the cut and neither moving its via).
     fn via_penalty(&mut self, v: usize, net: usize) -> f64 {
         if self.vias[v].is_some() {
             return 0.0;
@@ -2040,6 +2043,10 @@ impl Router {
                 if self.edge_in_pad(e, l) {
                     continue;
                 }
+                let [a, b] = self.m.edges[e];
+                if !self.empty_pt(if a == v { b } else { a }, l) {
+                    pen += self.hist_e[self.ie(l, e)] * HIST_UNIT;
+                }
                 if self.crossings[self.ie(l, e)].iter().any(|&(_, n)| n as usize != net) {
                     let over = self.overflow(l, e, None);
                     if over > 1e-9 {
@@ -2055,7 +2062,11 @@ impl Router {
             let c = &cs.cuts[ci];
             let (cl, cu, cv) = (c.l as usize, c.u as usize, c.v as usize);
             let other = if cu == v { cv } else { cu };
-            if self.empty_pt(other, cl) || !self.cut_nets[ci].iter().any(|&n| n as usize != net) {
+            if self.empty_pt(other, cl) {
+                continue;
+            }
+            pen += self.hist_c[ci] * HIST_UNIT;
+            if !self.cut_nets[ci].iter().any(|&n| n as usize != net) {
                 continue;
             }
             // a net crossing it not: its chords and the nets taking room stay (none of them runs into the via's

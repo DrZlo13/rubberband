@@ -314,8 +314,16 @@ Core and its integration:
   board in a negotiation of its own, kept if fewer nets fail. With it, the wires of neighbouring pins share
   the room between them (their width in `Router::new`, their ends in `beside_pins`). Spreads: the usual
   boards 5 → 3 failed, places 0; the five slow ones 14 (10..16) → 10 (6..11), places 26 → 32, no shorts.
-  Left: two deep places in one tinytapeout run (a pin's corner zone lost in a tight row; there before),
-  the USB pair at its connector there, VDD on discretesim.
+  Left then: two deep places in one tinytapeout run (a pin's corner zone lost in a tight row; there
+  before), the USB pair at its connector there, VDD on discretesim.
+- A circle that comes to lie inside the next one on its side when both shrink against the pin across is
+  left out of the path, pinned or not (`disk_path_keep`): there is no tangent between them, and the wire
+  went half round the inner one, through the next pin. Copper of 83 saved routes rebuilt: places 189 → 122.
+- A via pays for the history of the edges and cuts it would be an end of (`via_penalty`), as a wire across
+  them does: at the USB connector of tinytapeout two vias stood 1.5 mm apart with two wires between that
+  need 1.66, and only the wires, with no other way out, paid. Spreads with both: the five slow boards
+  10 (6..11) → 6 (4..9) failed, places 32 → 18, no shorts; the usual ones 3 failed, places 0, as before.
+  Left: VDD and the FA nets on discretesim (gaps between a part's pins), the USB pair in 2 runs of 6.
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a
