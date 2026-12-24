@@ -132,7 +132,7 @@ pub fn couple(r: &Router, pairs: &[Pair], tracks: &mut [Track]) -> Vec<(usize, T
             let off = |me: usize, other: usize, w: f64| {
                 let others = if other == n { &axes_n } else { &axes_p };
                 // the partner's tracks at the pitch, all else at its clearance
-                move |x: Pt, y: Pt| others.iter().all(|o| o.windows(2).all(|s| seg_seg_dist(x, y, s[0], s[1]) >= pitch - SLACK)) && lay.clear(l, me, w + 2.0 * SLACK, x, y, other)
+                move |x: Pt, y: Pt| others.iter().all(|o| o.windows(2).all(|s| seg_seg_dist(x, y, s[0], s[1]) >= pitch - SLACK)) && lay.clear(l, me, w + 2.0 * SLACK, x, y, Some(other))
             };
             // either along the other: the longer run side by side
             let a = along(&ai, &aj, pitch, &off(p, n, tracks[i].width));

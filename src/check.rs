@@ -238,14 +238,14 @@ impl<'a> Layout<'a> {
     }
 
     /// Would a track of `net`, `width` wide, from a to b on layer l keep its clearance from all but the tracks
-    /// of `beside` (on the board, out of keepouts barring it)?
-    pub fn clear(&self, l: usize, net: usize, width: f64, a: Pt, b: Pt, beside: usize) -> bool {
+    /// of `beside`, if any (on the board, out of keepouts barring it)?
+    pub fn clear(&self, l: usize, net: usize, width: f64, a: Pt, b: Pt, beside: Option<usize>) -> bool {
         let x = Item { l, net: Some(net), a, b, rad: width / 2.0, kind: Kind::Track(usize::MAX) };
         let mut ok = true;
         self.outside(&x, |_, _, _| ok = false);
         self.outside(&Item { a: b, ..x }, |_, _, _| ok = false);
         if ok {
-            self.short(&x, |_, y, _, _| ok &= y.net == Some(beside) && matches!(y.kind, Kind::Track(_)));
+            self.short(&x, |_, y, _, _| ok &= beside.is_some() && y.net == beside && matches!(y.kind, Kind::Track(_)));
         }
         ok
     }
