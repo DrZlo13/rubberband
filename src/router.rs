@@ -1261,12 +1261,11 @@ impl Router {
                 if std::env::var("RB_DEBUG_SEG").ok().is_some_and(|x| x == format!("{c}") || x == format!("{o}")) {
                     eprintln!("    seg v{c}->v{o} sx {sx:.6} len {len:.6} net {} t {t} {:?} chord {a:.4}->{b:.4} {:.6?} {:.6?} u {u:.4}", self.m.net_names[n as usize], self.m.tris[t], self.bpt(t, a), self.bpt(t, b));
                 }
-                let ch = idx.get(&(l, t, n as usize))?.iter().find(|x| (same(x.2, a) && same(x.3, b)) || (same(x.2, b) && same(x.3, a)))?;
-                // chord stored a -> b; travel goes c0 -> c1
-                let fwd = same(ch.2, a);
+                // by its direction too, a -> b as it travels: a wire going out and coming back by the same way has two
+                // chords between the same ends (taken for one, the way back was lost, and an empty loop held on)
+                let ch = idx.get(&(l, t, n as usize))?.iter().find(|x| same(x.2, a) && same(x.3, b))?;
                 let (p, q) = (self.bpt(t, a), self.bpt(t, b));
-                let dir = if fwd { [q[0] - p[0], q[1] - p[1]] } else { [p[0] - q[0], p[1] - q[1]] };
-                Some((sx, n, ch.0, ch.1, if fwd { u } else { 1.0 - u }, dir))
+                Some((sx, n, ch.0, ch.1, u, [q[0] - p[0], q[1] - p[1]]))
             })
             .collect()
     }
