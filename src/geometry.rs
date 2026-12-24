@@ -141,6 +141,9 @@ pub(crate) struct Nd {
     /// the radius for this wire at its minimum width (neck-down), at most |s|: where zones on the two
     /// sides of the wire overlap, the wire narrows there (drawing keeps the working width where it fits)
     pub(crate) n: f64,
+    /// the exact need, at the working width and at the minimum one: what of the radius is no room to draw in (the
+    /// band EPS, the graze in a pad's sag). A zone shrunk against another gives up that first
+    pub(crate) need: [f64; 2],
     /// the vertex lies in a neck-down zone of the wire's net: the wire may narrow across a cut from it
     pub(crate) neck: bool,
 }
@@ -191,6 +194,18 @@ fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
 fn turn_back(nodes: &[Nd], k: usize) -> (f64, f64) {
     let sw = arc_sweep(nodes[k], tangent(nodes[k - 1], nodes[k]).1, tangent(nodes[k], nodes[k + 1]).0).abs();
     if sw <= std::f64::consts::PI { (0.0, 0.0) } else { (std::f64::consts::TAU - sw, nodes[k].s.abs() * (1.0 + (sw / 2.0).pcos())) }
+}
+
+/// Where a path along the segment `a` turns onto the segment `b`: their lines' crossing, held to each of them.
+fn turn_at(a: (Pt, Pt), b: (Pt, Pt)) -> (Pt, Pt) {
+    let (u, v) = ([a.1[0] - a.0[0], a.1[1] - a.0[1]], [b.1[0] - b.0[0], b.1[1] - b.0[1]]);
+    let den = cross2(u, v);
+    if den.abs() < 1e-15 {
+        return (a.1, b.0);
+    }
+    let w = [b.0[0] - a.0[0], b.0[1] - a.0[1]];
+    let (s, t) = ((cross2(w, v) / den).clamp(0.0, 1.0), (cross2(w, u) / den).clamp(0.0, 1.0));
+    ([a.0[0] + s * u[0], a.0[1] + s * u[1]], [b.0[0] + t * v[0], b.0[1] + t * v[1]])
 }
 
 /// A turn back by less than this (rad) on a node the path keeps is drawn as a kink at the tangent points, not
@@ -364,6 +379,16 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             eprintln!("bigarc {:.3?} s {:.4} sweep {:.3} pin {} margin {:.4}", nd.c, nd.s, sw, pin.contains(&nd.id), seg_dist(nd.c, a, b) - r);
         }
         if sw.abs() < 1e-9 {
+            // a kink: the path turns where the tangents in and out come nearest, not at the far one's point and back
+            // to the near one's (a spur as long as the turn is wide on the circle). They lie outside the circle
+            let mut t_out = t_out;
+            if back < std::f64::consts::PI {
+                let (p, q) = turn_at((pts[pts.len() - 2], t_in), (t_out, tans[k].1));
+                if seg_dist(c, p, q) >= seg_dist(c, t_in, t_out) - 1e-9 {
+                    *pts.last_mut().unwrap() = p;
+                    t_out = q;
+                }
+            }
             pts.push(t_out);
             own.push(orig[k]);
             arcs.push(None);
@@ -405,9 +430,7 @@ pub(crate) fn dedup_path(pts: &mut Vec<Pt>, arcs: &mut Vec<Option<Arc>>) {
 
 /// Nodes on opposite sides of the path, next to each other or with the wire passing `between` their centres
 /// anyway (others of either side beside them), whose circles touch or overlap have no inner tangent (or
-/// it degenerates and the arc becomes a full turn): shrink them, leaving a gap; first toward their radii for
-/// the narrow wire (as little as needed, and only across a cut where the wire may narrow), below them only if
-/// those overlap too.
+/// it degenerates and the arc becomes a full turn): shrink them, leaving a gap (`opposite_fit`).
 fn shrink_opposite(nodes: &mut [Nd], between: &dyn Fn(usize, usize) -> bool) {
     for _ in 0..3 {
         for k in 0..nodes.len() {
@@ -424,26 +447,33 @@ fn shrink_opposite(nodes: &mut [Nd], between: &dyn Fn(usize, usize) -> bool) {
 }
 
 /// The radii two nodes on opposite sides of the path are shrunk to where their circles touch or overlap
-/// (see `shrink_opposite`), none where they leave a gap.
+/// (see `shrink_opposite`), none where they leave a gap. As little as needed: first toward their radii for the
+/// narrow wire (only across a cut where the wire may narrow), then toward their exact needs, and below those only
+/// if they overlap too. (Scaled together with what is no need of it, a zone went under its need beside a larger
+/// one: between the pins of a row, where the narrow wire fits exactly, it was drawn microns off the middle.)
 pub(crate) fn opposite_fit(a: Nd, b: Nd) -> Option<(f64, f64)> {
     if a.s * b.s >= 0.0 {
         return None;
     }
-    let d = dist(a.c, b.c);
-    let (sa, sb) = (a.s.abs(), b.s.abs());
+    // the gap left: between circles all but touching the path would turn square across the cut
+    let lim = (dist(a.c, b.c) - 1e-3).max(0.0);
     // the wire narrows across the cut between them only where one of its ends is in a neck-down zone
-    let (na, nb) = if a.neck || b.neck { (a.n.min(sa), b.n.min(sb)) } else { (sa, sb) };
-    let lim = (d - 1e-3).max(0.0);
-    if sa + sb <= lim {
+    let neck = a.neck || b.neck;
+    let mut x = (a.s.abs(), b.s.abs());
+    if x.0 + x.1 <= lim {
         return None;
     }
-    Some(if na + nb <= lim {
-        let t = (sa + sb - lim) / (sa + sb - na - nb);
-        (sa - t * (sa - na), sb - t * (sb - nb))
-    } else {
-        let q = lim / (na + nb).max(1e-12);
-        (na * q, nb * q)
-    })
+    let need = |z: &Nd| z.need[neck as usize];
+    for to in [neck.then_some((a.n, b.n)), Some((need(&a), need(&b)))].into_iter().flatten() {
+        let y = (x.0.min(to.0), x.1.min(to.1));
+        if y.0 + y.1 <= lim {
+            let t = (x.0 + x.1 - lim) / (x.0 + x.1 - y.0 - y.1);
+            return Some((x.0 - t * (x.0 - y.0), x.1 - t * (x.1 - y.1)));
+        }
+        x = y;
+    }
+    let q = lim / (x.0 + x.1).max(1e-12);
+    Some((x.0 * q, x.1 * q))
 }
 
 /// Funnel over circles: portals `np` are pairs (left node, s >= 0; right, s <= 0), first and last are
@@ -1217,11 +1247,11 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     }
                 }
             }
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, neck: false };
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false };
             let node = |k: usize, sd: usize| -> Nd {
                 let s = rad[k][sd];
-                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs(), neck: false }
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false }
             };
             // a portal empty on both sides is dropped
             let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
@@ -1277,7 +1307,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     let c = m.xy[*w];
                     // a circle over an end of the run: there the end pad holds the trace, not this vertex
                     let rr = HAIR * (1 + st.len()) as f64;
-                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr, neck: false })
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr, need: [rr; 2], neck: false })
                 })
                 .collect();
             // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the
@@ -1462,7 +1492,7 @@ mod tests {
     use super::*;
 
     fn nd(c: Pt, s: f64, id: usize) -> Nd {
-        Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false }
+        Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false }
     }
 
     /// Distance from c to the line through a and b.
@@ -1545,6 +1575,29 @@ mod tests {
         assert_eq!(kept.len(), 3, "{:?}", kept.iter().map(|k| k.id).collect::<Vec<_>>());
         assert!((kept[1].s + 0.8).abs() < 1e-12);
         assert!(pts.windows(2).all(|w| seg_dist([2.0, 0.3], w[0], w[1]) >= 0.8 - EPS - 1e-9), "{pts:?}");
+    }
+
+    #[test]
+    fn zones_across_a_gap_give_up_their_slack_before_their_need() {
+        // a wire between two pins 0.6015 apart, 0.3 needed on each side, one zone with more slack than the other:
+        // the room is enough, neither goes under its need
+        let (mut a, mut b) = (nd([0.0, 0.0], -0.3053, 1), nd([0.6015, 0.0], 0.309, 2));
+        (a.need, b.need) = ([0.3; 2], [0.3; 2]);
+        let (ra, rb) = opposite_fit(a, b).unwrap();
+        assert!(ra >= 0.3 && rb >= 0.3 && ra + rb < 0.6015, "{ra} {rb}");
+    }
+
+    #[test]
+    fn a_kink_is_drawn_without_a_spur() {
+        // tangents to a circle of radius 1 at -0.05 and 0.05 rad, the path in along the first past its point and
+        // back to the second's: it turns where they cross
+        let (t, l) = (|a: f64| [a.cos(), a.sin()], 0.5);
+        let on = |a: f64, x: f64| [t(a)[0] - x * a.sin(), t(a)[1] + x * a.cos()];
+        let (p, q) = turn_at((on(0.05, -l), t(0.05)), (t(-0.05), on(-0.05, l)));
+        assert!(dist(p, q) < 1e-9 && p[1].abs() < 1e-9 && p[0] > 1.0, "{p:?} {q:?}");
+        // the segments too short to cross: their nearest ends
+        let (p, q) = turn_at((on(0.05, -0.01), t(0.05)), (t(-0.05), on(-0.05, 0.01)));
+        assert!(dist(p, on(0.05, -0.01)) < 1e-9 && dist(q, on(-0.05, 0.01)) < 1e-9);
     }
 
     #[test]

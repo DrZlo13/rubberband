@@ -1896,11 +1896,12 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // the wire's ends, fixed with its terminals
         let end = |i: usize, or: Pt| sk.ends[bi][i].map_or(or, |t| sk.terms[t].e);
         let (s0, e0) = (end(0, p0), end(1, p1));
-        // a zone's size for the wires across its half-cut: (radius, tight, radius for the narrow wire), none where
+        // a zone's size for the wires across its half-cut: (radius, tight, radius for the narrow wire, exact needs at
+        // the working width and at the minimum), none where
         // it holds nothing (copper of this net with no other wire between). It may not swallow an end of the wire
         // its passage reaches (`open`; a passage that does not reach the end is cut off from it by the feature's
         // other passes): down to the end where the exact need (no band EPS) still fits there, else the misfit stays
-        let size = |src: Src, c: Pt, stack: &[usize], open: [bool; 2]| -> Option<(f64, bool, f64)> {
+        let size = |src: Src, c: Pt, stack: &[usize], open: [bool; 2]| -> Option<(f64, bool, f64, [f64; 2])> {
             let others = stack.iter().any(|&n| n != net);
             let (full, exact, wv) = match src {
                 Src::Feat(w) => {
@@ -1919,6 +1920,12 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             };
             // (the exact need of the narrowest wire it may be drawn there: a necked net is drawn narrow wherever it
             // does not fit wide, `geometry::tracks_from`)
+            // (the graze in a pad's sag is no need either: so far in its copper keeps its clearance)
+            let graze = match src {
+                Src::Feat(w) if m.kind[w] == Kind::Pad => m.vsag[w].min(crate::geometry::GRAZE),
+                _ => 0.0,
+            };
+            let need = exact - graze;
             let exact = exact - narrow(r.w_at(net, wv));
             let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
             let mut rr = full;
@@ -1928,7 +1935,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             if open[1] {
                 rr = rr.min(cap(e0));
             }
-            (rr > 1e-6).then(|| (rr, rr < full - EPS, rr.min(full - narrow(r.w_at(net, wv))).max(0.0)))
+            (rr > 1e-6).then(|| (rr, rr < full - EPS, rr.min(full - narrow(r.w_at(net, wv))).max(0.0), [need, need - narrow(r.w_at(net, wv))]))
         };
         // the pads a zone's half-cut may pass over: the wire's end copper, and a terminal's own
         let cut_pads = |src: Src| -> Vec<usize> {
@@ -1973,11 +1980,11 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let open = [ps.lo == f64::NEG_INFINITY, ps.hi == f64::INFINITY];
                 for (crossed, lo, hi, along) in parts {
                     let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
-                    let Some((rr, tight, nr)) = size(Src::Feat(w), c, &stack, open) else { continue };
+                    let Some((rr, tight, nr, need)) = size(Src::Feat(w), c, &stack, open) else { continue };
                     if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                         eprintln!("  zone [{:.3},{:.3}] v{w}/{pi} {:?} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", p0[0], p0[1], m.kind[w], side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
                     }
-                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, neck: necked(w) }, along, lo, hi));
+                    cand.push((Nd { c, s: if side > 0.0 { rr } else { -rr }, id: w + pi * nv, v: w, tight, n: nr, need, neck: necked(w) }, along, lo, hi));
                     sect.push(Sect { src: Src::Feat(w), stack: crossed, skip: None, open, home: along == ps.along });
                 }
             }
@@ -2017,7 +2024,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     for (crossed, lo, hi, along) in parts {
                         let stack: Vec<usize> = crossed.iter().map(|&b| sk.bands[b as usize].net).collect();
                         // a terminal of this net is this wire's copper, unless other wires run between
-                        let Some((rr, tight, nr)) = size(Src::Term(ti), c, &stack, open) else { continue };
+                        let Some((rr, tight, nr, need)) = size(Src::Term(ti), c, &stack, open) else { continue };
                         let z = Sect { src: Src::Term(ti), stack: crossed, skip: Some((t.band, end_seg)), open, home: along == ps.along };
                         if show && dbg_pt.is_some_and(|p| dist(p, c) < 1.5) {
                             eprintln!("  term zone {} {} {c:.3?} d {d:.4} along {along:.3} [{lo:.3}, {hi:.3}] side {} r {rr:.3} stack {:?}", m.net_names[t.net], "e", side > 0.0, stack.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>());
@@ -2027,12 +2034,12 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                         if let Some(zi) = cand.iter().position(|z| z.0.v == TERM && dist(z.0.c, c) < 1e-9 && z.0.s * s > 0.0 && z.2 == lo && z.3 == hi) {
                             if rr > cand[zi].0.s.abs() {
                                 let x = &mut cand[zi].0;
-                                (x.s, x.tight, x.n) = (s, tight, nr);
+                                (x.s, x.tight, x.n, x.need) = (s, tight, nr, need);
                                 sect[zi] = z;
                             }
                             continue;
                         }
-                        cand.push((Nd { c, s, id: nv * 1000 + at_point * 64 + pi, v: TERM, tight, n: nr, neck: necked(t.v) }, along, lo, hi));
+                        cand.push((Nd { c, s, id: nv * 1000 + at_point * 64 + pi, v: TERM, tight, n: nr, need, neck: necked(t.v) }, along, lo, hi));
                         sect.push(z);
                     }
                 }
@@ -2089,7 +2096,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         let corner_at = corner_places(&band.nodes, &along);
         // start from the corners of the band, with their zones, on the sides the band wraps them
         // the ends slide over the end copper: they start where the band leaves it
-        let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false }];
+        let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false }];
         let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
         // the stretch of the band each node's circle holds over: its zone's (the piece its radius is of)
         const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
@@ -2113,7 +2120,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             ranks.push(a);
             spans.push(span);
         }
-        nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, neck: false });
+        nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false });
         ranks.push(f64::INFINITY);
         spans.push(ALL);
         let mut pin: Vec<usize> = Vec::new();
@@ -2200,8 +2207,8 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     };
                     if let Some(x) = ray(near).and_then(|q| half_cut(sk, r, l, nd.c, q, z.skip, &cut_pads(z.src))).filter(fewer) {
                         let stack: Vec<usize> = x.iter().map(|&b| sk.bands[b as usize].net).collect();
-                        let Some((rr, tight, nr)) = size(z.src, nd.c, &stack, z.open) else { continue };
-                        (nd.s, nd.tight, nd.n) = (rr * nd.s.signum(), tight, nr);
+                        let Some((rr, tight, nr, need)) = size(z.src, nd.c, &stack, z.open) else { continue };
+                        (nd.s, nd.tight, nd.n, nd.need) = (rr * nd.s.signum(), tight, nr, need);
                     }
                 }
                 // two zones across the path both shrunk to the wire's end (it lies between them) that overlap: the
@@ -2351,7 +2358,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             let same = [pos - 1, pos].into_iter().find(|&j| dist(nodes[j].c, nd.c) < 1e-9 && nodes[j].s * nd.s > 0.0);
             if let Some(j) = same.filter(|&j| nd.s.abs() > nodes[j].s.abs()) {
                 let x = &mut nodes[j];
-                (x.s, x.tight, x.n) = (nd.s, nd.tight, nd.n);
+                (x.s, x.tight, x.n, x.need) = (nd.s, nd.tight, nd.n, nd.need);
                 spans[j] = (cand[i].2, cand[i].3);
                 continue;
             }
@@ -2549,7 +2556,7 @@ mod wall_tests {
     use crate::geometry::disk_path_pin;
 
     fn nd(c: Pt, s: f64, id: usize) -> Nd {
-        Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false }
+        Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false }
     }
 
     #[test]
@@ -2614,7 +2621,7 @@ mod wall_tests {
     /// of the pad, cut off the band, is nearest to the way back; the corner after it is still at the start.
     #[test]
     fn a_wire_back_past_its_own_pad_keeps_its_corners_in_order() {
-        let nd = |c: Pt, s: f64, v: usize| Nd { c, s, id: v, v, tight: false, n: s.abs(), neck: false };
+        let nd = |c: Pt, s: f64, v: usize| Nd { c, s, id: v, v, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false };
         // starts 1 off the centre (0, 0), out to x = -3, back along y = -0.5
         let pl = [[-1.0, 0.0], [-3.0, 0.0], [-3.0, -0.5], [3.0, -0.5]];
         let at = corner_places(&[nd([0.0, 0.0], 0.0, usize::MAX), nd([-3.0, 0.0], 1e-3, 1), nd([-3.0, -0.5], 1e-3, 2)], &Along::new(&pl));
@@ -2625,7 +2632,7 @@ mod wall_tests {
     /// zones of the pins beside it, tinytapeout-demo): the path goes past both and does not loop round them.
     #[test]
     fn nearly_nested_circles_do_not_loop_the_path() {
-        let nd = |c: Pt, s: f64, id: usize| Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false };
+        let nd = |c: Pt, s: f64, id: usize| Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false };
         let (s, e) = (nd([85.996, 116.205], 0.0, 0), nd([87.875, 117.862], 0.0, 9));
         let (a, b, c) = (nd([86.405, 115.042], -1.1983, 1), nd([86.347, 115.1], -1.143, 2), nd([86.363, 116.5], 0.28, 3));
         let len = |ns: &[Nd]| disk_path_pin(ns, &[]).0.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>();
