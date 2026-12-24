@@ -3153,7 +3153,143 @@ impl Router {
         log(&format!("hold: best state (places and starved {}, failed {}, vias {})", score.1, score.0, score.2));
         self.restore(snap);
         self.failed = f;
-        built
+        self.connect_rest(b, built, log)
+    }
+
+    /// The connections of the failed nets that fit beside the finished routing, laid (`lay_clean`): a net that finds
+    /// no room at one of its pads is ripped up whole, and the rest of it need not stay so. Nothing else moves; what
+    /// brings a new place or a starved pad into the copper comes off again. A net laid whole has not failed.
+    fn connect_rest(&mut self, b: &crate::board::Board, built: crate::theory::Finished, log: &mut dyn FnMut(&str)) -> crate::theory::Finished {
+        let mut nets: Vec<usize> = self.failed.iter().copied().collect();
+        // the widest spread first: small nets find room in what is left
+        nets.sort_unstable_by_key(|&n| (std::cmp::Reverse(self.net_pads[n].len()), n));
+        let all: usize = nets.iter().map(|&n| self.unconnected(n)).sum();
+        let snap = self.snapshot();
+        for &n in &nets {
+            self.lay_clean(n);
+        }
+        let mut out = None;
+        while nets.iter().any(|&n| !self.paths[n].is_empty()) {
+            let f = crate::theory::Finished::new(self, b);
+            if f.places.len() + f.starved.len() <= built.places.len() + built.starved.len() {
+                out = Some(f);
+                break;
+            }
+            let near = |p: Pt, r: &Router| -> HashSet<usize> { (0..r.m.tris.len()).filter(|&t| r.m.tris[t].iter().any(|&v| dist(r.m.xy[v], p) < HOLD_R)).collect() };
+            let mut spots: Vec<(usize, HashSet<usize>)> = f.places.iter().filter(|x| !built.places.iter().any(|y| y.l == x.l && y.nets == x.nets && dist(x.p, y.p) < HOLD_R)).map(|x| (x.l, near(x.p, self))).collect();
+            for s in f.starved.iter().filter(|x| !built.starved.iter().any(|y| y.pad == x.pad && y.zone == x.zone)) {
+                spots.extend(self.m.layers.iter().position(|x| *x == s.layer).map(|l| (l, near(b.pads[s.pad].pos, self))));
+            }
+            let off: usize = nets.iter().map(|&n| spots.iter().map(|(l, ts)| self.take_off(n, *l, ts)).sum::<usize>()).sum();
+            if off == 0 {
+                break;
+            }
+        }
+        if out.is_none() {
+            self.restore(snap);
+        }
+        self.failed = nets.iter().copied().filter(|&n| self.unconnected(n) > 0).collect();
+        if !nets.is_empty() {
+            log(&format!("connect rest: of {all} connections of the {} failed nets {} left", nets.len(), nets.iter().map(|&n| self.unconnected(n)).sum::<usize>()));
+        }
+        out.unwrap_or(built)
+    }
+
+    /// The pads of net `net` and the free vertices its wires stop at, in the pieces its wires join them into.
+    fn pieces(&self, net: usize) -> Vec<Vec<usize>> {
+        let mut out: Vec<Vec<usize>> = self.net_pads[net].iter().map(|&p| vec![self.m.pads[p].center]).collect();
+        for st in &self.paths[net] {
+            let mut one: Vec<usize> = st.iter().filter_map(|s| if let S::V { v, .. } = *s { Some(v as usize) } else { None }).collect();
+            out.retain(|p| {
+                let on = p.iter().any(|v| one.contains(v));
+                if on {
+                    one.extend(p);
+                }
+                !on
+            });
+            one.sort_unstable();
+            one.dedup();
+            out.push(one);
+        }
+        out
+    }
+
+    /// Connections of net `net` that its wires do not make.
+    pub fn unconnected(&self, net: usize) -> usize {
+        self.pieces(net).len().saturating_sub(1)
+    }
+
+    /// Net `net` laid as far as it goes without a conflict: from each of its pieces in turn the cheapest way to
+    /// another, as long as that way is clear; then what makes a cut unsafe comes off.
+    fn lay_clean(&mut self, net: usize) {
+        let was = (self.p_cross, self.p_over, self.strict);
+        // a conflict costs more than any way round
+        (self.p_cross, self.p_over, self.strict) = (1e6, 1e6, true);
+        let count = |c: &Conflicts| (c.tris.len(), c.edges.len(), c.cuts.len());
+        let before = count(&self.conflicts());
+        // pieces the cheapest way out of which is not clear
+        let mut shut: HashSet<usize> = HashSet::default();
+        loop {
+            let mut ps = self.pieces(net);
+            ps.retain(|p| !p.iter().any(|v| shut.contains(v)));
+            ps.sort_unstable_by_key(|p| (std::cmp::Reverse(p.len()), p[0]));
+            if ps.len() < 2 {
+                break;
+            }
+            let ends = |p: &[usize], ready: bool| -> Vec<S> {
+                let on = |v: usize, l: usize| self.m.kind[v] != Kind::Center || self.m.pads[self.m.owner[v].unwrap()].on(l);
+                p.iter().flat_map(|&v| (0..self.nl).filter(move |&l| on(v, l)).map(move |l| S::V { l: l as u8, v: v as u32, ready })).collect()
+            };
+            let (sources, targets) = (ends(&ps[0], true), ps[1..].iter().flat_map(|p| ends(p, false)).collect::<Vec<_>>());
+            let snap = self.snapshot();
+            let clear = match self.route_connection(net, &sources, &targets) {
+                Some(path) => {
+                    self.commit(net, &path);
+                    count(&self.conflicts()) == before
+                }
+                None => false,
+            };
+            if !clear {
+                self.restore(snap);
+                shut.insert(ps[0][0]);
+            }
+        }
+        (self.p_cross, self.p_over, self.strict) = was;
+        self.straighten(&mut |_| {});
+        loop {
+            let rep = crate::theory::check(self);
+            let spots: Vec<(usize, HashSet<usize>)> = rep.cuts.iter().filter(|c| c.short_add).map(|c| (c.l, self.seg_tris(c.pv, c.q).into_iter().collect())).collect();
+            if spots.is_empty() || spots.iter().map(|(l, ts)| self.take_off(net, *l, ts)).sum::<usize>() == 0 {
+                break;
+            }
+        }
+    }
+
+    /// The paths of net `net` through the triangles `ts` on layer `l`, or with a via at one of their vertices, taken
+    /// off, and those left hanging on them with an end at no pad. Returns how many.
+    fn take_off(&mut self, net: usize, l: usize, ts: &HashSet<usize>) -> usize {
+        let mut paths: Vec<Vec<(S, Option<usize>)>> = self.paths[net].iter().zip(&self.path_tris[net]).map(|(st, pt)| st.iter().copied().zip(pt.iter().map(|t| t.map(|t| t as usize))).collect()).collect();
+        let n0 = paths.len();
+        let vs: HashSet<usize> = ts.iter().flat_map(|&t| self.m.tris[t]).collect();
+        paths.retain(|p| {
+            !p.iter().any(|&(s, t)| t.is_some_and(|t| s.layer() == l && ts.contains(&t)) || matches!(s, S::V { v, .. } if self.m.kind[v as usize] == Kind::Site && vs.contains(&(v as usize))))
+        });
+        if paths.len() == n0 {
+            return 0;
+        }
+        while let Some(k) = (0..paths.len()).find(|&k| {
+            [paths[k][0].0, paths[k][paths[k].len() - 1].0].iter().any(|e| {
+                let S::V { v, .. } = *e else { return false };
+                self.m.kind[v as usize] == Kind::Site && !paths.iter().enumerate().any(|(j, p)| j != k && p.iter().any(|(s, _)| matches!(*s, S::V { v: x, .. } if x == v)))
+            })
+        }) {
+            paths.remove(k);
+        }
+        self.ripup(net);
+        for p in &paths {
+            self.commit(net, p);
+        }
+        n0 - paths.len()
     }
 
     /// Detours undone: of the nets longest beyond their way on the empty board, each in turn laid that way
@@ -4299,6 +4435,41 @@ mod tests {
         assert!(walk_cut(&m, u, v, 1, &free, &free).is_none());
         let all = |_: usize| true;
         assert!(walk_cut(&m, u, v, 10_000, &all, &free).is_none());
+    }
+
+    /// Three pads of a net, the last walled in: the net fails, its other connection is laid all the same.
+    #[test]
+    fn the_rest_of_a_failed_net_is_laid() {
+        let row = |n: usize| vec![serde_json::json!([0.2, {}]); n];
+        let pad = |net: &str, x0: f64, y0: f64, x1: f64, y1: f64| {
+            let sq = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            serde_json::json!({"ref": "P", "num": format!("{x0}"), "net": net, "pos": [(x0 + x1) / 2.0, (y0 + y1) / 2.0], "layers": ["F.Cu", "B.Cu"], "shapes": {"F.Cu": [[sq]], "B.Cu": [[sq]]}, "drill": 0.0})
+        };
+        let mut pads: Vec<serde_json::Value> = [2.0, 10.0, 17.0].iter().map(|&x| pad("a", x - 0.4, 4.6, x + 0.4, 5.4)).collect();
+        pads.extend([pad("", 16.0, 3.8, 18.0, 4.2), pad("", 16.0, 5.8, 18.0, 6.2), pad("", 16.0, 4.2, 16.2, 5.8), pad("", 17.8, 4.2, 18.0, 5.8)]);
+        let b: Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}, {"name": "B.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.25, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"a": {"class": "Default"}},
+            "pads": pads,
+            "zones": [],
+            "keepouts": [],
+            "clr": {"nets": ["a"], "layers": ["*"],
+                "ww": {"*": {"TT": row(2), "TV": row(2), "VV": row(2)}},
+                "pw": {"*": {"T": row(7), "V": row(7)}},
+                "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let mut r = Router::new(m.clone(), &b, Params::default());
+        let net = m.net_id("a").unwrap();
+        assert!(r.run(&mut |_| {}).contains(&net));
+        assert_eq!(r.unconnected(net), 2);
+        let f = r.hold(&b, &mut |_| {});
+        assert_eq!((r.unconnected(net), f.places.len()), (1, 0));
+        assert!(r.failed.contains(&net));
     }
 
     #[test]

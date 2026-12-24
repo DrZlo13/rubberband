@@ -324,6 +324,12 @@ Core and its integration:
   need 1.66, and only the wires, with no other way out, paid. Spreads with both: the five slow boards
   10 (6..11) → 6 (4..9) failed, places 32 → 18, no shorts; the usual ones 3 failed, places 0, as before.
   Left: VDD and the FA nets on discretesim (gaps between a part's pins), the USB pair in 2 runs of 6.
+- The rest of a failed net laid at the end (`connect_rest`): what conflicted at one pad took VDD's 77 pads
+  off with it. From each piece in turn the cheapest way to another, a conflict dearer than any way round;
+  what is unsafe or brings a new place comes off. `unconnected` in the statistics counts what is left. Spreads:
+  the five slow boards 6 failed nets with 16 (13..23) connections unmade, the usual ones 3 with 4 (4..5);
+  no new places. Tried for `refit` and left out: a swap of failed nets for ones with fewer pads, and gaps one
+  wire alone does not fit forbidden there (28 failed over 12 runs, 26 with both).
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a

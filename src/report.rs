@@ -60,7 +60,7 @@ pub fn route_json(m: &Mesh, r: &Router, f: &Finished, alone: &[f64], t: &Times, 
     let bad_e: Vec<_> = c.edges.iter().map(|&(l, e)| json!({"layer": m.layers[l],
         "a": m.xy[m.edges[e][0]], "b": m.xy[m.edges[e][1]]})).collect();
     json!({
-        "stats": {"seconds": t.search, "mesh_s": t.mesh, "alone_s": t.alone, "check_s": f.check_s, "build_s": f.build_s, "failed": r.failed.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>(),
+        "stats": {"seconds": t.search, "mesh_s": t.mesh, "alone_s": t.alone, "check_s": f.check_s, "build_s": f.build_s, "failed": r.failed.iter().map(|&n| &m.net_names[n]).collect::<Vec<_>>(), "unconnected": r.failed.iter().map(|&n| r.unconnected(n)).sum::<usize>(),
                   "crossings": c.tris.len(), "overflow": c.edges.len(), "cuts": c.cuts.len(), "vias": vias, "pour_vias": pour_vias,
                   "length": r.total_length(), "detour": if alone_sum > 0.0 { drawn_sum / alone_sum } else { 1.0 }, "detour_length": drawn_sum, "alone_length": alone_sum, "rubber_length": rubber_len, "tracks_length": tracks_len,
                   "squeezed": ist.squeezed, "deficit": ist.deficit,
