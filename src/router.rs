@@ -2832,6 +2832,7 @@ impl Router {
         self.oracle(&mut failed, log);
         self.undo_detours(&failed, log);
         self.tidy_vias(&failed, log);
+        self.drop_loops(log);
         self.drop_crossing(&mut failed, log);
         self.drop_unsafe(&mut failed, log);
         self.failed = failed.clone();
@@ -3068,6 +3069,7 @@ impl Router {
             self.drop_crossing(&mut failed, log);
             self.drop_unsafe(&mut failed, log);
             self.tidy_vias(&failed, log);
+            self.drop_loops(log);
         }
         let (score, snap, f, built) = best.unwrap();
         log(&format!("hold: best state (places and starved {}, failed {}, vias {})", score.1, score.0, score.2));
@@ -3206,6 +3208,93 @@ impl Router {
             }
         }
         log(&format!("tidy vias: {kept} nets, {dropped} vias fewer, {added:.1} mm more"));
+    }
+
+    /// Loops cut out of the paths: a path that comes to a via, changes layer, goes round there and back into the
+    /// same via and goes on along the layer it came by. The search goes through a via only by changing layer, and
+    /// where the way on past it was dearer than two changes it goes round like that; the loop joins nothing. Without
+    /// it the via is not needed (unless another path of the net ends there), and the wire passes the free site next
+    /// to it, on the shorter side: nothing else lies between, and a wire is narrower than the via that stood there.
+    fn drop_loops(&mut self, log: &mut dyn FnMut(&str)) {
+        let mut dropped = 0usize;
+        for net in 0..self.paths.len() {
+            while let Some((pi, i, j)) = self.find_loop(net) {
+                self.cut_loop(net, pi, i, j);
+                dropped += 1;
+            }
+        }
+        while dropped > 0 && self.reduce_backtracks() > 0 {}
+        log(&format!("drop loops: {dropped}"));
+    }
+
+    /// The first loop of the net's paths (`drop_loops`): the path, its state where it first comes to a via and the
+    /// one where it last is there on the same layer.
+    fn find_loop(&self, net: usize) -> Option<(usize, usize, usize)> {
+        self.paths[net].iter().enumerate().find_map(|(pi, st)| {
+            let at = |s: &S| match *s {
+                S::V { l, v, .. } if self.m.kind[v as usize] == Kind::Site => Some((l, v)),
+                _ => None,
+            };
+            st.iter().enumerate().find_map(|(i, s)| {
+                let a = at(s)?;
+                let j = st.iter().rposition(|x| at(x) == Some(a))?;
+                (j > i + 1).then_some((pi, i, j))
+            })
+        })
+    }
+
+    /// The loop from state i to state j of a path cut out (`drop_loops`).
+    fn cut_loop(&mut self, net: usize, pi: usize, i: usize, j: usize) {
+        let S::V { l, v, .. } = self.paths[net][pi][i] else { unreachable!() };
+        let mut paths: Vec<Vec<(S, Option<usize>)>> = self.paths[net].iter().zip(&self.path_tris[net]).map(|(st, pt)| st.iter().copied().zip(pt.iter().map(|t| t.map(|t| t as usize))).collect()).collect();
+        let path = paths.remove(pi);
+        self.ripup(net);
+        for p in &paths {
+            self.commit(net, p);
+        }
+        let used = self.vias[v as usize].is_some() || paths.iter().flatten().any(|(s, _)| matches!(*s, S::V { v: x, .. } if x == v));
+        let past = if used || i == 0 || j + 1 == path.len() { None } else { self.pass_site(l as usize, v as usize, net, path[i - 1], path[j]) };
+        let (head, tail) = (&path[..i], &path[j + 1..]);
+        match past {
+            Some(fan) => self.commit(net, &[head, &fan, tail].concat()),
+            // the via stays: a path to it and one from it
+            None => {
+                if i > 0 {
+                    self.commit(net, &[head, &[(path[i].0, None)]].concat());
+                }
+                if j + 1 < path.len() {
+                    self.commit(net, &path[j..]);
+                }
+            }
+        }
+    }
+
+    /// The states of a wire past the free site `v` in place of a stop there: next to it, across the edges on the
+    /// shorter side between the triangle it comes by (`from`: the state before) and the one it leaves by (`to`).
+    fn pass_site(&self, l: usize, v: usize, net: usize, from: (S, Option<usize>), to: (S, Option<usize>)) -> Option<Vec<(S, Option<usize>)>> {
+        let m = &self.m;
+        let (t_in, t_out) = (from.1?, to.1?);
+        if t_in == t_out {
+            return Some(Vec::new());
+        }
+        let side = |first: usize| {
+            let (mut t, mut e) = (t_in, first);
+            let mut fan = Vec::new();
+            loop {
+                t = m.other_tri(e, t)?;
+                if self.blocked(t, l, net) || fan.len() > m.vert_tris[v].len() {
+                    return None;
+                }
+                let ks = self.crossings[self.ie(l, e)].iter().map(|c| c.0);
+                let key = if m.edges[e][0] == v { ks.fold(1.0, f64::min) / 2.0 } else { (1.0 + ks.fold(0.0, f64::max)) / 2.0 };
+                fan.push((S::E { l: l as u8, e: e as u32, key: key.to_bits(), t: t as u32 }, Some(t)));
+                if t == t_out {
+                    return Some(fan);
+                }
+                e = m.tri_edges[t].iter().copied().find(|&x| x != e && m.edges[x].contains(&v))?;
+            }
+        };
+        m.tri_edges[t_in].iter().copied().filter(|&e| m.edges[e].contains(&v)).filter_map(side).min_by_key(Vec::len)
     }
 
     /// A via of `net` in a piece of its pour on layer `l` that nothing else of the net reaches (`ring`), where on
@@ -4114,6 +4203,75 @@ mod tests {
         assert!(walk_cut(&m, u, v, 1, &free, &free).is_none());
         let all = |_: usize| true;
         assert!(walk_cut(&m, u, v, 10_000, &all, &free).is_none());
+    }
+
+    #[test]
+    fn a_loop_through_a_via_is_cut_out() {
+        let row = |n: usize| vec![serde_json::json!([0.2, {}]); n];
+        let pad = |x: f64| {
+            let sq = [[x - 0.5, 4.5], [x + 0.5, 4.5], [x + 0.5, 5.5], [x - 0.5, 5.5]];
+            serde_json::json!({"ref": "P", "num": format!("{x}"), "net": "a", "pos": [x, 5.0], "layers": ["F.Cu", "B.Cu"], "shapes": {"F.Cu": [[sq]], "B.Cu": [[sq]]}, "drill": 0.0})
+        };
+        let b: Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}, {"name": "B.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.25, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"a": {"class": "Default"}},
+            "pads": [pad(2.0), pad(18.0)],
+            "zones": [],
+            "keepouts": [],
+            "clr": {"nets": ["a"], "layers": ["*"],
+                "ww": {"*": {"TT": row(2), "TV": row(2), "VV": row(2)}},
+                "pw": {"*": {"T": row(2), "V": row(2)}},
+                "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let mut r = Router::new(m.clone(), &b, Params::default());
+        let net = m.net_id("a").unwrap();
+        // a site in the middle and one next to it, both with their stars whole
+        let mid = |v: &usize| dist(m.xy[*v], [10.0, 5.0]);
+        let v = (0..m.xy.len()).filter(|&v| m.kind[v] == Kind::Site).min_by(|a, b| mid(a).total_cmp(&mid(b))).unwrap();
+        let w = m.edges.iter().filter(|e| e.contains(&v)).map(|e| e[0] + e[1] - v).find(|&w| m.kind[w] == Kind::Site).unwrap();
+        // on the other layer from v round w and back to v
+        let mut t = m.vert_tris[v].iter().copied().find(|&t| m.tris[t].contains(&w)).unwrap();
+        let mut e = (0..3).map(|k| m.tri_edges[t][k]).find(|&e| m.edges[e].contains(&w) && !m.edges[e].contains(&v)).unwrap();
+        let mut round = vec![(S::V { l: 0, v: v as u32, ready: false }, None), (S::V { l: 1, v: v as u32, ready: true }, Some(t))];
+        loop {
+            t = m.other_tri(e, t).unwrap();
+            round.push((S::E { l: 1, e: e as u32, key: 0.5f64.to_bits(), t: t as u32 }, Some(t)));
+            if m.tris[t].contains(&v) {
+                break;
+            }
+            e = m.tri_edges[t].iter().copied().find(|&x| x != e && m.edges[x].contains(&w)).unwrap();
+        }
+        round.push((S::V { l: 1, v: v as u32, ready: false }, None));
+        let at = |v: usize, ready: bool| S::V { l: 0, v: v as u32, ready };
+        let (p0, p1) = (m.pads[r.net_pads[net][0]].center, m.pads[r.net_pads[net][1]].center);
+        let mut path = r.route_connection(net, &[at(p0, true)], &[at(v, false)]).unwrap();
+        path.pop();
+        path.extend(round);
+        path.extend(r.route_connection(net, &[at(v, true)], &[at(p1, false)]).unwrap());
+        r.commit(net, &path);
+        assert_eq!(r.vias[v], Some(net as u32));
+        r.drop_loops(&mut |_| {});
+        assert!(r.vias.iter().all(Option::is_none));
+        assert!(r.conflicts().is_empty());
+        let drift = r.index_drift();
+        assert!(drift.is_empty(), "{drift:?}");
+        // one path from pad to pad, each chord in the triangle both its states are on
+        let (st, pt) = (&r.paths[net][0], &r.path_tris[net][0]);
+        assert_eq!((r.paths[net].len(), st[0], st[st.len() - 1]), (1, at(p0, true), at(p1, false)));
+        for k in 0..st.len() - 1 {
+            let t = pt[k].unwrap() as usize;
+            for s in [&st[k], &st[k + 1]] {
+                assert!(match *s {
+                    S::V { v, .. } => m.tris[t].contains(&(v as usize)),
+                    S::E { e, .. } => m.tri_edges[t].contains(&(e as usize)),
+                });
+            }
+        }
     }
 
     #[test]

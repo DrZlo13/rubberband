@@ -304,6 +304,9 @@ Core and its integration:
   two layers) is under the negotiation's 4 mm and drops none; a via all but barred trades vias for
   crossings. Full run: public vias 905 → 823, copper +0.9%; local 260 → 254, copper unchanged; at 16 mm
   782 and +1.9%.
+- Empty loops cut out after routing (`drop_loops`): a path that changes layer at a via, goes round there,
+  comes back into the same via and goes on along its first layer; the via goes too, the wire passes next to
+  the free site. Seen in 6 of 30 runs of the slow boards, in none of 318 of the usual set.
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a
