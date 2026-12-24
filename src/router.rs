@@ -97,6 +97,24 @@ fn gap_keys(mut ks: Vec<f64>, out: &mut Vec<f64>) {
     out.push((prev + 1.0) / 2.0);
 }
 
+/// Room beside a key, to the next one or the end of its edge, under which the edge's keys are spread anew
+/// (`Router::respace`). Every crossing put beside another halves it, and coordinates nearer than 1e-12 are one
+/// point (`same`): wires crossing there cross unseen.
+const KEY_ROOM: f64 = 1e-5;
+
+/// The keys `ks` of an edge spread evenly over it, their order kept (equal ones stay equal), where two of them, or
+/// one and an end, are nearer than `KEY_ROOM`: (old, new).
+fn spread_keys(mut ks: Vec<f64>) -> Option<Vec<(f64, f64)>> {
+    ks.sort_by(f64::total_cmp);
+    ks.dedup();
+    let near = |a: f64, b: f64| b - a < KEY_ROOM;
+    if !(ks.first().is_some_and(|&k| near(0.0, k)) || ks.last().is_some_and(|&k| near(k, 1.0)) || ks.windows(2).any(|w| near(w[0], w[1]))) {
+        return None;
+    }
+    let n = ks.len() as f64 + 1.0;
+    Some(ks.into_iter().enumerate().map(|(i, k)| (k, (i + 1) as f64 / n)).collect())
+}
+
 fn key_f(k: u64) -> f64 {
     f64::from_bits(k)
 }
@@ -3417,6 +3435,7 @@ impl Router {
                     failed.insert(n);
                 }
             }
+            self.respace();
             let c = self.conflicts();
             log(&format!(
                 "{phase} iter {it}: crossings {}, overflow edges {}, cuts {}, nets in conflict {}, failed {}, vias {}, length {:.0} mm",
@@ -3487,6 +3506,7 @@ impl Router {
     pub fn straighten_empty(&mut self) -> usize {
         let mut total = 0;
         for _pass in 0..50 {
+            self.respace();
             let mut done = 0;
             for net in 0..self.paths.len() {
                 for pi in 0..self.paths[net].len() {
@@ -3642,6 +3662,22 @@ impl Router {
         for ci in 0..self.cut_need.len() {
             self.refresh_cut(ci);
         }
+    }
+
+    /// The keys of the edges where they have crowded together spread anew (`spread_keys`), with all that is kept by
+    /// them. The order of the wires, so the topology, stays.
+    fn respace(&mut self) {
+        let new: HashMap<usize, Vec<(f64, f64)>> = self.crossings.iter().enumerate().filter_map(|(i, cs)| Some((i, spread_keys(cs.iter().map(|c| c.0).collect())?))).collect();
+        if new.is_empty() {
+            return;
+        }
+        let (mut paths, tris) = (self.paths.clone(), self.path_tris.clone());
+        for s in paths.iter_mut().flatten().flatten() {
+            let S::E { l, e, key, .. } = s else { continue };
+            let Some(ks) = new.get(&self.ie(*l as usize, *e as usize)) else { continue };
+            *key = ks.iter().find(|k| k.0.to_bits() == *key).unwrap().1.to_bits();
+        }
+        self.replay(&paths, &tris);
     }
 
     /// The derived indexes (edge crossings, chords, vias, cut contents) rebuilt from the paths alone, and
@@ -4272,6 +4308,14 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn crowded_keys_are_spread() {
+        assert_eq!(spread_keys(vec![0.5, 0.25, 0.5]), None);
+        // nearer than `same` tells apart: their order stays, two pieces at one place stay together
+        assert_eq!(spread_keys(vec![9e-13, 4.5e-13, 0.5, 9e-13]), Some(vec![(4.5e-13, 0.25), (9e-13, 0.5), (0.5, 0.75)]));
+        assert!(spread_keys(vec![1.0 - 1e-9]).is_some());
     }
 
     #[test]

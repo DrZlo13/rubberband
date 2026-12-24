@@ -307,6 +307,9 @@ Core and its integration:
 - Empty loops cut out after routing (`drop_loops`): a path that changes layer at a via, goes round there,
   comes back into the same via and goes on along its first layer; the via goes too, the wire passes next to
   the free site. Seen in 6 of 30 runs of the slow boards, in none of 318 of the usual set.
+- Keys of an edge spread anew when they crowd (`respace`): a wire put beside another halves the room there,
+  and after many rounds two keys were nearer than the 1e-12 under which `same` takes them for one point;
+  the wires crossed there unseen (one short on discretesim, found once `refit` went in).
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a
