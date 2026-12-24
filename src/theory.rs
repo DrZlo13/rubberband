@@ -1578,14 +1578,21 @@ fn passages(c: Pt, pl: &[Pt]) -> Vec<Passage> {
 
 /// The wires across the half-cut from c to p (bands, from c), none where it runs through a pad not in `pads`
 /// (the pad's corners hold what lies beyond it) other than the end pad of a wire it crosses there (its band runs
-/// on to the end inside): that is the wire's copper. `skip`: a wire's segment not counted (its end at c).
+/// on to the end inside), the wire wider than the pad: that is the wire's copper. (A pad its wire fits in holds by
+/// itself: counted through, a row of pins summed the widths of their wires into a zone larger than the room by the
+/// next pin, the wire narrowed at each.) `skip`: a wire's segment not counted (its end at c).
 fn half_cut(sk: &Sketch, r: &Router, l: usize, c: Pt, p: Pt, skip: Option<(usize, u32)>, pads: &[usize]) -> Option<Vec<u32>> {
     let len = dist(c, p);
     let mut x: Vec<(f64, u32)> = sk.crossings(l, c, p, skip).into_iter().map(|x| (x.0, x.1 as u32)).collect();
     for pad in sk.pads_across(r, l, c, p, pads)? {
         let mut held = false;
+        let bb = r.m.pads[pad].bbox;
+        let across = (bb[2] - bb[0]).min(bb[3] - bb[1]);
         for &ti in &sk.pad_terms[l * r.m.pads.len() + pad] {
             let t = &sk.terms[ti];
+            if t.w <= across + 1e-9 {
+                continue;
+            }
             let band = &sk.bands[t.band];
             let (pl, cl) = (&band.pts, &band.clip);
             // the band's run inside its end copper: from the clipped end to the end
@@ -2080,26 +2087,31 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // the ends slide over the end copper: they start where the band leaves it
         let mut nodes: Vec<Nd> = vec![Nd { c: s0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, neck: false }];
         let mut ranks: Vec<f64> = vec![f64::NEG_INFINITY];
-        let mut corners: Vec<(Nd, f64)> = band
+        // the stretch of the band each node's circle holds over: its zone's (the piece its radius is of)
+        const ALL: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+        let mut spans = vec![ALL];
+        let mut corners: Vec<(Nd, f64, (f64, f64))> = band
             .nodes
             .iter()
             .zip(&corner_at)
             .filter(|(nd, _)| nd.v != usize::MAX)
             .filter_map(|(nd, &a)| match zone_at(nd.v, a) {
-                Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1)),
+                Some(i) => Some((Nd { s: cand[i].0.s.abs() * nd.s.signum(), ..cand[i].0 }, cand[i].1, (cand[i].2, cand[i].3))),
                 // a corner without a zone keeps the band's side; the wire's own end copper does not hold it
                 // (the end slides over it)
-                None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, a)),
+                None => (!own(nd.v)).then(|| (Nd { s: HAIR * nd.s.signum(), id: nd.v, n: HAIR, ..*nd }, a, ALL)),
             })
             .collect();
         corners.sort_by(|a, b| a.1.total_cmp(&b.1));
         corners.dedup_by_key(|x| x.0.id);
-        for (nd, a) in corners {
+        for (nd, a, span) in corners {
             nodes.push(nd);
             ranks.push(a);
+            spans.push(span);
         }
         nodes.push(Nd { c: e0, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, neck: false });
         ranks.push(f64::INFINITY);
+        spans.push(ALL);
         let mut pin: Vec<usize> = Vec::new();
         // zones the path cannot hold even pinned (the arc would turn back): left out, the others still go in
         let mut lost: Vec<usize> = Vec::new();
@@ -2113,7 +2125,19 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             // removing a node may not change the homotopy: the band over the stretch between the
             // neighbours, closed by the bypass, may not wind round the node (a wire looping round a point)
             let keep = |ia: usize, ik: usize, ib: usize, a: Pt, b: Pt| winds_round(nodes[ik].c, bpts, total, ranks[ia], ranks[ib], &[a, b]);
-            let (p, owner, k, a) = disk_path_keep(&nodes, &pin, &keep);
+            // the band passes between two nodes: it crosses the line of their centres over the stretch both zones hold
+            let between = |i: usize, j: usize| {
+                let (oi, oj) = (spans[i], spans[j]);
+                let (lo, hi) = ((ranks[i] - 1e-6).max(oi.0).max(oj.0), (ranks[j] + 1e-6).min(oi.1).min(oj.1));
+                let across = |k: usize| {
+                    cross_t(bpts[k], bpts[k + 1], nodes[i].c, nodes[j].c).is_some_and(|t| {
+                        let x = along.place[k] + t * (along.place[k + 1] - along.place[k]);
+                        lo <= x && x <= hi
+                    })
+                };
+                (0..bpts.len() - 1).filter(|&k| across(k)).count() % 2 == 1
+            };
+            let (p, owner, k, a) = disk_path_keep(&nodes, &pin, &keep, &between);
             path = p;
             arcs = a;
             kept = k;
@@ -2296,7 +2320,8 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             let Some((pen, i, nd)) = worst else { break };
             let a = cand[i].1;
             if let Some((_, _, Some((at, rank)))) = notch {
-                let dup = Nd { id: nd.id | DUP, ..nodes.iter().find(|x| x.id == nd.id).copied().unwrap() };
+                let first = nodes.iter().position(|x| x.id == nd.id).unwrap();
+                let dup = Nd { id: nd.id | DUP, ..nodes[first] };
                 if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
                     eprintln!("  round {rounds}: wall v{} again at {at} pen {pen:.5}", nd.v);
                 }
@@ -2310,6 +2335,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 }
                 nodes.insert(at, dup);
                 ranks.insert(at, rank);
+                spans.insert(at, spans[first]);
                 continue;
             }
             if show && std::env::var("RB_DEBUG_ROUNDS").is_ok() {
@@ -2322,6 +2348,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             if let Some(j) = same.filter(|&j| nd.s.abs() > nodes[j].s.abs()) {
                 let x = &mut nodes[j];
                 (x.s, x.tight, x.n) = (nd.s, nd.tight, nd.n);
+                spans[j] = (cand[i].2, cand[i].3);
                 continue;
             }
             if same.is_some() || nodes.iter().any(|x| x.id == nd.id) {
@@ -2334,6 +2361,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
             }
             nodes.insert(pos, nd);
             ranks.insert(pos, a);
+            spans.insert(pos, (cand[i].2, cand[i].3));
         }
         // zones on opposite sides that overlap even for the narrow wire (where it may narrow): the content did
         // not fit there (by the zones' own radii: the path shrinks such pairs to leave a gap)
@@ -2576,5 +2604,18 @@ mod wall_tests {
             let d = pts.windows(2).map(|w| crate::geometry::seg_dist(z.c, w[0], w[1])).fold(f64::INFINITY, f64::min);
             assert!(d >= z.s.abs() - EPS, "{:?}: {}", z.c, d);
         }
+    }
+
+    /// Two circles on one side of the path, one nearly in the other, in the wrong order (a pin of a row between the
+    /// zones of the pins beside it, tinytapeout-demo): the path goes past both and does not loop round them.
+    #[test]
+    fn nearly_nested_circles_do_not_loop_the_path() {
+        let nd = |c: Pt, s: f64, id: usize| Nd { c, s, id, v: id, tight: false, n: s.abs(), neck: false };
+        let (s, e) = (nd([85.996, 116.205], 0.0, 0), nd([87.875, 117.862], 0.0, 9));
+        let (a, b, c) = (nd([86.405, 115.042], -1.1983, 1), nd([86.347, 115.1], -1.143, 2), nd([86.363, 116.5], 0.28, 3));
+        let len = |ns: &[Nd]| disk_path_pin(ns, &[]).0.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>();
+        let one = len(&[s, b, c, e]);
+        let both = len(&[s, a, b, c, e]);
+        assert!(both < one + 0.05, "{both} over {one}");
     }
 }

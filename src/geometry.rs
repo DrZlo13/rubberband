@@ -186,6 +186,13 @@ fn arc_sweep(nd: Nd, t_in: Pt, t_out: Pt) -> f64 {
     }
 }
 
+/// How far the path turns back on node k (`arc_sweep` over half a turn), rad, and how deep it cuts into the circle
+/// drawn as a kink there.
+fn turn_back(nodes: &[Nd], k: usize) -> (f64, f64) {
+    let sw = arc_sweep(nodes[k], tangent(nodes[k - 1], nodes[k]).1, tangent(nodes[k], nodes[k + 1]).0).abs();
+    if sw <= std::f64::consts::PI { (0.0, 0.0) } else { (std::f64::consts::TAU - sw, nodes[k].s.abs() * (1.0 + (sw / 2.0).pcos())) }
+}
+
 /// A turn back by less than this (rad) on a node the path keeps is drawn as a kink at the tangent points, not
 /// as a loop round the circle.
 const KINK: f64 = 0.05;
@@ -195,13 +202,14 @@ const KINK: f64 = 0.05;
 /// belongs to, and the remaining nodes. Nodes `pin` are never removed (the path without them enters them):
 /// a reverse arc on such a node becomes a kink at the tangent points.
 pub(crate) fn disk_path_pin(nodes: &[Nd], pin: &[usize]) -> (Vec<Pt>, Vec<usize>, Vec<Nd>, Vec<Option<Arc>>) {
-    disk_path_keep(nodes, pin, &|_, _, _, _, _| false)
+    disk_path_keep(nodes, pin, &|_, _, _, _, _| false, &|_, _| false)
 }
 
 /// As `disk_path_pin`; `keep(a, k, b, p, q)` (indices into `nodes`, the bypass tangent p→q from a to b) may veto
-/// removing node k: the bypass would change the wire's homotopy. Last: for each segment, the circle it is a
+/// removing node k: the bypass would change the wire's homotopy; `between(a, b)`: the wire passes between the
+/// centres of nodes a and b, not next to each other in the path. Last: for each segment, the circle it is a
 /// chord of (the drawn wire follows the circle itself there).
-pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, usize, usize, Pt, Pt) -> bool) -> (Vec<Pt>, Vec<usize>, Vec<Nd>, Vec<Option<Arc>>) {
+pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, usize, usize, Pt, Pt) -> bool, between: &dyn Fn(usize, usize) -> bool) -> (Vec<Pt>, Vec<usize>, Vec<Nd>, Vec<Option<Arc>>) {
     // a node whose arc exceeds half a turn is not touched by the path (tangent to the neighboring
     // node passes by it): remove it and recompute
     let mut nodes = nodes.to_vec();
@@ -218,6 +226,16 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         nodes.remove(k);
         orig.remove(k);
     }
+    // the tangent past node k, the neighbours it leaves side by side, on opposite sides and overlapping, shrunk
+    // as they then are
+    let past = |ns: &[Nd], k: usize| {
+        let (mut x, mut y) = (ns[k - 1], ns[k + 1]);
+        if let Some((rx, ry)) = opposite_fit(x, y) {
+            (x.s, y.s) = (rx * x.s.signum(), ry * y.s.signum());
+        }
+        tangent(x, y)
+    };
+    let mut swapped: Vec<(usize, usize)> = Vec::new();
     // nodes on opposite sides that overlap: shrunk again whenever a node between them goes
     let tans = loop {
         // a second wrap of a circle next to the first (the node between them gone) is the same wrap: one node,
@@ -233,7 +251,7 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             nodes.remove(j);
             orig.remove(j);
         }
-        shrink_opposite(&mut nodes);
+        shrink_opposite(&mut nodes, &|i, j| between(orig[i], orig[j]));
         let tans: Vec<(Pt, Pt)> = nodes.windows(2).map(|w| tangent(w[0], w[1])).collect();
         // of such nodes remove the one the detour passes with the largest margin (greedily taking
         // the first in a tight gap may remove the wrong one, and the needed one turns out "needed")
@@ -245,13 +263,8 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
                 if nd.s.abs() < 1e-9 || sw <= std::f64::consts::PI {
                     return None;
                 }
-                // removal allowed only if the tangent past the node stays outside its circle and on the right side;
-                // the neighbours it leaves side by side, on opposite sides and overlapping, shrunk as they then are
-                let (mut x, mut y) = (nodes[k - 1], nodes[k + 1]);
-                if let Some((rx, ry)) = opposite_fit(x, y) {
-                    (x.s, y.s) = (rx * x.s.signum(), ry * y.s.signum());
-                }
-                let (a, b) = tangent(x, y);
+                // removal allowed only if the tangent past the node stays outside its circle and on the right side
+                let (a, b) = past(&nodes, k);
                 let side = cross2([b[0] - a[0], b[1] - a[1]], [nd.c[0] - a[0], nd.c[1] - a[1]]);
                 let margin = seg_dist(nd.c, a, b) - nd.s.abs();
                 // a pinned node turned back a little is kept as a kink while the path past it would touch it; once
@@ -282,7 +295,39 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
                 nodes.remove(k);
                 orig.remove(k);
             }
-            None => break tans,
+            None => {
+                // two circles on one side of the path, one nearly in the other, touch it the one after the other by
+                // where their outlines cross, not by their places along the band: in the wrong order the path turns
+                // back on the first. Swapped (once) if it turns back by more than a kink and the turns back then cut
+                // less deep into the circles, with what the swap shrinks of them and the nodes beside them. A node the
+                // wire winds round (past it is another homotopy) is no turn back, however far the path goes round it
+                let swap = (1..nodes.len().saturating_sub(2)).find(|&k| {
+                    let (a, b) = (nodes[k], nodes[k + 1]);
+                    if a.s * b.s <= 0.0 || swapped.contains(&(a.id, b.id)) || swapped.contains(&(b.id, a.id)) {
+                        return false;
+                    }
+                    // `ns`: four nodes in a row, `at` their places in `nodes`; the turn back on the i-th
+                    let turn = |ns: &[Nd], at: [usize; 4], i: usize| {
+                        let (p, q) = past(ns, i);
+                        if keep(orig[at[i - 1]], orig[at[i]], orig[at[i + 1]], p, q) { (0.0, 0.0) } else { turn_back(ns, i) }
+                    };
+                    let (now, then) = ([k - 1, k, k + 1, k + 2], [k - 1, k + 1, k, k + 2]);
+                    let (x, y) = (turn(&nodes[k - 1..k + 3], now, 1), turn(&nodes[k - 1..k + 3], now, 2));
+                    if x.0.max(y.0) < KINK {
+                        return false;
+                    }
+                    let mut ns = nodes[k - 1..k + 3].to_vec();
+                    ns.swap(1, 2);
+                    let old: Vec<f64> = ns.iter().map(|x| x.s.abs()).collect();
+                    shrink_opposite(&mut ns, &|_, _| false);
+                    let shrunk = ns.iter().zip(old).map(|(x, r)| r - x.s.abs()).fold(0.0, f64::max);
+                    turn(&ns, then, 1).1 + turn(&ns, then, 2).1 + shrunk < x.1 + y.1 - 1e-9
+                });
+                let Some(k) = swap else { break tans };
+                swapped.push((nodes[k].id, nodes[k + 1].id));
+                nodes.swap(k, k + 1);
+                orig.swap(k, k + 1);
+            }
         }
     };
     let mut pts = vec![tans[0].0];
@@ -306,7 +351,14 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
         let a0 = (t_in[1] - c[1]).patan2(t_in[0] - c[0]);
         let sw = arc_sweep(nd, t_in, t_out);
         let back = std::f64::consts::TAU - sw.abs();
-        let sw = if back < KINK || pin.contains(&nd.id) && back < PIN_REV { 0.0 } else { sw };
+        // a turn back on a node the wire does not wind round (past it is the same homotopy) that the path could not
+        // drop: a kink, however far it turns back. Drawn as an arc it is a loop round the circle, the path then
+        // passes every feature about it on the other side and takes their zones in one after another
+        let turned = || {
+            let (a, b) = past(&nodes, k);
+            !keep(orig[k - 1], orig[k], orig[k + 1], a, b)
+        };
+        let sw = if back < KINK || pin.contains(&nd.id) && back < PIN_REV || sw.abs() > std::f64::consts::PI && turned() { 0.0 } else { sw };
         if dbg_flags().sw && sw.abs() > 3.0 {
             let (a, b) = tangent(nodes[k - 1], nodes[k + 1]);
             eprintln!("bigarc {:.3?} s {:.4} sweep {:.3} pin {} margin {:.4}", nd.c, nd.s, sw, pin.contains(&nd.id), seg_dist(nd.c, a, b) - r);
@@ -351,19 +403,22 @@ pub(crate) fn dedup_path(pts: &mut Vec<Pt>, arcs: &mut Vec<Option<Arc>>) {
     }
 }
 
-/// Neighboring nodes on opposite sides of the path whose circles touch or overlap have no inner tangent (or
+/// Nodes on opposite sides of the path, next to each other or with the wire passing `between` their centres
+/// anyway (others of either side beside them), whose circles touch or overlap have no inner tangent (or
 /// it degenerates and the arc becomes a full turn): shrink them, leaving a gap; first toward their radii for
 /// the narrow wire (as little as needed, and only across a cut where the wire may narrow), below them only if
 /// those overlap too.
-fn shrink_opposite(nodes: &mut [Nd]) {
+fn shrink_opposite(nodes: &mut [Nd], between: &dyn Fn(usize, usize) -> bool) {
     for _ in 0..3 {
-        for k in 0..nodes.len().saturating_sub(1) {
-            let (a, b) = (nodes[k], nodes[k + 1]);
-            let Some((ra, rb)) = opposite_fit(a, b) else { continue };
-            nodes[k].s = ra * a.s.signum();
-            nodes[k + 1].s = rb * b.s.signum();
-            nodes[k].n = nodes[k].n.min(ra);
-            nodes[k + 1].n = nodes[k + 1].n.min(rb);
+        for k in 0..nodes.len() {
+            for j in k + 1..nodes.len() {
+                let (a, b) = (nodes[k], nodes[j]);
+                let Some((ra, rb)) = opposite_fit(a, b).filter(|_| j == k + 1 || between(k, j)) else { continue };
+                nodes[k].s = ra * a.s.signum();
+                nodes[j].s = rb * b.s.signum();
+                nodes[k].n = nodes[k].n.min(ra);
+                nodes[j].n = nodes[j].n.min(rb);
+            }
         }
     }
 }
@@ -1518,7 +1573,7 @@ mod tests {
         // a path doubling back round a disk (kept: the bypass would change its homotopy): chords of one
         // circle over half a turn make two arcs meeting on it
         let nodes = [nd([-2.0, 0.3], 0.0, 0), nd([0.0, 0.0], 1.0, 1), nd([-2.0, -0.3], 0.0, 2)];
-        let (pts, _, _, arcs) = disk_path_keep(&nodes, &[], &|_, _, _, _, _| true);
+        let (pts, _, _, arcs) = disk_path_keep(&nodes, &[], &|_, _, _, _, _| true, &|_, _| false);
         let t = Track { net: 0, layer: 0, width: 0.1, pts, arcs };
         let d = t.drawn_arcs();
         assert_eq!(d.len(), 2);
