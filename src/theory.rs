@@ -2208,11 +2208,13 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     }
                 }
                 // two zones across the path both shrunk to the wire's end (it lies between them) that overlap: the
-                // path shrinks them to leave a gap (that misfit is counted apart) and keeps out of this one only so far
+                // path shrinks them to leave a gap (that misfit is counted apart) and keeps out of this one only so
+                // far. Only a zone the path holds shrinks this one: the others, farther along a row of pins, overlap
+                // its circle too, and the path does not pass between them
                 let rr = cand
                     .iter()
                     .map(|x| x.0)
-                    .filter(|x| nd.tight && x.tight)
+                    .filter(|x| nd.tight && x.tight && kept.iter().any(|y| y.id & !DUP == x.id))
                     .filter_map(|x| crate::geometry::opposite_fit(nd, x))
                     .fold(nd.s.abs(), |r, f| r.min(f.0));
                 // the path may also clear the zone by passing the feature on the other side: the band and
