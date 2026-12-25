@@ -278,6 +278,27 @@ pub(crate) fn disk_path_keep(nodes: &[Nd], pin: &[usize], keep: &dyn Fn(usize, u
             continue;
         }
         let tans: Vec<(Pt, Pt)> = nodes.windows(2).map(|w| tangent(w[0], w[1])).collect();
+        // two circles with a gap between them, one on each side of the path, touch it in the order of the path aslant
+        // through the gap, not of their places along the band: in the wrong order it turns back on them, and each in
+        // turn would go for the other's sake. Swapped (once) if the path then turns back on neither
+        let aslant = (1..nodes.len().saturating_sub(2)).find(|&k| {
+            let (a, b) = (nodes[k], nodes[k + 1]);
+            if a.s * b.s >= 0.0 || swapped.contains(&(a.id, b.id)) || swapped.contains(&(b.id, a.id)) {
+                return false;
+            }
+            let ns = [nodes[k - 1], b, a, nodes[k + 2]];
+            let back = |i: usize| turn_back(&nodes, i).0 > 0.0 && {
+                let (p, q) = past(&nodes, i);
+                !keep(orig[i - 1], orig[i], orig[i + 1], p, q)
+            };
+            (back(k) || back(k + 1)) && turn_back(&ns, 1).0 == 0.0 && turn_back(&ns, 2).0 == 0.0
+        });
+        if let Some(k) = aslant {
+            swapped.push((nodes[k].id, nodes[k + 1].id));
+            nodes.swap(k, k + 1);
+            orig.swap(k, k + 1);
+            continue;
+        }
         // of such nodes remove the one the detour passes with the largest margin (greedily taking
         // the first in a tight gap may remove the wrong one, and the needed one turns out "needed")
         let bad = (1..nodes.len().saturating_sub(1))
@@ -1542,6 +1563,20 @@ mod tests {
             }
             // counterclockwise round the centre (s > 0) going right: below it
             assert!(pts.iter().all(|p| p[1] * s <= 1e-9));
+        }
+    }
+
+    #[test]
+    fn aslant_through_a_gap_the_far_circle_goes_first() {
+        // between a circle on the right of the path and a larger one on its left, 11 um apart, the path runs aslant
+        // and touches the left one first, though it lies later along the band
+        let nd = |x: f64, y: f64, s: f64, id: usize| Nd { c: [x, y], s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false };
+        let nodes = [nd(143.640, 93.564, 0.0, 100), nd(143.350, 93.213, -0.221, 1), nd(142.550, 92.550, -0.594, 2), nd(144.350, 91.850, 1.326, 3), nd(143.000, 91.000, 0.594, 4), nd(142.000, 88.000, 0.0, 101)];
+        let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
+        assert_eq!(kept.iter().map(|x| x.id).filter(|&i| i == 2 || i == 3).collect::<Vec<_>>(), [3, 2]);
+        for z in &nodes[1..5] {
+            let d = pts.windows(2).map(|w| seg_dist(z.c, w[0], w[1])).fold(f64::INFINITY, f64::min);
+            assert!(d > z.s.abs() - 2.0 * EPS, "{}: {d}", z.id);
         }
     }
 

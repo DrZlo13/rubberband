@@ -294,8 +294,11 @@ Core and its integration:
   own via for all the room there, not the via's radius; the cut test read a wire's neck-down width at the first
   vertex of a pad's outline, not at the one the cut ends at. Five slow boards: failed nets 2 (0..3) -> 0 (0..1),
   connections left 2 (0..7) -> 0 (0..3), places 2 (2..6) -> 2 (0..2), detour 1.097 -> 1.088; of the usual ones
-  only astable fails. Left: discretesim (P73-D, FABs), and single places by the construction (on rp2350 a wire
-  7.5 um inside a via's zone where the cut has 40 um to spare).
+  only astable fails. Left: discretesim (P73-D, FABs).
+- Circles on the two sides of a wire, with a gap between them, in the order the taut path touches them, not of
+  their places along the band (`disk_path_keep`): aslant through a gap of 11 um between two vias the path turned
+  back on both and one went (8 and 19 um short on rp2350). The 348 routings of a full spread built again: places
+  8 -> 5, none new, 16 of them changed. The 5 left are 1-5 um, at pads (tinytapeout 3, corne 2).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
