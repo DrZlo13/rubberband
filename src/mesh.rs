@@ -175,7 +175,7 @@ impl Mesh {
 /// place (0.075 mm at usual fabs) opens into the pad's solder mask opening and drains the solder.
 pub const PAD_HOLE: f64 = 0.1;
 /// Via sites near pads (mm): the spacing where there is no room to spare; with room it grows up to the step.
-const SITE_GAP: f64 = 0.3;
+const SITE_GAP: f64 = 0.45;
 
 pub struct MeshOptions {
     pub site_step: f64,
