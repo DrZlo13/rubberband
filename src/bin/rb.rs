@@ -25,8 +25,7 @@ fn main() -> anyhow::Result<()> {
         args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
     };
     let b = Board::load(&args[2])?;
-    let mopt = mesh::MeshOptions { site_step: opt("--site-step", 1.0), ..Default::default() };
-    let site_step = mopt.site_step;
+    let mopt = mesh::MeshOptions { site_step: opt("--site-step", 1.0), via_in_pad: args.iter().any(|a| a == "--via-in-pad"), ..Default::default() };
     match args[1].as_str() {
         "route" => {
             let t0 = Instant::now();
@@ -98,7 +97,7 @@ fn main() -> anyhow::Result<()> {
             let t0 = Instant::now();
             let alone = r.alone_lengths();
             let t = report::Times { mesh: mesh_s, search: search_s, alone: t0.elapsed().as_secs_f64() };
-            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
+            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(&mopt, &r.p));
             eprintln!("{}", out["stats"]);
             warn_places(&m, &f);
             std::fs::write(&args[3], serde_json::to_string(&out)?)?;
@@ -113,7 +112,7 @@ fn main() -> anyhow::Result<()> {
                 let (was, now) = (run["env"][k].as_str().map(str::to_string), std::env::var(k).ok());
                 anyhow::ensure!(was == now, "{k} was {was:?} for this route, now {now:?}");
             }
-            let mopt = mesh::MeshOptions { site_step: run["site_step"].as_f64().unwrap_or(site_step), ..Default::default() };
+            let mopt = mesh::MeshOptions { site_step: run["site_step"].as_f64().unwrap_or(mopt.site_step), via_in_pad: run["via_in_pad"].as_bool().unwrap_or(false), ..Default::default() };
             let t0 = Instant::now();
             let m = Arc::new(mesh::build(&b, &mopt)?);
             let mesh_s = t0.elapsed().as_secs_f64();
@@ -127,7 +126,7 @@ fn main() -> anyhow::Result<()> {
             let t0 = Instant::now();
             let alone = r.alone_lengths();
             let t = report::Times { mesh: mesh_s, search: 0.0, alone: t0.elapsed().as_secs_f64() };
-            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(mopt.site_step, &r.p));
+            let out = report::route_json(&m, &r, &f, &alone, &t, report::run_json(&mopt, &r.p));
             eprintln!("{}", out["stats"]);
             warn_places(&m, &f);
             std::fs::write(&args[4], serde_json::to_string(&out)?)?;
@@ -297,7 +296,7 @@ fn main() -> anyhow::Result<()> {
             let t0 = Instant::now();
             let alone = r.alone_lengths();
             let t = report::Times { mesh: 0.0, search, alone: t0.elapsed().as_secs_f64() };
-            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &alone, &t, report::run_json(site_step, &r.p)))?)?;
+            std::fs::write(format!("{outdir}/route.json"), serde_json::to_string(&report::route_json(&m, &r, &f, &alone, &t, report::run_json(&ev.mesh, &r.p)))?)?;
         }
         "flip" => {
             // check flipping against KiCad: rb flip board.json out.json REF...

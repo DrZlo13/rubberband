@@ -337,7 +337,10 @@ Core and its integration:
   Spreads, before -> after: five slow boards failed 6 -> 2, unconnected 16 -> 2, detour 1.128 -> 1.096; usual 53
   boards failed 3 -> 2, unconnected 4 -> 4, detour 1.065 -> 1.053; no shorts. Usual boards take 1.5-2.4 times as long.
   Those are with 0.3 mm between sites; 0.45 does as well (slow 2 (0..3) failed, usual 2 (2..3)) with fewer sites.
-  Left: via-in-pad (a hole wholly in the pad, filled and capped) under a flag of its own.
+- Via-in-pad (`rb route --via-in-pad`, off by default; `MeshOptions::via_in_pad`): one site by the centre of each
+  surface pad that holds the whole via, for the pad's net. With the hole alone inside, the ring stuck out of narrow
+  pads and wires passed by the pad's clearance (11 places and a short on rp2350). Such vias are marked `in_pad` in
+  route.json. Spreads with it: discretesim failed 1 (6 runs) against 3, the rest as without; no shorts.
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a

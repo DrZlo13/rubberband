@@ -99,7 +99,11 @@ fn route(b: &Board) -> Routed {
 }
 
 fn route_with(b: &Board, p: router::Params) -> Routed {
-    let m = Arc::new(mesh::build(b, &mesh::MeshOptions::default()).expect("mesh"));
+    route_on(b, p, &mesh::MeshOptions::default())
+}
+
+fn route_on(b: &Board, p: router::Params, opt: &mesh::MeshOptions) -> Routed {
+    let m = Arc::new(mesh::build(b, opt).expect("mesh"));
     let mut r = router::Router::new(m.clone(), b, p);
     r.run(&mut |_| {});
     // the router's incremental indexes are those its paths give
@@ -541,6 +545,26 @@ fn via_sites_beside_a_pad_of_their_own_net() {
     // the via 0.6/0.3 mm: 0.25 from the pad to its centre at least, 0.5 from the foreign one, 0.9 between them
     assert!((0.25 - 1e-9..0.4 + 1e-9).contains(&nearest(&a)), "{}", nearest(&a));
     assert!(nearest(&t) >= 0.5 - 1e-9, "{}", nearest(&t));
+}
+
+/// A surface pad walled in on its layer: a wire leaves it only through a via in the pad itself.
+#[test]
+fn a_via_in_the_pad() {
+    let wall = |r: &'static str, pos: Pt, o: Vec<Pt>| p(r, "W", pos, o).on("F.Cu");
+    let pad = rect(4.5, 4.5, 5.5, 5.5);
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [5.0, 5.0], pad.clone()).on("F.Cu"),
+        p("A2", "A", [15.0, 5.0], rect(14.5, 4.5, 15.5, 5.5)).on("F.Cu"),
+        wall("W1", [4.0, 5.0], rect(3.8, 3.8, 4.2, 6.2)),
+        wall("W2", [6.0, 5.0], rect(5.8, 3.8, 6.2, 6.2)),
+        wall("W3", [5.0, 4.0], rect(4.2, 3.8, 5.8, 4.2)),
+        wall("W4", [5.0, 6.0], rect(4.2, 5.8, 5.8, 6.2)),
+    ], json!([]));
+    assert_eq!(route(&b).failed, 1);
+    let r = route_on(&b, router::Params::default(), &mesh::MeshOptions { via_in_pad: true, ..Default::default() });
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+    assert!(r.vias.iter().any(|v| v.0 == "A" && in_ring(v.1, &pad) && ring_seg_dist_open(&pad, v.1, v.1) >= 0.15));
 }
 
 #[test]

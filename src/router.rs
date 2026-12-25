@@ -914,7 +914,8 @@ impl Router {
             let c = m.xy[v];
             let k = key(c);
             for &i in pads.get(&k).into_iter().flatten() {
-                let d = crate::geom::ring_dist(c, &m.pads[i].ring);
+                // inside the pad less than nothing: how deep
+                let d = crate::geom::ring_dist(c, &m.pads[i].ring) * if in_ring(c, &m.pads[i].ring) { -1.0 } else { 1.0 };
                 if d < SITE_REACH {
                     site_pads[v].push((i as u32, d as f32));
                 }
@@ -951,7 +952,8 @@ impl Router {
                     let mut by = FIT_ANY;
                     for &(i, dd) in &self.site_pads[v] {
                         let p = &m.pads[i as usize];
-                        if p.src != crate::mesh::KEEPOUT && (dd as f64) < h / 2.0 + p.sag + crate::mesh::PAD_HOLE - 1e-6 {
+                        // the hole off the pad, or the whole via in it
+                        if p.src != crate::mesh::KEEPOUT && (dd as f64) < h / 2.0 + p.sag + crate::mesh::PAD_HOLE - 1e-6 && dd as f64 > 1e-6 - r {
                             by = FIT_NONE;
                         }
                         if self.pad_bars(v, i as usize, dd as f64, r, hole, self.cn[n]) {

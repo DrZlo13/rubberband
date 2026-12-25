@@ -25,6 +25,8 @@ clearance check is `tools/clearance.py` (Python 3.12, `shapely`).
     "$PY" kicad/export_board.py board.kicad_pcb out/board.json        # board → JSON (with clearance tables)
     ./target/release/rb route out/board.json out/route.json           # routing
                                       # (--race 6: six variants at once, the best kept; ~2% fewer vias)
+                                      # (--via-in-pad: vias inside surface pads that hold them whole; have
+                                      # the board made with filled and capped vias, IPC-4761 type VII)
     python tools/clearance.py out/board.json out/route.json --list 10 # our own clearance check
     kicad/drc_route.sh board.kicad_pcb out/route.json out/kc out/board.json
                                       # → out/kc/routed.kicad_pcb + KiCad DRC (pours refilled; only what the

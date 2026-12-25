@@ -154,6 +154,10 @@ impl Mesh {
     pub fn in_group(&self, v: usize, g: usize) -> bool {
         self.owner[v].is_some_and(|o| self.group_of[o] == g) || self.owner2[v].is_some_and(|o| self.group_of[o] == g)
     }
+    /// Is via site v inside a pad (`MeshOptions::via_in_pad`).
+    pub fn in_pad(&self, v: usize) -> bool {
+        self.kind[v] == Kind::Site && self.vert_tris[v].iter().any(|&t| (0..self.layers.len()).any(|l| self.pad_at(t, l).is_some_and(|p| self.pads[p].src != KEEPOUT)))
+    }
     pub fn pad_at(&self, t: usize, l: usize) -> Option<usize> {
         self.tri_pad[t * self.layers.len() + l]
     }
@@ -182,11 +186,15 @@ pub struct MeshOptions {
     /// farther than this from pads (mm), via sites are sparser: every `site_far`-th grid point
     pub site_near: f64,
     pub site_far: usize,
+    /// a via site inside each surface pad that holds the via whole (the board made with its vias filled and
+    /// capped, IPC-4761 type VII), for the pad's net alone: on the pad's layer such a via is the pad, nothing
+    /// round it needs more room
+    pub via_in_pad: bool,
 }
 
 impl Default for MeshOptions {
     fn default() -> Self {
-        MeshOptions { site_step: 1.0, site_near: 3.0, site_far: 3 }
+        MeshOptions { site_step: 1.0, site_near: 3.0, site_far: 3, via_in_pad: false }
     }
 }
 
@@ -493,6 +501,35 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
             site_pts.push(q);
             taken.entry((gx, gy)).or_default().push(q);
         }
+    }
+    if opt.via_in_pad {
+        // the place nearest the pad's centre, off it: the centre is a vertex of its own, where the wires end
+        const OFF: f64 = 0.06;
+        let mid = |i: usize| spot[i].filter(|&q| in_ring(q, &pads[i].ring)).unwrap_or_else(|| centroid(&pads[i].ring));
+        let mut around: Vec<(i32, i32)> = (-20..=20).flat_map(|i| (-20..=20).map(move |j| (i, j))).filter(|&o| o != (0, 0)).collect();
+        around.sort_by_key(|&(i, j)| (i * i + j * j, i, j));
+        let mut inside: Vec<Pt> = Vec::new();
+        for (i, p) in pads.iter().enumerate() {
+            if p.net.is_none() || p.src == KEEPOUT || b.pads[p.src].drill > 0.0 || (0..layers.len()).all(|l| p.on(l)) {
+                continue;
+            }
+            let c = mid(i);
+            let holds = |q: Pt| {
+                buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().all(|&k| {
+                    let o = &pads[k];
+                    let (inside, d) = (in_ring(q, &o.ring), ring_dist(q, &o.ring));
+                    if o.net == p.net && o.src != KEEPOUT { if inside { d >= via_r && dist(q, mid(k)) > OFF - 1e-6 } else { d >= drill_r + PAD_HOLE + o.sag } } else { !inside && d >= margin(o) + o.sag }
+                }) && b.on_board(q)
+                    && no_via.iter().all(|poly| !in_poly(q, poly)) && room(q) >= via_r
+            };
+            let at = |i: i32, j: i32| [c[0] + i as f64 * OFF, c[1] + j as f64 * OFF];
+            let spot = around.iter().find(|&&(i, j)| in_ring(at(i, j), &p.ring) && holds(at(i, j)));
+            // pads of one net one over another share the site
+            if let Some(q) = spot.map(|&(i, j)| at(i, j)).filter(|&q| inside.iter().all(|&s| dist(s, q) >= OFF)) {
+                inside.push(q);
+            }
+        }
+        site_pts.extend(inside);
     }
 
     let mut group_ring: Vec<Vec<Pt>> = Vec::with_capacity(groups.len());
