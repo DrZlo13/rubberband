@@ -1055,8 +1055,10 @@ fn merge_near(rings: &mut [Vec<Pt>], eps: f64) {
     }
 }
 
-/// How far a simplified pad or keepout ring may leave the true one (mm).
-const SIMPLIFY: f64 = 0.04;
+/// How far a simplified pad or keepout ring may leave the true one (mm). The ring is then moved out to hold the
+/// true one, its corners farther yet: a round 1.78 mm pin was 22 um too wide at 0.04, and two wires with 25 um to
+/// spare did not pass between two pins.
+const SIMPLIFY: f64 = 0.015;
 
 /// The outer contours of a keepout area within the board, the board shrunk by half the edge clearance (at
 /// least 1 um): an area drawn over the board edge or a cutout would cross its rings, and no track fits

@@ -621,6 +621,29 @@ fn a_gap_for_one_wire() {
     clean(&b, &r);
 }
 
+/// Two wires between two round pins of a header with 25 um to spare: the pins' rings in the mesh are not so
+/// much wider than their copper that the cut test turns one away.
+#[test]
+fn two_wires_between_round_pins() {
+    let gap = 2.0 * TRACK + 3.0 * CLR + 0.025;
+    let r0 = 0.889;
+    // the outline as KiCad exports it: 32 sides round the circle, one facing the other pin
+    let turn = std::f64::consts::PI / 32.0;
+    let pin = |c: Pt| -> Vec<Pt> {
+        circle([0.0, 0.0], r0 / turn.cos(), 32).iter().map(|q| [c[0] + q[0] * turn.cos() - q[1] * turn.sin(), c[1] + q[0] * turn.sin() + q[1] * turn.cos()]).collect()
+    };
+    let y = r0 + gap / 2.0;
+    let mut pads = pads_ab(6.0, 4.0);
+    pads.push(p("W1", "W", [10.0, 5.0 + y], pin([10.0, 5.0 + y])));
+    pads.push(p("W2", "X", [10.0, 5.0 - y], pin([10.0, 5.0 - y])));
+    pads.push(p("W3", "W", [10.0, 8.4], rect(9.6, 6.2 + gap / 2.0, 10.4, 10.0 - EDGE - 0.05)));
+    pads.push(p("W4", "X", [10.0, 1.6], rect(9.6, EDGE + 0.05, 10.4, 3.8 - gap / 2.0)));
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], pads, json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
 fn pads_ab(ya: f64, yb: f64) -> Vec<P> {
     vec![
         p("A1", "A", [2.0, ya], rect(1.5, ya - 0.5, 2.5, ya + 0.5)),
@@ -690,6 +713,27 @@ fn neck_down_in_a_courtyard_of_another_part() {
     let b = mk(false);
     assert_eq!(route(&b).failed, 1);
     let b = mk(true);
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
+/// The neck-down area holds the tip of one of the two pins alone: the cut between them ends at that tip, not at the
+/// pin's far end (the first vertex of its outline), and the wire is narrow there.
+#[test]
+fn neck_down_at_the_tip_of_a_pin() {
+    let mut v = js(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("A1", "A", [2.0, 5.0], rect(1.5, 4.5, 2.5, 5.5)),
+        p("A2", "A", [18.0, 5.0], rect(17.5, 4.5, 18.5, 5.5)),
+        p("W1", "B", [10.0, 7.0], rect(9.6, 5.35, 10.4, 10.0 - EDGE - 0.05)),
+        p("U2", "C", [10.0, 3.0], rect(9.6, EDGE + 0.05, 10.4, 4.65)),
+    ], json!([]));
+    v["classes"]["Default"]["track_width"] = json!(0.4);
+    v["rules"]["min_track"] = json!(0.2);
+    v["footprints"] = json!([{"ref": "U2", "lib": "x", "pos": [10.0, 3.0], "orientation": 0.0, "side": "F", "locked": true,
+        "courtyard": [[rect(9.3, 3.0, 10.7, 5.3)]], "pads": [3]}]);
+    v["width_rules"] = json!([{"name": "neck", "courtyard": "U*", "min": 0.2, "opt": 0.4, "nets": ["A"]}]);
+    let b = load(v);
     let r = route(&b);
     assert_eq!(r.failed, 0);
     clean(&b, &r);

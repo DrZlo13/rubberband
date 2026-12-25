@@ -289,6 +289,13 @@ Core and its integration:
   diameter/2), so the search, the construction and both checks keep it; astable fails 6 (4..6) nets instead
   of 2 (2..5), which broke it. Places left after `hold` are printed by `rb route` as a warning, each with
   its nets, layer, point and shortfall.
+- Nets lost where there was room, found on rp2350 (three causes): a round pad's ring stood 22 um off its copper
+  (`SIMPLIFY` 0.04 -> 0.015: two wires between header pins have 25 um to spare); the search took a wire round its
+  own via for all the room there, not the via's radius; the cut test read a wire's neck-down width at the first
+  vertex of a pad's outline, not at the one the cut ends at. Five slow boards: failed nets 2 (0..3) -> 0 (0..1),
+  connections left 2 (0..7) -> 0 (0..3), places 2 (2..6) -> 2 (0..2), detour 1.097 -> 1.088; of the usual ones
+  only astable fails. Left: discretesim (P73-D, FABs), and single places by the construction (on rp2350 a wire
+  7.5 um inside a via's zone where the cut has 40 um to spare).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

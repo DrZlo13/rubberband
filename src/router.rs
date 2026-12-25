@@ -1861,8 +1861,8 @@ impl Router {
         &xs[a..xs.len() - b]
     }
 
-    /// Vertex clearance for a trace of net `net` (by rules, pairwise), for the search: own via and own pad —
-    /// 0; foreign pad — its clearance to this net's trace plus the protrusion of its net's wide trace (all
+    /// Vertex clearance for a trace of net `net` (by rules, pairwise), for the search: own pad — 0; own via —
+    /// what of its radius the trace passing round it leaves bare (the next net keeps off the via); foreign pad — its clearance to this net's trace plus the protrusion of its net's wide trace (all
     /// round: the search does not know where that trace leaves); foreign via — half
     /// the diameter plus the via-to-trace clearance, or the end of its trace if that is wider.
     pub(crate) fn vclr_for(&self, v: usize, l: usize, net: usize) -> f64 {
@@ -1884,7 +1884,8 @@ impl Router {
     fn clr_ex(&self, v: usize, l: usize, net: usize, bulge: bool) -> f64 {
         match self.m.kind[v] {
             Kind::Site => match self.vias[v] {
-                Some(n) if n as usize == net => 0.0,
+                // a wire round its own via ends no nearer than the via's copper
+                Some(n) if n as usize == net => if bulge { (self.via_dia(v, net) / 2.0 - self.w_at(net, v)).max(0.0) } else { 0.0 },
                 Some(n) => {
                     let n = n as usize;
                     let c = self.via_dia(v, n) / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]));
@@ -4400,6 +4401,33 @@ mod tests {
         }))
         .unwrap();
         crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn a_wire_round_its_own_via() {
+        // the next net keeps off the via, not off the wire wound round it: with the wire (0.2) between them the
+        // room taken is the via's radius (0.3) and one clearance
+        let row = || serde_json::json!([[0.2, {}], [0.2, {}]]);
+        let pad = |x: f64, k: usize| serde_json::json!({"ref": "A", "num": format!("{k}"), "net": "A", "pos": [x, 5.0], "layers": ["F.Cu", "B.Cu"], "drill": 0.0,
+            "shapes": {"F.Cu": [[[[x - 0.5, 4.5], [x + 0.5, 4.5], [x + 0.5, 5.5], [x - 0.5, 5.5]]]]}});
+        let b: crate::board::Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}, {"name": "B.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.2, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"A": {"class": "Default"}}, "pads": [pad(2.0, 0), pad(18.0, 1)], "zones": [],
+            "clr": {"nets": ["A"], "layers": ["*"], "ww": {"*": {"TT": row(), "TV": row(), "VV": row()}},
+                "pw": {"*": {"T": row(), "V": row()}}, "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let mut r = Router::new(m.clone(), &b, Params::default());
+        let v = m.kind.iter().position(|&k| k == Kind::Site).unwrap();
+        assert_eq!(r.vclr_for(v, 0, 0), 0.0);
+        r.vias[v] = Some(0);
+        assert!((r.vclr_for(v, 0, 0) + r.w_at(0, v) - 0.3).abs() < 1e-9);
+        // the construction starts a wire at the centre of its own via
+        assert_eq!(r.clr_for(v, 0, 0), 0.0);
     }
 
     #[test]

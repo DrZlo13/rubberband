@@ -1098,18 +1098,24 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
         }
     };
     let tfeat = |t: &Term| feat(r, t.v, t.l);
-    // an obstacle vertex of every pad group and board edge ring, by layer
-    let mut rep: HashMap<(usize, Feat), usize> = HashMap::default();
+    // the obstacle vertices of every pad group and board edge ring, by layer
+    let mut verts: HashMap<(usize, Feat), Vec<usize>> = HashMap::default();
     for v in 0..m.xy.len() {
         if !matches!(m.kind[v], Kind::Pad | Kind::Outline) {
             continue;
         }
         for l in 0..nl {
             if is_obstacle(r, v, l) {
-                rep.entry((l, feat(r, v, l))).or_insert(v);
+                verts.entry((l, feat(r, v, l))).or_default().push(v);
             }
         }
     }
+    // the end of a cut at point q of feature f: its vertex nearest to q (a wire is as wide there as the vertex's
+    // neck-down zones say, and the outline sticks out as far as at that vertex)
+    let end_at = |l: usize, f: Feat, rep: usize, q: Pt| -> End {
+        let near = verts.get(&(l, f)).and_then(|vs| vs.iter().copied().min_by(|&a, &b| dist(m.xy[a], q).total_cmp(&dist(m.xy[b], q))));
+        End::V(near.unwrap_or(rep))
+    };
     // features (one vertex of each) and terminals by layer and cell of the walk (`crate::sight`) their copper
     // meets: a feature is near a point by its sides, not by its vertices
     // (by the walk's slot of a cell: one past its grid is never walked)
@@ -1129,15 +1135,15 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
     for (i, pad) in m.pads.iter().enumerate() {
         for l in (0..nl).filter(|&l| pad.on(l)) {
             let f = Feat::Group(m.group_of[i]);
-            if let Some(&w) = rep.get(&(l, f)) {
-                put(l, [pad.bbox[0], pad.bbox[1]], [pad.bbox[2], pad.bbox[3]], f, w);
+            if let Some(w) = verts.get(&(l, f)) {
+                put(l, [pad.bbox[0], pad.bbox[1]], [pad.bbox[2], pad.bbox[3]], f, w[0]);
             }
         }
     }
     for &(a, b, k) in &sk.outline {
         for l in 0..nl {
-            if let Some(&w) = rep.get(&(l, Feat::Edge(k))) {
-                put(l, [a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])], Feat::Edge(k), w);
+            if let Some(w) = verts.get(&(l, Feat::Edge(k))) {
+                put(l, [a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])], Feat::Edge(k), w[0]);
             }
         }
     }
@@ -1218,7 +1224,7 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
         for (f, rep) in fs {
             let q = closest(r, sk, l, f, rep, pp);
             if !inward(q) {
-                out.push(Cut { l, p: pp, a: End::V(p), q, b: End::V(rep) });
+                out.push(Cut { l, p: pp, a: End::V(p), q, b: end_at(l, f, rep, q) });
             }
         }
         for ti in ts {
@@ -1243,7 +1249,8 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
         let (l, own, mine) = (t.l, tfeat(t), tpads(t));
         let (fs, ts) = seen(l, t.e, Some(own), &mine);
         for (f, rep) in fs {
-            out.push(Cut { l, p: t.e, a: End::T(ti), q: closest(r, sk, l, f, rep, t.e), b: End::V(rep) });
+            let q = closest(r, sk, l, f, rep, t.e);
+            out.push(Cut { l, p: t.e, a: End::T(ti), q, b: end_at(l, f, rep, q) });
         }
         for tj in ts {
             if tj != ti && tfeat(&sk.terms[tj]) != own {
