@@ -229,6 +229,8 @@ pub struct Term {
     pub e: Pt,
     /// the wire's width there
     pub w: f64,
+    /// at the pin's outline, the wire running to it along the pin's axis (`straight_out`)
+    pub out: bool,
 }
 
 /// Pads of a layer binned by bounding box.
@@ -419,6 +421,36 @@ fn beside_pins(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f6
     q
 }
 
+/// The end of a wire of net `net`, width w, at the pin v of a row the wire just fits (pins either side of it whose
+/// clearances meet at its axis): on the pin's axis at its outline, on the side of q. There is one way out of such a pin,
+/// straight; an end deeper in it would leave the mouth of the row to a path between circles that touch, where what
+/// the zones have to spare turns it microns off the axis. None elsewhere.
+fn straight_out(r: &Router, pads: &PadGrid, v: usize, l: usize, net: usize, w: f64, q: Pt) -> Option<Pt> {
+    let m = &r.m;
+    if m.kind[v] != Kind::Center {
+        return None;
+    }
+    let c = m.xy[v];
+    let reach = w + r.clr.max_ww + 0.1;
+    // how much wider than it needs the way to a pin beside is, with the way to it square to its flank
+    let near: Vec<Pt> = pads
+        .in_box(c[0] - reach, c[1] - reach, c[0] + reach, c[1] + reach)
+        .into_iter()
+        .filter(|&i| m.pads[i].net != Some(net))
+        .filter_map(|i| {
+            let ring = &m.pads[i].ring;
+            let f = (0..ring.len()).map(|k| closest_on_seg(c, ring[k], ring[(k + 1) % ring.len()])).min_by(|a, b| dist(c, *a).total_cmp(&dist(c, *b)))?;
+            let d = dist(c, f);
+            (d - w / 2.0 - r.pad_clr(l, &m.pads[i], net) < crate::geometry::GRAZE).then(|| [(f[0] - c[0]) / d, (f[1] - c[1]) / d])
+        })
+        .collect();
+    let u = *near.iter().find(|a| near.iter().any(|b| a[0] * b[0] + a[1] * b[1] < -0.999))?;
+    let side = (q[0] - c[0]) * -u[1] + (q[1] - c[1]) * u[0];
+    let b = m.pads[m.owner[v]?].bbox;
+    let far = side.signum() * dist([b[0], b[1]], [b[2], b[3]]);
+    Some(toward_edge(r, v, l, [c[0] - u[1] * far, c[1] + u[0] * far], c))
+}
+
 /// Where the end of a wire of net `net`, width w, stands in the copper at vertex v: q (the exit's axis, w/2
 /// deep) if the wire's copper there keeps its clearance from the foreign pads and vias, else the closest
 /// such point of the copper at least w/2 deep, else the one with the most margin. Only
@@ -584,9 +616,10 @@ impl Sketch {
                     [a, -a].into_iter().map(|a| [c[0] + rr * (u[0] * a.pcos() - u[1] * a.psin()), c[1] + rr * (u[0] * a.psin() + u[1] * a.pcos())]).find(|&t| orient(p, t, c) * s > 0.0).unwrap_or(next)
                 });
                 let q = inset(r, v, band.l, toward_edge(r, v, band.l, aim, x), w / 2.0);
-                let e = end_point(r, &pads[band.l], v, band.l, run.net, w, beside_pins(r, &pads[band.l], v, band.l, run.net, w, q));
+                let out = straight_out(r, &pads[band.l], v, band.l, run.net, w, q);
+                let e = out.unwrap_or_else(|| end_point(r, &pads[band.l], v, band.l, run.net, w, beside_pins(r, &pads[band.l], v, band.l, run.net, w, q)));
                 ends[b][i] = Some(terms.len());
-                terms.push(Term { band: b, net: run.net, l: band.l, v, e, w });
+                terms.push(Term { band: b, net: run.net, l: band.l, v, e, w, out: out.is_some() });
             }
         }
         let mut at: Vec<Vec<((i64, i64), (u32, u32))>> = vec![Vec::new(); nl];
@@ -1923,7 +1956,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // the working width and at the minimum), none where
         // it holds nothing (copper of this net with no other wire between). It may not swallow an end of the wire
         // its passage reaches (`open`; a passage that does not reach the end is cut off from it by the feature's
-        // other passes): down to the end where the exact need (no band EPS) still fits there, else the misfit stays
+        // other passes): down to the end, a misfit there stays
         let size = |src: Src, c: Pt, stack: &[usize], open: [bool; 2]| -> Option<(f64, bool, f64, [f64; 2])> {
             let others = stack.iter().any(|&n| n != net);
             let (full, exact, wv) = match src {
@@ -1941,16 +1974,13 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                     (term_radius(r, t, l, net, stack, off, EPS), term_radius(r, t, l, net, stack, off, 0.0), t.v)
                 }
             };
-            // (the exact need of the narrowest wire it may be drawn there: a necked net is drawn narrow wherever it
-            // does not fit wide, `geometry::tracks_from`)
             // (the graze in a pad's sag is no need either: so far in its copper keeps its clearance)
             let graze = match src {
                 Src::Feat(w) if m.kind[w] == Kind::Pad => m.vsag[w].min(crate::geometry::GRAZE),
                 _ => 0.0,
             };
             let need = exact - graze;
-            let exact = exact - narrow(r.w_at(net, wv));
-            let cap = |e: Pt| if dist(c, e) >= exact - 1e-9 { dist(c, e) - 1e-7 } else { dist(c, e) - 0.002 };
+            let cap = |e: Pt| dist(c, e) - 1e-7;
             let mut rr = full;
             if open[0] {
                 rr = rr.min(cap(s0));
@@ -2427,13 +2457,14 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
         // on to the end vertices through their copper, where the whole width of the wire stays in it (the end
         // is in its copper already: a stub into a thin part, a notched pad's centre, would stick out)
         if path.len() >= 2 {
+            let out = |i: usize| sk.ends[bi][i].is_some_and(|t| sk.terms[t].out);
             let inside = |v: usize, a: Pt, b: Pt| (1..=10).all(|k| copper_depth(r, v, l, crate::geom::lerp(a, b, k as f64 / 10.0)) >= r.w_at(net, v) / 2.0 - 1e-9);
-            if path[0] != p0 && inside(run.v0, p0, path[0]) {
+            if path[0] != p0 && (out(0) || inside(run.v0, p0, path[0])) {
                 path.insert(0, p0);
                 arcs.insert(0, None);
             }
             let k = path.len();
-            if path[k - 1] != p1 && inside(run.v1, path[k - 1], p1) {
+            if path[k - 1] != p1 && (out(1) || inside(run.v1, path[k - 1], p1)) {
                 path.push(p1);
                 arcs.push(None);
             }

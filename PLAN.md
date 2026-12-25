@@ -341,6 +341,12 @@ Core and its integration:
   surface pad that holds the whole via, for the pad's net. With the hole alone inside, the ring stuck out of narrow
   pads and wires passed by the pad's clearance (11 places and a short on rp2350). Such vias are marked `in_pad` in
   route.json. Spreads with it: discretesim failed 1 (6 runs) against 3, the rest as without; no shorts.
+- Out of a row of pins the wires just fit (0.4 mm pitch, 0.2 mm wires and clearances) a wire runs straight to
+  the pin's outline (`straight_out`) and only then to its path, and a zone shrunk to a wire's end no longer gives up
+  2 um more: such wires were drawn 1-5 um off the axis. lily58 places 9 -> 1, the five slow boards 10 (6..15) -> 2 (2..6),
+  the rest as before. Only where there is less than `GRAZE` to spare: with 10 um (corne) the path lost a pin's
+  corner. Tried and left out: shrinking opposite zones before the path, a smaller gap between them, zones at their
+  bare needs (all more places).
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a
