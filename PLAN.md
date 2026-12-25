@@ -225,7 +225,13 @@ router on the GPU. The features that shape the core come first (they decide its 
    search's capacity estimates are bounds of the core's and which heuristics; rip up a branch, not the
    whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
    search's state is already slots on edges and chords in triangles; only the price of a crossing is
-   soft): first for astable's 4.
+   soft).
+   astable's nets are the board's rules, not the search: 0 of 40 settings routed it whole (at best 2
+   connections left), 10 of 40 did with the edge clearance at 0.2 mm instead of 0.305, 9 with wires of
+   0.16 mm, 0 at 0.17. All 34 whole routings take a wire between D2-K and the board edge on the front
+   (0.22 mm there, a 0.2 mm wire needs 0.25) and two wires past Q2.3 on the back (0.445 mm there, two
+   need 0.5). Not a proof: a whole routing without those is not ruled out. A hole clearance down to
+   0.15 mm changes nothing.
    Time: boards that take minutes to hours (tools/extended_boards.txt: xerxes, lumenpnp-mobo,
    esp32-poe, stickhub, coldfire 4-11 min, cm4-lvds-adapter 34 min, rp2350-pico2-bb48 83 min with 23
    nets left; corne-cherry, lily58-pro-v2, operacake, discretesim-hwtest, emberone, tinytapeout-demo and
