@@ -330,6 +330,13 @@ Core and its integration:
   the five slow boards 6 failed nets with 16 (13..23) connections unmade, the usual ones 3 with 4 (4..5);
   no new places. Tried for `refit` and left out: a swap of failed nets for ones with fewer pads, and gaps one
   wire alone does not fit forbidden there (28 failed over 12 runs, 26 with both).
+- Via sites near pads by the room there (`mesh::build`): a 0.1 mm grid, the roomiest spots first, a site where
+  none is in reach (`SITE_GAP` 0.3 mm and the room to spare, a clear way between). A via may touch a surface pad of
+  its own net, its hole `PAD_HOLE` = 0.1 mm off it (JLCPCB: hole position +-0.075 mm, mask openings 1:1). The oracle
+  reroutes the vias at the ends of an unsafe cut too (ftdi: one wire went to and fro between two such cuts).
+  Spreads, before -> after: five slow boards failed 6 -> 2, unconnected 16 -> 2, detour 1.128 -> 1.096; usual 53
+  boards failed 3 -> 2, unconnected 4 -> 4, detour 1.065 -> 1.053; no shorts. Usual boards take 1.5-2.4 times as long.
+  Left: via-in-pad (a hole wholly in the pad, filled and capped) under a flag of its own.
 - Construction holes the via-price spreads exposed: a zone cleared by winding round its feature is as
   deep as that part of the path anywhere along the band; a wall is judged only over the stretch its
   zones own; a body half-cut is taken past the wrap where the hairline runs inside its radius; a

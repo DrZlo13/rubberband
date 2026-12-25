@@ -950,8 +950,11 @@ impl Router {
                     }
                     let mut by = FIT_ANY;
                     for &(i, dd) in &self.site_pads[v] {
+                        let p = &m.pads[i as usize];
+                        if p.src != crate::mesh::KEEPOUT && (dd as f64) < h / 2.0 + p.sag + crate::mesh::PAD_HOLE - 1e-6 {
+                            by = FIT_NONE;
+                        }
                         if self.pad_bars(v, i as usize, dd as f64, r, hole, self.cn[n]) {
-                            let p = &m.pads[i as usize];
                             by = match (by, p.net) {
                                 (FIT_ANY, Some(pn)) if p.src != crate::mesh::KEEPOUT => pn as u32,
                                 (b, Some(pn)) if b == pn as u32 => b,
@@ -3030,6 +3033,10 @@ impl Router {
                     self.hist_e[i] += add;
                 }
                 nets.extend(cut.nets.iter().copied());
+                // a via at an end of the cut can go elsewhere too: it pays for the history of these edges
+                nets.extend(self.vias[cut.pv].map(|n| n as usize));
+                let far = self.seg_tris(cut.pv, cut.q).into_iter().flat_map(|t| self.m.tris[t]).find(|&v| dist(self.m.xy[v], cut.q) < 1e-6);
+                nets.extend(far.and_then(|v| self.vias[v]).map(|n| n as usize));
             }
             nets.extend(c.nets.iter().copied());
             nets.extend(failed.iter().copied());

@@ -171,6 +171,12 @@ impl Mesh {
     }
 }
 
+/// The hole of a via keeps this far off the pads of its own net too (mm): nearer, a hole drilled off its
+/// place (0.075 mm at usual fabs) opens into the pad's solder mask opening and drains the solder.
+pub const PAD_HOLE: f64 = 0.1;
+/// Via sites near pads (mm): the spacing where there is no room to spare; with room it grows up to the step.
+const SITE_GAP: f64 = 0.3;
+
 pub struct MeshOptions {
     pub site_step: f64,
     /// farther than this from pads (mm), via sites are sparser: every `site_far`-th grid point
@@ -363,7 +369,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     // via the edge and those areas leave room for; the pads it checks itself). Beyond
     // site_near from pads only every site_far-th grid point (a dense grid over empty space only bloats
     // the search). Near pads a finer grid fills the places the coarse one misses (a free spot between
-    // pads narrower than the step): a fine point is taken where no site is within the step.
+    // pads narrower than the step). There a via may also touch a surface pad of its own net, its hole
+    // kept `PAD_HOLE` off the pad; such a site is that net's alone.
     let mut site_pts: Vec<Pt> = Vec::new();
     let ob = b.bbox();
     let via_r = b.classes.values().map(|c| c.via_diameter).reduce(f64::min).unwrap_or(b.rules.min_via) / 2.0;
@@ -426,21 +433,66 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for &q in &site_pts {
         taken.entry(sc(q)).or_default().push(q);
     }
-    let fine = step / 4.0;
-    let mut x = ob[0] + fine / 2.0;
-    while x < ob[2] {
-        let mut y = ob[1] + fine / 2.0;
-        while y < ob[3] {
-            let q = [x, y];
-            let (gx, gy) = sc(q);
-            let lone = (gx - 1..=gx + 1).all(|a| (gy - 1..=gy + 1).all(|c| taken.get(&(a, c)).is_none_or(|v| v.iter().all(|&s| dist(s, q) >= step))));
-            if lone && near(q) && fits(q) {
-                site_pts.push(q);
-                taken.entry((gx, gy)).or_default().push(q);
+    // the finer grid: at each point the room a via's centre has beyond what the pads near it ask (negative:
+    // none), up to the step, and the net it is for, if the via would not clear a pad of that net
+    let fine = step / 10.0;
+    let (nx, ny) = (((ob[2] - ob[0]) / fine).ceil() as usize, ((ob[3] - ob[1]) / fine).ceil() as usize);
+    let at = |i: usize, j: usize| [ob[0] + (i as f64 + 0.5) * fine, ob[1] + (j as f64 + 0.5) * fine];
+    let span = |a: f64, c: f64, o: f64, n: usize| (((a - o) / fine).floor().max(0.0) as usize)..(((c - o) / fine).ceil().max(0.0) as usize).min(n);
+    let mut free: Vec<(f64, Option<usize>)> = vec![(step, None); nx * ny];
+    let mut close = vec![false; nx * ny];
+    for p in &pads {
+        let mg = margin(p) + p.sag;
+        let to = opt.site_near.max(mg + step);
+        for i in span(p.bbox[0] - to, p.bbox[2] + to, ob[0], nx) {
+            for j in span(p.bbox[1] - to, p.bbox[3] + to, ob[1], ny) {
+                let (q, k) = (at(i, j), i * ny + j);
+                let bd = bdist(p, q);
+                close[k] |= bd <= opt.site_near;
+                if bd >= mg + step || free[k].0 < 0.0 {
+                    continue;
+                }
+                let d = if in_ring(q, &p.ring) { -1.0 } else { ring_dist(q, &p.ring) };
+                if d >= mg {
+                    free[k].0 = free[k].0.min(d - mg);
+                } else if p.net.is_some() && free[k].1.is_none_or(|n| Some(n) == p.net) && d >= drill_r + PAD_HOLE + p.sag && !(0..layers.len()).all(|l| p.on(l)) {
+                    free[k].1 = p.net;
+                } else {
+                    free[k].0 = -1.0;
+                }
             }
-            y += fine;
         }
-        x += fine;
+    }
+    {
+        use rayon::prelude::*;
+        free.par_iter_mut().enumerate().filter(|(k, f)| close[*k] && f.0 >= 0.0).for_each(|(k, f)| {
+            let q = at(k / ny, k % ny);
+            f.0 = if b.on_board(q) && !no_via.iter().any(|poly| in_poly(q, poly)) { f.0.min(room(q) - via_r) } else { -1.0 };
+        });
+    }
+    // sites open to every net before those of one net, the roomiest first; none where a site is nearer than
+    // `SITE_GAP` and that room, with a clear way for the via between them: a site behind a pad serves nobody here
+    let mut spots: Vec<usize> = (0..free.len()).filter(|&k| close[k] && free[k].0 >= 0.0).collect();
+    spots.sort_by(|&x, &y| free[x].1.is_some().cmp(&free[y].1.is_some()).then(free[y].0.total_cmp(&free[x].0)));
+    let cell_of = |q: Pt| (((q[0] - ob[0]) / fine) as usize).min(nx - 1) * ny + (((q[1] - ob[1]) / fine) as usize).min(ny - 1);
+    for k in spots {
+        let (q, (f, own)) = (at(k / ny, k % ny), free[k]);
+        let ours = |t: Pt| free[cell_of(t)].0 >= 0.0 && free[cell_of(t)].1.is_none_or(|n| Some(n) == own);
+        let gap = (SITE_GAP + f).min(step);
+        let (gx, gy) = sc(q);
+        let served = (gx - 1..=gx + 1).any(|a| {
+            (gy - 1..=gy + 1).any(|c| {
+                taken.get(&(a, c)).into_iter().flatten().any(|&t| {
+                    let d = dist(t, q);
+                    let n = (d / fine * 2.0).ceil() as usize;
+                    d < gap && (1..=n).all(|i| ours(crate::geom::lerp(q, t, i as f64 / n as f64)))
+                })
+            })
+        });
+        if !served {
+            site_pts.push(q);
+            taken.entry((gx, gy)).or_default().push(q);
+        }
     }
 
     let mut group_ring: Vec<Vec<Pt>> = Vec::with_capacity(groups.len());

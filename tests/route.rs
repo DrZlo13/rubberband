@@ -524,6 +524,25 @@ fn no_via_sites_in_a_keepout_barring_vias() {
     assert!(sites.iter().all(|&q| !in_ring(q, &k) && ring_seg_dist_open(&k, q, q) >= 0.3 - 1e-9));
 }
 
+/// Where a foreign pad leaves no room for a clear via, one may touch a surface pad of its own net, its hole
+/// `PAD_HOLE` off it; beside a pad on every layer there is no use in one.
+#[test]
+fn via_sites_beside_a_pad_of_their_own_net() {
+    let (a, t) = (rect(4.5, 4.5, 5.5, 5.5), rect(14.5, 4.5, 15.5, 5.5));
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [5.0, 5.0], a.clone()).on("F.Cu"),
+        p("B1", "B", [6.9, 5.0], rect(6.4, 1.0, 7.4, 9.0)).on("F.Cu"),
+        p("T1", "A", [15.0, 5.0], t.clone()),
+        p("B2", "B", [16.9, 5.0], rect(16.4, 1.0, 17.4, 9.0)).on("F.Cu"),
+    ], json!([]));
+    let m = mesh::build(&b, &mesh::MeshOptions::default()).unwrap();
+    let nearest = |r: &[Pt]| (0..m.xy.len()).filter(|&v| m.kind[v] == mesh::Kind::Site).map(|v| m.xy[v])
+        .map(|q| if in_ring(q, r) { 0.0 } else { ring_seg_dist_open(r, q, q) }).fold(f64::INFINITY, f64::min);
+    // the via 0.6/0.3 mm: 0.25 from the pad to its centre at least, 0.5 from the foreign one, 0.9 between them
+    assert!((0.25 - 1e-9..0.4 + 1e-9).contains(&nearest(&a)), "{}", nearest(&a));
+    assert!(nearest(&t) >= 0.5 - 1e-9, "{}", nearest(&t));
+}
+
 #[test]
 fn a_keepout_holds_no_clearance() {
     // keepout pads come after the board's pads: no copper, clearance 0
