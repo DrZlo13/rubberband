@@ -342,6 +342,8 @@ const ORACLE_ROUNDS: usize = 3;
 /// history on that place undoes (each has no way round while the other stays; on the full set such a swing
 /// never ended better).
 const SWING: usize = 10;
+/// Rounds two nets may cross in before their crossing grows dearer (`Router::hist_x`).
+const STUCK: f64 = 4.0;
 /// Rounds of `hold`: the built copper checked and its places routed again.
 const HOLD_ROUNDS: usize = 3;
 /// `hold` raises the history of the edges of triangles with a corner this close to a place, mm.
@@ -511,6 +513,10 @@ pub struct Router {
     /// nets whose paths were carried over from the parent routing (`warm`) — leave them in the first iteration
     warm_clean: HashSet<usize>,
     hist_t: Vec<f64>,
+    /// how often two nets (the lower first) have crossed in this phase, wherever it was: past `STUCK` times the
+    /// crossing grows dearer than one of a third net. The history of the triangles only moves it on along the wires,
+    /// and the nets round the two, in no conflict, are never asked to yield
+    hist_x: HashMap<(u32, u32), f64>,
     hist_e: Vec<f64>,
     p_cross: f64,
     p_over: f64,
@@ -572,6 +578,8 @@ pub struct Topology {
 
 pub struct Conflicts {
     pub tris: Vec<(usize, usize)>,
+    /// the nets that cross, two by two, the lower first
+    pub crossing: HashSet<(u32, u32)>,
     pub edges: Vec<(usize, usize)>,
     pub cuts: Vec<usize>,
     pub nets: HashSet<usize>,
@@ -862,6 +870,7 @@ impl Router {
             path_tris: vec![Vec::new(); nn],
             warm_clean: HashSet::default(),
             hist_t: vec![0.0; nl * nt],
+            hist_x: HashMap::default(),
             hist_e: vec![0.0; nl * ne],
             p_cross: P_CROSS,
             p_over: P_OVER,
@@ -2084,8 +2093,9 @@ impl Router {
 
     fn crossing_cost(&self, l: usize, t: usize, c1: f64, c2: f64, net: usize, cuts: &[TriCut]) -> f64 {
         let i = self.it(l, t);
-        let n = self.chords[i].iter().filter(|&&(cn, a, b)| cn as usize != net && chords_cross(c1, c2, a, b)).count();
-        n as f64 * self.p_cross * (1.0 + self.hist_t[i]) + self.cut_cost(l, t, c1, c2, cuts)
+        let stuck = |n: u32| self.hist_x.get(&(n.min(net as u32), n.max(net as u32))).map_or(0.0, |x| (x - STUCK).max(0.0));
+        let n: f64 = self.chords[i].iter().filter(|&&(cn, a, b)| cn as usize != net && chords_cross(c1, c2, a, b)).map(|c| 1.0 + self.hist_t[i] + stuck(c.0)).sum();
+        n * self.p_cross + self.cut_cost(l, t, c1, c2, cuts)
     }
 
     /// Penalty for a via at site v: the via takes room from the traces on the edges around it. The history of the
@@ -2713,6 +2723,7 @@ impl Router {
                 Some(((l, e), cs.iter().map(|c| c.1).collect()))
             })
             .collect();
+        let crossing = tris.iter().flat_map(|(_, ns)| ns.chunks(2).map(|x| (x[0].min(x[1]), x[0].max(x[1])))).collect();
         let mut tris = tris;
         tris.extend(self.lassos());
         let mut nets = HashSet::default();
@@ -2737,7 +2748,7 @@ impl Router {
             nets.extend(self.cut_nets[ci].iter().map(|&n| n as usize));
             cuts.push(ci);
         }
-        Conflicts { tris: tris.into_iter().map(|x| x.0).collect(), edges: edges.into_iter().map(|x| x.0).collect(), cuts, nets }
+        Conflicts { tris: tris.into_iter().map(|x| x.0).collect(), crossing, edges: edges.into_iter().map(|x| x.0).collect(), cuts, nets }
     }
 
     /// Wires that pass their own run's end vertex again with a foreign wire between them and it (out of a via
@@ -3692,6 +3703,7 @@ impl Router {
     /// False: aborted (cost bound exceeded).
     fn negotiate(&mut self, phase: &str, nets: &[usize], mut todo: Vec<usize>, failed: &mut HashSet<usize>, log: &mut dyn FnMut(&str)) -> bool {
         (self.p_cross, self.p_over) = (P_CROSS, P_OVER);
+        self.hist_x.clear();
         // best phase state: negotiation is not monotone, by the end it may drift away from an almost clean one
         let mut best: Option<((usize, usize, usize, f64), Snapshot, HashSet<usize>)> = None;
         let mut states: Vec<_> = Vec::new();
@@ -3745,6 +3757,9 @@ impl Router {
             for &(l, t) in &c.tris {
                 let i = self.it(l, t);
                 self.hist_t[i] += 1.0;
+            }
+            for &x in &c.crossing {
+                *self.hist_x.entry(x).or_default() += 1.0;
             }
             for &(l, e) in &c.edges {
                 let i = self.ie(l, e);
@@ -4314,6 +4329,7 @@ impl Router {
             f.ripup(n);
         }
         f.hist_t.iter_mut().for_each(|x| *x = 0.0);
+        f.hist_x.clear();
         f.hist_e.iter_mut().for_each(|x| *x = 0.0);
         f.hist_c.iter_mut().for_each(|x| *x = 0.0);
         (f.p_cross, f.p_over) = (P_CROSS, P_OVER);
@@ -4662,6 +4678,63 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// A wire that goes over the line between two pads and back along it (its crossings of the mesh happen to lie on
+    /// it) meets that line in no other way than one keeping off it, and is pulled taut the same.
+    #[test]
+    fn a_wire_along_the_line_between_two_pads_is_pulled_taut() {
+        let row = |n: usize| vec![serde_json::json!([0.2, {}]); n];
+        let pad = |net: &str, num: &str, x: [f64; 2], y: [f64; 2]| {
+            let q = [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]];
+            serde_json::json!({"ref": "P", "num": num, "net": net, "pos": [(x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0], "layers": ["F.Cu"], "shapes": {"F.Cu": [[q]]}, "drill": 0.0})
+        };
+        // a wall on the left: from above it to below it the wire goes through the gap on its right
+        let b: Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.25, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"a": {"class": "Default"}, "b": {"class": "Default"}},
+            "pads": [pad("a", "1", [2.5, 3.5], [1.0, 2.0]), pad("a", "2", [2.5, 3.5], [8.0, 9.0]), pad("b", "3", [0.4, 6.5], [4.6, 5.4]), pad("b", "4", [13.5, 14.5], [4.6, 5.4])],
+            "zones": [],
+            "keepouts": [],
+            "clr": {"nets": ["a", "b"], "layers": ["*"],
+                "ww": {"*": {"TT": row(3), "TV": row(3), "VV": row(3)}},
+                "pw": {"*": {"T": row(4), "V": row(4)}},
+                "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let mut r = Router::new(m.clone(), &b, Params::default());
+        let net = m.net_id("a").unwrap();
+        assert!(r.route_net(net));
+        let taut = |r: &Router| crate::geometry::tan_runs(r, &crate::geometry::runs(r))[0].0.pts.clone();
+        let want = taut(&r);
+        let path: Vec<(S, Option<usize>)> = r.paths[net][0].iter().copied().zip(r.path_tris[net][0].iter().map(|t| t.map(|t| t as usize))).collect();
+        let mut met = 0;
+        for [u, v] in crate::geometry::obstacle_edges(&r, 0) {
+            // the state moved along its edge to the line, or past it by a part of the edge
+            let to_line = |s: S, past: f64| {
+                let S::E { l, e, t, .. } = s else { return None };
+                let [p, q] = m.edges[e as usize].map(|x| (m.xy[v][0] - m.xy[u][0]) * (m.xy[x][1] - m.xy[u][1]) - (m.xy[v][1] - m.xy[u][1]) * (m.xy[x][0] - m.xy[u][0]));
+                let k = p / (p - q) + past * (p - q).signum();
+                (k > 0.01 && k < 0.99).then(|| S::E { l, e, key: k.to_bits(), t })
+            };
+            for k in 0..path.len() - 2 {
+                for past in [-0.1, 0.1] {
+                    let (Some(a), Some(b), Some(c)) = (to_line(path[k].0, past), to_line(path[k + 1].0, 0.0), to_line(path[k + 2].0, 0.0)) else { continue };
+                    let mut p = path.clone();
+                    (p[k].0, p[k + 1].0, p[k + 2].0) = (a, b, c);
+                    r.ripup(net);
+                    r.commit(net, &p);
+                    let got = taut(&r);
+                    assert!(got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| dist(*a, *b) < 1e-9), "{got:?}, not {want:?}");
+                    met += 1;
+                }
+            }
+        }
+        assert!(met > 0);
     }
 
     #[test]

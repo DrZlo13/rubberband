@@ -923,9 +923,14 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     for (sx, n, pi, k, along, dir) in r.seg_chords(l, u, v, &cidx, false) {
                         let Some(ri) = run_of.get(&(n as usize, pi)).and_then(|rs| rs.iter().copied().find(|&i| runs[i].l == l && runs[i].k0 <= k && k < runs[i].k1)) else { continue };
                         let key = k as f64 + along;
-                        if let Some(q) = li.iter().rposition(|x| x.0 == ri && (x.4 - sx).abs() < 1e-6 && (x.1 - key).abs() < 1e-6) {
-                            // the run passes through a point of the edge (a vertex on it): it touches the edge if it
-                            // comes from and goes to the same side, else it crosses there once
+                        // the run goes along the edge from one of its states to another: chords on the edge are not met
+                        let along_edge = |a: f64, b: f64| {
+                            let (i, j) = (a.min(b).round(), a.max(b).round());
+                            (a.min(b) - i).abs() < 1e-6 && (a.max(b) - j).abs() < 1e-6 && r.paths[n as usize][pi][i as usize..=j as usize].iter().all(|s| seg_dist(r.pos(s), m.xy[u], m.xy[v]) < 1e-7)
+                        };
+                        if let Some(q) = li.iter().rposition(|x| x.0 == ri && ((x.4 - sx).abs() < 1e-6 && (x.1 - key).abs() < 1e-6 || along_edge(x.1, key))) {
+                            // the run passes through a point of the edge (a vertex on it) or along a part of it: it
+                            // touches the edge if it comes from and goes to the same side, else it crosses there once
                             let e = [m.xy[v][0] - m.xy[u][0], m.xy[v][1] - m.xy[u][1]];
                             let (din, dout) = if li[q].1 <= key { (li[q].2, dir) } else { (dir, li[q].2) };
                             let side = |d: Pt| e[0] * d[1] - e[1] * d[0];

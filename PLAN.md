@@ -314,8 +314,23 @@ Core and its integration:
   the usual boards as they were (vias 1977 -> 1998, detour 1.053 -> 1.051).
   Tried and dropped: a history of crossings per pair of nets (the crossing of two nets does move from triangle to
   triangle while no other net yields, but failed nets stayed as many, vias and detour went up); gaps with no slack
-  at all open to the search (more vias, places on s9). Open: a wire's width in a cut is the narrower of its two
+  at all open to the search (more vias, places on s9). (The history per pair came back later, for pairs that are
+  stuck: below.) Open: a wire's width in a cut is the narrower of its two
   ends in the search, the test takes the dearest wire's view (49 um apart over four wires on corne).
+- The time of tinytapeout: GND and +3V3 took 86% of the search, routed anew whole (a search per pad, 5-6 s for GND)
+  in a hundred iterations and more, where the same two nets crossed up to 77 iterations in a row. The history of
+  the triangles only moved their crossing on along the wires, and the nets round them, in no conflict, never
+  yielded. Past `STUCK` (4) rounds of one phase the crossing of a pair now grows dearer wherever it is (`hist_x`),
+  and a third net is crossed and yields. Mac, one run at a time: the default as it was (286 -> 285 s), `--growth
+  1.17` 1261 -> 567 s. Full spreads: five slow boards, 30 runs: time in sum 23730 -> 17782 s (a shared machine),
+  failed nets 1 -> 1, places 3 -> 3, vias 1240 -> 1214, detour 1.095 as it was; the usual boards as they were.
+  Tried and dropped: only the paths in a conflict ripped up, the rest of the net left lying (an iteration costs
+  half, but there are up to three times as many, with more places and failed nets: the rest of the tree holds the
+  conflict where it is).
+- A short on lily58 in those spreads: a wire going along an obstacle edge for a stretch (its keys on two mesh edges
+  in a row right on the line) was counted as crossing it twice, coming and leaving; the odd crossing left a loop
+  round a pad's corner in the taut band, over its neighbour. Such a stretch is one touch now, as a point is
+  (`tan_runs`). The 348 routings built again: this one changed, the rest came out the same.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
