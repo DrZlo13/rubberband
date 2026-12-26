@@ -31,7 +31,8 @@
 //!   content `restore` puts back; all of it at `restore`, `replay` and a new cut set. A new reason for a
 //!   cut to cost a chord goes into `live_now` and drops it where that reason can come.
 //! - `cut_room` (per cut, with `cut_nets`/`cut_need`/`cut_free`): the first and the last net taking the
-//!   cut's room. `via_penalty` prices a via of a net not in the cut from it, the room at the via's end new;
+//!   cut's room (`via_penalty` prices a via of a net not in the cut from it, the room at the via's end new),
+//!   and what a wire laid between them would take beyond its own width (`tri_cuts`);
 //!   kept with the rest of the cut's content (`refresh_cut`, `Snapshot`; `index_drift` rebuilds it).
 //! - `checked` (shared between copies): the cut test (`theory::check`) of the last two routings, by
 //!   `Routed`: paths, crossings, chords, vias, stitching, to the bit. A test that reads anything else of
@@ -165,6 +166,35 @@ pub struct Cut {
     pub steps: Vec<(u32, f64, f64)>,
     /// one widest trace fits even with the largest end cores — an empty cut cannot overflow
     pub empty_safe: bool,
+}
+
+/// The nets taking the room of a cut.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Room {
+    /// the first and the last of them
+    ends: [u32; 2],
+    /// what their widths take with a wire laid between two of them, at the dearest place, less what they take now
+    /// (`widths`)
+    spare: f64,
+}
+
+/// The room the wires across a cut take by their widths, `ws` at its one end and at its other, in order from the
+/// first: laid from each end as the construction lays them, a wire's zone from an end holds the wires between it and
+/// that end at their width there, and the wire itself narrows where either end allows; the most of this over the
+/// wires. And the most over the places between them (before the first and after the last too) of a wire laid there,
+/// without its own width.
+pub(crate) fn widths<T: Copy + Default + PartialOrd + std::ops::Add<Output = T> + std::ops::Sub<Output = T>>(ws: &[(T, T)]) -> (T, T) {
+    let more = |a: T, b: T| if a > b { a } else { b };
+    // the wires before a place at their first width, those after it at their second
+    let mut at = ws.iter().fold(T::default(), |s, w| s + w.1);
+    let (mut most, mut split) = (T::default(), at);
+    for &(a, b) in ws {
+        let rest = at - b;
+        most = more(most, rest + if a < b { a } else { b });
+        at = rest + a;
+        split = more(split, at);
+    }
+    (most, split)
 }
 
 /// A cut through a triangle that may cost a chord of a net there (`Router::tri_cuts`): where it enters and
@@ -442,7 +472,7 @@ struct Snapshot {
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
     cut_nets: Vec<Vec<u32>>,
-    cut_room: Vec<Option<[u32; 2]>>,
+    cut_room: Vec<Option<Room>>,
     stitch: Vec<(usize, u32)>,
 }
 
@@ -549,7 +579,7 @@ pub struct Router {
     cut_nets: Vec<Vec<u32>>,
     cut_need: Vec<f64>,
     cut_free: Vec<f64>,
-    cut_room: Vec<Option<[u32; 2]>>,
+    cut_room: Vec<Option<Room>>,
     hist_c: Vec<f64>,
     live: Live,
     /// the nets `undo_detours` laid alone, with the empty board they were laid on (`empty_key`; shared between
@@ -1303,8 +1333,8 @@ impl Router {
         self.cut_room[ci] = room;
     }
 
-    /// Cut contents: nets in order from u, required room, free room, the first and the last net taking room.
-    fn cut_content(&self, l: usize, u: usize, v: usize, pv: Pt, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64, Option<[u32; 2]>) {
+    /// Cut contents: nets in order from u, required room, free room, the nets taking room (`Room`).
+    fn cut_content(&self, l: usize, u: usize, v: usize, pv: Pt, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64, Option<Room>) {
         let pu = self.m.xy[u];
         let d2 = len * len;
         let (nu, nv) = (self.vnet(u, l), self.vnet(v, l));
@@ -1340,9 +1370,11 @@ impl Router {
         if room.is_empty() {
             return (nets, 0.0, len, None);
         }
-        let need = room.iter().map(|&n| self.w_at(n as usize, u).min(self.w_at(n as usize, v))).sum::<f64>() + self.spacing(l, room.iter().map(|&n| n as usize)) + self.p.cap_margin + room.len() as f64 * EPS;
+        let ws: Vec<(f64, f64)> = room.iter().map(|&n| (self.w_at(n as usize, u), self.w_at(n as usize, v))).collect();
+        let (wide, split) = widths(&ws);
+        let need = wide + self.spacing(l, room.iter().map(|&n| n as usize)) + self.p.cap_margin + room.len() as f64 * EPS;
         let ends = [room[0], room[room.len() - 1]];
-        (nets, need, self.room_free(l, u, v, len, ends), Some(ends))
+        (nets, need, self.room_free(l, u, v, len, ends), Some(Room { ends, spare: split - wide }))
     }
 
     /// Free room of a cut u–v whose room starts and ends with nets `ends`: its length less the clearances of
@@ -1699,7 +1731,7 @@ impl Router {
                     if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] + EPS {
                         break 'over 0.0;
                     }
-                } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + EPS + self.cw_max(l, net, nets) {
+                } else if self.cut_free[ci] - self.cut_need[ci] > self.cut_room[ci].map_or(0.0, |x| x.spare) + self.width[net] + EPS + self.cw_max(l, net, nets) {
                     break 'over 0.0;
                 }
                 if nets.contains(&(net as u32)) {
@@ -1715,7 +1747,9 @@ impl Router {
                     let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
                     (w + EPS - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
                 } else {
-                    let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                    // at the dearest place among them
+                    let (wu, wv) = (self.w_at(net, c.u as usize), self.w_at(net, c.v as usize));
+                    let w = self.cut_room[ci].map_or(wu.min(wv), |x| (x.spare + wu.min(wv)).max(wu.max(wv)));
                     (self.cut_need[ci] + w + EPS + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
                 }
             };
@@ -2083,7 +2117,8 @@ impl Router {
         }
         let free = self.m.elen[e] - self.vclr_for(a, l, v[0].1) - self.vclr_for(b, l, v[v.len() - 1].1);
         // a wire narrows across the edge where one of its ends lies in a neck-down zone, as across a cut
-        let need: f64 = v.iter().map(|&(_, n)| self.w_at(n, a).min(self.w_at(n, b))).sum::<f64>() + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS + reserve;
+        let ws: Vec<(f64, f64)> = v.iter().map(|&(_, n)| (self.w_at(n, a), self.w_at(n, b))).collect();
+        let need: f64 = widths(&ws).0 + self.spacing(l, v.iter().map(|x| x.1)) + self.p.cap_margin + v.len() as f64 * EPS + reserve;
         (need - free).max(0.0)
     }
 
@@ -2155,7 +2190,7 @@ impl Router {
                 let (_, need, free, _) = self.cut_content(cl, cu, cv, c.q, c.len, &c.steps);
                 (need, free)
             } else {
-                let kept = self.cut_room[ci].map(|ends| (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, ends)));
+                let kept = self.cut_room[ci].map(|x| (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, x.ends)));
                 if rb_check() {
                     let (_, need, free, room) = self.cut_content(cl, cu, cv, c.q, c.len, &c.steps);
                     let now = room.map(|_| (need, free));
@@ -4178,7 +4213,7 @@ impl Router {
         let before = badness(self);
         let saved_cross: Vec<Vec<(f64, u32)>> = es.iter().map(|&i| self.crossings[i].clone()).collect();
         let saved_chords: Vec<Vec<(u32, f64, f64)>> = ts.iter().map(|&i| self.chords[i].clone()).collect();
-        let saved_cuts: Vec<(Vec<u32>, f64, f64, Option<[u32; 2]>)> = cis.iter().map(|&c| (self.cut_nets[c].clone(), self.cut_need[c], self.cut_free[c], self.cut_room[c])).collect();
+        let saved_cuts: Vec<(Vec<u32>, f64, f64, Option<Room>)> = cis.iter().map(|&c| (self.cut_nets[c].clone(), self.cut_need[c], self.cut_free[c], self.cut_room[c])).collect();
         // remove the old: crossings of fan edges and chords in t_in, the fan and t_out
         let n32 = net as u32;
         let mut lt: Vec<(usize, usize)> = Vec::new();
@@ -4735,6 +4770,23 @@ mod tests {
             }
         }
         assert!(met > 0);
+    }
+
+    #[test]
+    fn widths_across_a_cut() {
+        // as wide at one end as at the other: their sum
+        assert_eq!(widths(&[(3, 3), (5, 5)]), (8, 8));
+        // each narrow by the first end only: one narrows, those beyond it do not
+        assert_eq!(widths(&[(1, 3), (1, 3), (1, 3)]), (7, 9));
+        // narrow by the end each is next to: none is in the other's way, a wire outside both sees one of them wide
+        assert_eq!(widths(&[(1, 3), (3, 1)]), (2, 4));
+        // the room with one more wire: at each place it may take, no more than told by `split`, and that at one
+        let ws = [(1, 3), (2, 2), (4, 1), (1, 5)];
+        let (most, split) = widths(&ws);
+        for w in [(1, 1), (1, 3), (4, 2)] {
+            let with = (0..=ws.len()).map(|k| widths(&[&ws[..k], &[w], &ws[k..]].concat()).0).max().unwrap();
+            assert_eq!(with, (split + w.0.min(w.1)).max(most + w.0.max(w.1)));
+        }
     }
 
     #[test]

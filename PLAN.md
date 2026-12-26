@@ -315,8 +315,7 @@ Core and its integration:
   Tried and dropped: a history of crossings per pair of nets (the crossing of two nets does move from triangle to
   triangle while no other net yields, but failed nets stayed as many, vias and detour went up); gaps with no slack
   at all open to the search (more vias, places on s9). (The history per pair came back later, for pairs that are
-  stuck: below.) Open: a wire's width in a cut is the narrower of its two
-  ends in the search, the test takes the dearest wire's view (49 um apart over four wires on corne).
+  stuck: below.)
 - The time of tinytapeout: GND and +3V3 took 86% of the search, routed anew whole (a search per pad, 5-6 s for GND)
   in a hundred iterations and more, where the same two nets crossed up to 77 iterations in a row. The history of
   the triangles only moved their crossing on along the wires, and the nets round them, in no conflict, never
@@ -331,6 +330,14 @@ Core and its integration:
   in a row right on the line) was counted as crossing it twice, coming and leaving; the odd crossing left a loop
   round a pad's corner in the taut band, over its neighbour. Such a stretch is one touch now, as a point is
   (`tan_runs`). The 348 routings built again: this one changed, the rest came out the same.
+- Widths across a cut by one formula in the search, its conflicts and the cut test (`router::widths`): the search
+  took each wire at the narrower of its two ends, all at once, where the construction lets one wire narrow and
+  leaves those on either side of it at their width by their end (49 um apart over four wires on corne). A wire not
+  in the cut yet is priced at its dearest place there (`Room::spare`). Full spreads: five slow boards, 30 runs:
+  failed nets 1 -> 0, places 3 -> 3 (8, 8, 14 um), vias 1226 -> 1242 a set, length as it was, iterations 3643 ->
+  3189 (tinytapeout by default 137 -> 248: 285 -> 1146 s on the Mac, two runs at once); the usual boards as they
+  were. The test rips up as many nets after the search as it did (7 -> 6 there; on the usual boards
+  36 -> 36, all of them astable, which has no room).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

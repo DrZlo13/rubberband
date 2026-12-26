@@ -936,18 +936,8 @@ fn need(r: &Router, sk: &Sketch, l: usize, a: End, b: End, nets: &[usize], add: 
     if !add {
         return s;
     }
-    // wire i laid between its zones from a and from b
-    let (wa, wb): (Vec<Hn>, Vec<Hn>) = list.iter().map(|&n| (hn(r.w_at(n, va)), hn(r.w_at(n, vb)))).unzip();
-    if wa == wb {
-        // no wire narrower at one end: every wire's sum is the same
-        return s + wa.iter().sum::<Hn>();
-    }
-    let w = |k: usize, i: usize| match k.cmp(&i) {
-        std::cmp::Ordering::Less => wa[k],
-        std::cmp::Ordering::Greater => wb[k],
-        std::cmp::Ordering::Equal => wa[k].min(wb[k]),
-    };
-    (0..list.len()).map(|i| s + (0..list.len()).map(|k| w(k, i)).sum::<Hn>()).max().unwrap()
+    let ws: Vec<(Hn, Hn)> = list.iter().map(|&n| (hn(r.w_at(n, va)), hn(r.w_at(n, vb)))).collect();
+    s + crate::router::widths(&ws).0
 }
 
 /// Closest point of feature `f` (represented by its vertex `rep`) to p on layer l.
