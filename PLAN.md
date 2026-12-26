@@ -299,6 +299,23 @@ Core and its integration:
   their places along the band (`disk_path_keep`): aslant through a gap of 11 um between two vias the path turned
   back on both and one went (8 and 19 um short on rp2350). The 348 routings of a full spread built again: places
   8 -> 5, none new, 16 of them changed. The 5 left are 1-5 um, at pads (tinytapeout 3, corne 2).
+- The room a wire needs, measured alike everywhere (discretesim lost FAAs to 0.25 um in a gap with 10 um to spare):
+  - the graze of a pad's zone (5 um, `GRAZE`), which the construction gives up where it is short of room, is out of
+    the pads' clearance in the search and the cut test; it is in the zone's radius alone (`vertex_core`);
+  - the search prices a wire with its band `EPS`, as its conflicts count it: a gap that fits a wire exactly was
+    free to enter and a conflict once entered (s9: 18 iterations -> 105);
+  - the search has cuts from a vertex to the nearest point of a side of copper too (`CutEnd::E`), as the cut test
+    does; with vertices alone it saw no conflict where the test then ripped a net up (lily58 +1V2, corne KEY17).
+  In the construction: a wire that turns on copper of its own net and ends elsewhere takes room in the zones of the
+  wires round it (177 um short on tinytapeout); of two circles that do not fit on the two sides of a wire, the one
+  of bare copper keeps its need and the one with wires between, an estimate from above, gives way. The 348 routings
+  built again with the construction alone: places 5 -> 2. Full spreads: five slow boards, 30 runs: failed nets
+  2 -> 1 (discretesim whole in all 6; rp2350 GPIO45 in one), places 8 -> 3 (3, 9, 13 um), detour 1.088 -> 1.095;
+  the usual boards as they were (vias 1977 -> 1998, detour 1.053 -> 1.051).
+  Tried and dropped: a history of crossings per pair of nets (the crossing of two nets does move from triangle to
+  triangle while no other net yields, but failed nets stayed as many, vias and detour went up); gaps with no slack
+  at all open to the search (more vias, places on s9). Open: a wire's width in a cut is the narrower of its two
+  ends in the search, the test takes the dearest wire's view (49 um apart over four wires on corne).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

@@ -146,6 +146,9 @@ pub(crate) struct Nd {
     pub(crate) need: [f64; 2],
     /// the vertex lies in a neck-down zone of the wire's net: the wire may narrow across a cut from it
     pub(crate) neck: bool,
+    /// no wire between the circle's centre and this one: the need is of fixed copper alone. (With wires between it
+    /// counts them at their widths at this vertex, more than they take where they are narrower than there)
+    pub(crate) bare: bool,
 }
 
 /// Common tangent from circle a to circle b: tangent points on a and on b. If there is no
@@ -481,7 +484,8 @@ fn shrink_opposite(nodes: &mut [Nd], between: &dyn Fn(usize, usize) -> bool) {
 /// (see `shrink_opposite`), none where they leave a gap. As little as needed: first toward their radii for the
 /// narrow wire (only across a cut where the wire may narrow), then toward their exact needs, and below those only
 /// if they overlap too. (Scaled together with what is no need of it, a zone went under its need beside a larger
-/// one: between the pins of a row, where the narrow wire fits exactly, it was drawn microns off the middle.)
+/// one: between the pins of a row, where the narrow wire fits exactly, it was drawn microns off the middle.) Of
+/// a circle with wires between and a bare one only the first goes under its need.
 pub(crate) fn opposite_fit(a: Nd, b: Nd) -> Option<(f64, f64)> {
     if a.s * b.s >= 0.0 {
         return None;
@@ -502,6 +506,11 @@ pub(crate) fn opposite_fit(a: Nd, b: Nd) -> Option<(f64, f64)> {
             return Some((x.0 - t * (x.0 - y.0), x.1 - t * (x.1 - y.1)));
         }
         x = y;
+    }
+    match (a.bare, b.bare) {
+        (true, false) if x.0 < lim => return Some((x.0, lim - x.0)),
+        (false, true) if x.1 < lim => return Some((lim - x.1, x.1)),
+        _ => {}
     }
     let q = lim / (x.0 + x.1).max(1e-12);
     Some((x.0 * q, x.1 * q))
@@ -597,7 +606,7 @@ fn disk_funnel(np: &[(Nd, Nd)]) -> Vec<(usize, u8)> {
 /// Largest reverse turn on a pinned node, rad (kink instead of detour).
 const PIN_REV: f64 = 0.15;
 /// How far a path may pass inside the circle of a node it drops as only touched (a small reverse turn), mm.
-/// Pad zones are this much larger (`mesh::edge_sags`), so the dropped node's copper keeps its clearance.
+/// Pad zones are this much larger (`vertex_core`), so the dropped node's copper keeps its clearance.
 pub(crate) const GRAZE: f64 = 0.005;
 
 struct DbgFlags {
@@ -694,7 +703,8 @@ pub struct InflateStats {
 }
 
 /// Distance from vertex v to the copper edge of a trace of net `net`: a foreign obstacle's clearance (with
-/// the sag of its outline there); own pad or via, or empty space, 0 (the trace's copper may touch the corner).
+/// the sag of its outline there, and for a pad the graze `GRAZE`, which a zone gives up where it is short of room:
+/// it is no part of the room a wire needs); own pad or via, or empty space, 0 (the trace's copper may touch the corner).
 pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
     let m = &r.m;
     match m.kind[v] {
@@ -709,7 +719,7 @@ pub(crate) fn vertex_core(r: &Router, v: usize, l: usize, net: usize) -> f64 {
             if on.iter().all(|p| p.net == Some(net)) {
                 0.0
             } else {
-                r.clr_for(v, l, net)
+                r.clr_for(v, l, net) + GRAZE
             }
         }
         Kind::Site => {
@@ -839,24 +849,16 @@ fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
     d1 * d2 <= eps * sc * sc && d3 * d4 <= eps * sa * sa
 }
 
-/// Net of the vertex itself (pad, via): its traces at the vertex are part of the obstacle.
-fn vnet_of(r: &Router, v: usize, l: usize) -> Option<usize> {
-    r.vnet(v, l)
-}
-
 /// Radius of the circle of vertex v for a trace of net `net`: vertex core, then traces between (nets
-/// from the vertex outward; adjacent same-net ones share copper; own-net and vertex-net traces are
-/// not counted) with clearances, plus half width; `eps` per trace (the band EPS, or 0 for the exact need).
+/// from the vertex outward, without those that run into its copper; adjacent same-net ones share copper; the
+/// outermost of our own net is not counted) with clearances, plus half width; `eps` per trace (the band EPS, or 0 for the exact need).
 /// Full stack (Gao et al.: rank on ray from vertex).
 pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>, eps: f64) -> f64 {
-    let vnet = vnet_of(r, v, l);
     let core0 = vertex_core(r, v, l, net);
     let wi = r.w_at(net, v);
     // own net in the stack takes space only if there is a foreign one beyond it (farther from vertex):
     // our own other pass, wrapped by a foreign trace
-    // the vertex's own net next to its copper leaves it and takes no space; beyond a foreign trace
-    // (it comes back around one wrapping the vertex) it does
-    let mut list: Vec<usize> = between.skip_while(|&n| Some(n) == vnet).collect();
+    let mut list: Vec<usize> = between.collect();
     while list.last() == Some(&net) {
         list.pop();
     }
@@ -867,10 +869,12 @@ pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: 
             continue;
         }
         let w = r.w_at(n, v);
-        // inner edge of each trace's band; the band of the one inside is EPS wide
+        // inner edge of each trace's band; the band of the one inside is EPS wide. Each keeps off the vertex's
+        // copper too (the vertex's own net, inside, need not)
+        let bare = vertex_core(r, v, l, n) + w / 2.0;
         pos = match prev {
-            None => vertex_core(r, v, l, n) + w / 2.0,
-            Some((pn, pw)) => pos + eps + pw / 2.0 + r.cw(l, pn, n) + w / 2.0,
+            None => bare,
+            Some((pn, pw)) => bare.max(pos + eps + pw / 2.0 + r.cw(l, pn, n) + w / 2.0),
         };
         prev = Some((n, w));
     }
@@ -1278,11 +1282,11 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     }
                 }
             }
-            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false };
-            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false };
+            let start = Nd { c: p0, s: 0.0, id: usize::MAX - 1, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false, bare: false };
+            let end = Nd { c: p1, s: 0.0, id: usize::MAX, v: usize::MAX, tight: false, n: 0.0, need: [0.0; 2], neck: false, bare: false };
             let node = |k: usize, sd: usize| -> Nd {
                 let s = rad[k][sd];
-                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false }
+                Nd { c: m.xy[sides[k][sd].0], s: if sd == 0 { s } else { -s }, id: bid[k][sd], v: sides[k][sd].0, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false, bare: false }
             };
             // a portal empty on both sides is dropped
             let mut np: Vec<(Nd, Nd)> = vec![(start, start)];
@@ -1338,7 +1342,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                     let c = m.xy[*w];
                     // a circle over an end of the run: there the end pad holds the trace, not this vertex
                     let rr = HAIR * (1 + st.len()) as f64;
-                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr, need: [rr; 2], neck: false })
+                    (rr < dist(c, p0) && rr < dist(c, p1)).then_some(Nd { c, s: if *side == 0 { rr } else { -rr }, id: (1usize << 45) + w, v: *w, tight: false, n: rr, need: [rr; 2], neck: false, bare: false })
                 })
                 .collect();
             // pulling taut: funnel corners, then insert every circle the path still enters (portal circles the
@@ -1523,7 +1527,7 @@ mod tests {
     use super::*;
 
     fn nd(c: Pt, s: f64, id: usize) -> Nd {
-        Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false }
+        Nd { c, s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false, bare: false }
     }
 
     /// Distance from c to the line through a and b.
@@ -1570,7 +1574,7 @@ mod tests {
     fn aslant_through_a_gap_the_far_circle_goes_first() {
         // between a circle on the right of the path and a larger one on its left, 11 um apart, the path runs aslant
         // and touches the left one first, though it lies later along the band
-        let nd = |x: f64, y: f64, s: f64, id: usize| Nd { c: [x, y], s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false };
+        let nd = |x: f64, y: f64, s: f64, id: usize| Nd { c: [x, y], s, id, v: id, tight: false, n: s.abs(), need: [s.abs(); 2], neck: false, bare: false };
         let nodes = [nd(143.640, 93.564, 0.0, 100), nd(143.350, 93.213, -0.221, 1), nd(142.550, 92.550, -0.594, 2), nd(144.350, 91.850, 1.326, 3), nd(143.000, 91.000, 0.594, 4), nd(142.000, 88.000, 0.0, 101)];
         let (pts, _, kept, _) = disk_path_pin(&nodes, &[]);
         assert_eq!(kept.iter().map(|x| x.id).filter(|&i| i == 2 || i == 3).collect::<Vec<_>>(), [3, 2]);
@@ -1630,6 +1634,18 @@ mod tests {
         (a.need, b.need) = ([0.3; 2], [0.3; 2]);
         let (ra, rb) = opposite_fit(a, b).unwrap();
         assert!(ra >= 0.3 && rb >= 0.3 && ra + rb < 0.6015, "{ra} {rb}");
+    }
+
+    #[test]
+    fn a_bare_circle_keeps_its_need_beside_one_with_wires_between() {
+        // a pad's corner beside the wire and a pad two pins on, the wires between counted wider than they are there:
+        // the corner's copper stands where it stands
+        let a = Nd { bare: true, ..nd([0.0, 0.0], 0.275, 1) };
+        let b = nd([1.8, 0.0], -1.555, 2);
+        let (ra, rb) = opposite_fit(a, b).unwrap();
+        assert!(ra == 0.275 && ra + rb < 1.8, "{ra} {rb}");
+        let (rb, ra) = opposite_fit(b, a).unwrap();
+        assert!(ra == 0.275 && ra + rb < 1.8, "{ra} {rb}");
     }
 
     #[test]

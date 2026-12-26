@@ -273,7 +273,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         // how far the true outline (on all layers) sticks out past each edge of the simplified ring: the
         // sagitta of a rounding arc over its chord. Added to the pad clearance, so a track tangent to the
         // vertex circles keeps at least the clearance from the arc
-        let esag = edge_sags(&ring, p.shapes.values().flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied()));
+        let esag = grazed(edge_sags(&ring, p.shapes.values().flat_map(|polys| polys.iter()).flat_map(|poly| poly[0].iter().copied())));
         let sag = esag.iter().copied().fold(crate::geometry::GRAZE, f64::max);
         let mut mask = 0;
         for l in p.shapes.keys() {
@@ -304,7 +304,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     for (k, mask, parts) in &keep {
         for part in parts {
             let ring = simplify_ring(part, SIMPLIFY);
-            let esag = edge_sags(&ring, part.iter().copied());
+            let esag = grazed(edge_sags(&ring, part.iter().copied()));
             let sag = esag.iter().copied().fold(0.0, f64::max);
             pads.push(Pad {
                 id: pads.len(),
@@ -846,8 +846,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 }
 
 /// How far the points `pts` of a true outline stick out past each edge of `ring` (edge k: ring[k] to
-/// ring[k + 1]; a point counts for its nearest edge), plus GRAZE: a path may pass that far inside a zone
-/// it drops as only touched (`geometry::GRAZE`). The exported outline holds the copper (its arcs by
+/// ring[k + 1]; a point counts for its nearest edge). The exported outline holds the copper (its arcs by
 /// chords outside them).
 fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
     let n = ring.len();
@@ -859,7 +858,12 @@ fn edge_sags(ring: &[Pt], pts: impl Iterator<Item = Pt>) -> Vec<f64> {
         let (k, d) = (0..n).map(|k| (k, seg_dist(q, ring[k], ring[(k + 1) % n]))).min_by(|x, y| x.1.total_cmp(&y.1)).unwrap();
         es[k] = es[k].max(d);
     }
-    es.iter().map(|&s| s + crate::geometry::GRAZE).collect()
+    es
+}
+
+/// The sags of a pad's edges (`edge_sags`) with the graze (`geometry::GRAZE`) on them.
+fn grazed(es: Vec<f64>) -> Vec<f64> {
+    es.into_iter().map(|s| s + crate::geometry::GRAZE).collect()
 }
 
 /// A simplified ring moved out to hold its true outline `pts`: each side shifted out by as far as the outline

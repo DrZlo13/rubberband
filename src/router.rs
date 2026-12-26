@@ -150,13 +150,16 @@ pub fn chords_cross(p1: f64, p2: f64, q1: f64, q2: f64) -> bool {
     between(q1, p1, p2) != between(q2, p1, p2)
 }
 
-/// Critical cut (Leiserson–Maley): a straight segment between two vertices of a layer that touches no
-/// pads or other vertices. Everything traces must pass through it has to fit into its length minus
+/// Critical cut (Leiserson–Maley): a straight segment from a vertex of a layer to another, or to the point nearest
+/// to it on a side of a pad or of the board edge, that touches no pads or other vertices. Everything traces must pass through it has to fit into its length minus
 /// the end cores. Mesh edges are cuts too and are checked by `overflow`; here are the rest.
 pub struct Cut {
     pub l: u8,
     pub u: u32,
+    /// the vertex at its end; of a side, the nearer of its two
     pub v: u32,
+    /// where it ends
+    pub q: Pt,
     pub len: f64,
     /// corridor: (triangle, entry, exit) — segment coordinates on the triangle boundary
     pub steps: Vec<(u32, f64, f64)>,
@@ -226,10 +229,21 @@ fn cr2(o: Pt, p: Pt, q: Pt) -> f64 {
     (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
 }
 
-/// Corridor of the straight segment u→v through triangles, no longer than kmax. None: the segment touches
-/// a vertex, a pad (`blocked`) or leaves the board.
-fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -> bool, thru: &dyn Fn(usize) -> bool) -> Option<Vec<(u32, f64, f64)>> {
-    let (pu, pv) = (m.xy[u], m.xy[v]);
+/// Where a cut ends: at a vertex, or at a point of a mesh edge.
+#[derive(Clone, Copy)]
+enum CutEnd {
+    V(usize),
+    E(usize, Pt),
+}
+
+/// Corridor of the straight segment from u to its end through triangles, no longer than kmax. None: the segment
+/// touches a vertex on the way, a pad (`blocked`) or leaves the board.
+fn walk_cut(m: &Mesh, u: usize, end: CutEnd, kmax: usize, blocked: &dyn Fn(usize) -> bool, thru: &dyn Fn(usize) -> bool) -> Option<Vec<(u32, f64, f64)>> {
+    let (v, side, pv) = match end {
+        CutEnd::V(v) => (v, usize::MAX, m.xy[v]),
+        CutEnd::E(e, q) => (usize::MAX, e, q),
+    };
+    let pu = m.xy[u];
     let len = dist(pu, pv);
     let eps = 1e-6 * len;
     // side of a vertex relative to line u→v (signed distance); the cut passes straight through a via site
@@ -264,6 +278,9 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
             }
             let f = bpar(a, b);
             steps.push((t as u32, i as f64, ((i + 1) % 3) as f64 + f));
+            if m.tri_edges[t][(i + 1) % 3] == side {
+                return Some(steps);
+            }
             cur = Some((t, m.tri_edges[t][(i + 1) % 3], f));
             break;
         }
@@ -297,6 +314,9 @@ fn walk_cut(m: &Mesh, u: usize, v: usize, kmax: usize, blocked: &dyn Fn(usize) -
         t = t2;
         e = m.tri_edges[t2][k];
         f = fk;
+        if e == side {
+            return Some(steps);
+        }
     }
 }
 
@@ -1123,6 +1143,26 @@ impl Router {
             }
         }
         let grid = &grid;
+        // the sides of the copper and the board edge (copper or no board on one side of the mesh edge alone), by
+        // layer and every cell a vertex no farther than CUT_R from them can be in
+        let side_grid: Vec<HashMap<(i64, i64), Vec<usize>>> = (0..nl)
+            .map(|l| {
+                let mut g: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
+                let shut = |t: Option<usize>| t.is_none_or(|t| this.in_copper_tri(t, l));
+                for (e, ts) in m.edge_tris.iter().enumerate().filter(|(_, ts)| shut(ts[0]) != shut(ts[1])) {
+                    let [a, b] = m.edges[e].map(|v| m.xy[v]);
+                    debug_assert!(ts.iter().any(|t| t.is_some()));
+                    let c = |x: f64| (x / rcut).floor() as i64;
+                    for x in c(a[0].min(b[0]) - rcut)..=c(a[0].max(b[0]) + rcut) {
+                        for y in c(a[1].min(b[1]) - rcut)..=c(a[1].max(b[1]) + rcut) {
+                            g.entry((x, y)).or_default().push(e);
+                        }
+                    }
+                }
+                g
+            })
+            .collect();
+        let side_grid = &side_grid;
         let lists: Vec<Vec<Cut>> = (0..nl * nv)
             .into_par_iter()
             .map(|i| {
@@ -1161,14 +1201,37 @@ impl Router {
                     if never(v) || m.kind[u] == Kind::Site && m.kind[v] == Kind::Site && dist(pu, m.xy[v]) > site_pair {
                         continue;
                     }
-                    let Some(steps) = walk_cut(&m, u, v, 10_000, &blocked, &thru) else { continue };
+                    let Some(steps) = walk_cut(&m, u, CutEnd::V(v), 10_000, &blocked, &thru) else { continue };
                     let len = dist(pu, m.xy[v]);
                     let covered = steps.iter().flat_map(|s| m.tris[s.0 as usize]).any(|w| {
                         w != u && w != v && dist(pu, m.xy[w]) + dist(m.xy[w], m.xy[v]) - 2.0 * this.core_min(w, l) + this.clr.max_ww <= len + 1e-9
                     });
                     if !covered {
                         let empty_safe = len - this.core_max(u, l) - this.core_max(v, l) > maxw;
-                        out.push(Cut { l: l as u8, u: u as u32, v: v as u32, len, steps, empty_safe });
+                        out.push(Cut { l: l as u8, u: u as u32, v: v as u32, q: m.xy[v], len, steps, empty_safe });
+                    }
+                }
+                // the sides nearer than both their ends: u can lie in the triangle over the side too
+                let own = |w: usize| m.kind[u] == m.kind[w] && match m.kind[u] {
+                    Kind::Pad => m.group_on(u, l) == m.group_on(w, l),
+                    Kind::Outline => m.edge_ring[u] == m.edge_ring[w],
+                    _ => false,
+                };
+                for &e in side_grid[l].get(&k).into_iter().flatten() {
+                    let [a, b] = m.edges[e];
+                    let q = crate::theory::closest_on_seg(pu, m.xy[a], m.xy[b]);
+                    let len = dist(pu, q);
+                    let v = if dist(q, m.xy[a]) <= dist(q, m.xy[b]) { a } else { b };
+                    if len > rcut || dist(pu, m.xy[v]) - len < 1e-6 || own(v) {
+                        continue;
+                    }
+                    let Some(steps) = walk_cut(&m, u, CutEnd::E(e, q), 10_000, &blocked, &thru) else { continue };
+                    let covered = steps.iter().flat_map(|s| m.tris[s.0 as usize]).any(|w| {
+                        w != u && w != a && w != b && dist(pu, m.xy[w]) + dist(m.xy[w], q) - 2.0 * this.core_min(w, l) + this.clr.max_ww <= len + 1e-9
+                    });
+                    if !covered {
+                        let empty_safe = len - this.core_max(u, l) - this.core_max(v, l) > maxw;
+                        out.push(Cut { l: l as u8, u: u as u32, v: v as u32, q, len, steps, empty_safe });
                     }
                 }
                 out
@@ -1221,7 +1284,7 @@ impl Router {
     fn refresh_cut(&mut self, ci: usize) {
         let cs = self.cutset.clone();
         let c = &cs.cuts[ci];
-        let (nets, need, free, room) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.len, &c.steps);
+        let (nets, need, free, room) = self.cut_content(c.l as usize, c.u as usize, c.v as usize, c.q, c.len, &c.steps);
         if self.cut_nets[ci].is_empty() && !nets.is_empty() {
             self.stale(ci);
         }
@@ -1232,8 +1295,8 @@ impl Router {
     }
 
     /// Cut contents: nets in order from u, required room, free room, the first and the last net taking room.
-    fn cut_content(&self, l: usize, u: usize, v: usize, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64, Option<[u32; 2]>) {
-        let (pu, pv) = (self.m.xy[u], self.m.xy[v]);
+    fn cut_content(&self, l: usize, u: usize, v: usize, pv: Pt, len: f64, steps: &[(u32, f64, f64)]) -> (Vec<u32>, f64, f64, Option<[u32; 2]>) {
+        let pu = self.m.xy[u];
         let d2 = len * len;
         let (nu, nv) = (self.vnet(u, l), self.vnet(v, l));
         let mut xs: Vec<(f64, (u32, bool, bool))> = Vec::new();
@@ -1525,11 +1588,11 @@ impl Router {
                 if dist(lerp(a, b, t), p) > r {
                     continue;
                 }
-                let Some(steps) = walk_cut(m, u, v, 10_000, &blocked, &|w| m.kind[w] == Kind::Site) else { continue };
+                let Some(steps) = walk_cut(m, u, CutEnd::V(v), 10_000, &blocked, &|w| m.kind[w] == Kind::Site) else { continue };
                 if steps.len() < 2 {
                     continue; // mesh edge
                 }
-                let (nets, need, free, _) = self.cut_content(l, u, v, len, &steps);
+                let (nets, need, free, _) = self.cut_content(l, u, v, self.m.xy[v], len, &steps);
                 if nets.is_empty() {
                     continue;
                 }
@@ -1586,7 +1649,7 @@ impl Router {
                 let full = ns.iter().map(|&n| self.width[n as usize]).sum::<f64>() + self.spacing(l, ns.iter().map(|&n| n as usize)) + self.p.cap_margin + ns.len() as f64 * EPS;
                 let names: Vec<String> = ns.iter().map(|&n| format!("{}:{:.2}/{:.2}/{:.2}", m.net_names[n as usize], self.width[n as usize], self.w_at(n as usize, lo), self.w_at(n as usize, hi))).collect();
                 let k = &self.cutset.cuts[ci];
-                let (fn_, fneed, ffree, _) = self.cut_content(l, lo, hi, k.len, &k.steps);
+                let (fn_, fneed, ffree, _) = self.cut_content(l, lo, hi, k.q, k.len, &k.steps);
                 format!("cut over {:.3} need {:.3} full {:.3} free {:.3} n {} fresh n {} need {:.3} free {:.3} {:?}", self.cut_over(ci), self.cut_need[ci], full, self.cut_free[ci], ns.len(), fn_.len(), fneed, ffree, names)
             }
             None => format!("nocut len {:.3}", dist(m.xy[u], m.xy[v])),
@@ -1624,26 +1687,27 @@ impl Router {
             let over = 'over: {
                 // margin larger than the trace width plus clearance — will not overflow
                 if nets.is_empty() {
-                    if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] {
+                    if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] + EPS {
                         break 'over 0.0;
                     }
-                } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + self.cw_max(l, net, nets) {
+                } else if self.cut_free[ci] - self.cut_need[ci] > self.width[net] + EPS + self.cw_max(l, net, nets) {
                     break 'over 0.0;
                 }
                 if nets.contains(&(net as u32)) {
                     self.cut_over(ci)
                 } else if nets.is_empty() {
-                    // a single trace must fit too, unless it lies next to its own copper at an end (no room)
+                    // a single trace must fit too, with its band as `cut_over` counts it, unless it lies next to its own
+                    // copper at an end (no room)
                     for (k, &x) in [c.u, c.v].iter().enumerate() {
                         if self.vnet(x as usize, l) == Some(net) {
                             own[k] = Some(x as usize);
                         }
                     }
                     let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
-                    (w - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
+                    (w + EPS - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
                 } else {
                     let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
-                    (self.cut_need[ci] + w + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
+                    (self.cut_need[ci] + w + EPS + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
                 }
             };
             let pen = if over > 0.0 { self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5) } else { 0.0 };
@@ -2078,12 +2142,12 @@ impl Router {
             // a net crossing it not: its chords and the nets taking room stay (none of them runs into the via's
             // copper), only the via narrows the room at its end
             let (need, free) = if self.cut_nets[ci].contains(&(net as u32)) {
-                let (_, need, free, _) = self.cut_content(cl, cu, cv, c.len, &c.steps);
+                let (_, need, free, _) = self.cut_content(cl, cu, cv, c.q, c.len, &c.steps);
                 (need, free)
             } else {
                 let kept = self.cut_room[ci].map(|ends| (self.cut_need[ci], self.room_free(cl, cu, cv, c.len, ends)));
                 if rb_check() {
-                    let (_, need, free, room) = self.cut_content(cl, cu, cv, c.len, &c.steps);
+                    let (_, need, free, room) = self.cut_content(cl, cu, cv, c.q, c.len, &c.steps);
                     let now = room.map(|_| (need, free));
                     if kept.map(|(a, b)| [a.to_bits(), b.to_bits()]) != now.map(|(a, b)| [a.to_bits(), b.to_bits()]) {
                         eprintln!("check: stale room of cut {ci} with a via of net {net} at v{v}: kept (need, free) {kept:?}, now {now:?}");
@@ -4451,7 +4515,7 @@ mod tests {
         let corner = |p: Pt| (0..m.xy.len()).find(|&v| dist(m.xy[v], p) < 1e-9).unwrap();
         let (u, v) = (corner([0.0, 0.0]), corner([20.0, 10.0]));
         let free = |_: usize| false;
-        let steps = walk_cut(&m, u, v, 10_000, &free, &free).expect("corridor");
+        let steps = walk_cut(&m, u, CutEnd::V(v), 10_000, &free, &free).expect("corridor");
         // from a triangle at u to one at v, each next sharing an edge with the one before
         assert!(m.tris[steps[0].0 as usize].contains(&u));
         assert!(m.tris[steps[steps.len() - 1].0 as usize].contains(&v));
@@ -4469,9 +4533,31 @@ mod tests {
             }
         }
         // too long for the limit, or through a blocked triangle: no corridor
-        assert!(walk_cut(&m, u, v, 1, &free, &free).is_none());
+        assert!(walk_cut(&m, u, CutEnd::V(v), 1, &free, &free).is_none());
         let all = |_: usize| true;
-        assert!(walk_cut(&m, u, v, 10_000, &all, &free).is_none());
+        assert!(walk_cut(&m, u, CutEnd::V(v), 10_000, &all, &free).is_none());
+    }
+
+    #[test]
+    fn a_cut_ends_at_the_side_of_a_pad() {
+        // a corner of the upper pad stands 0.6 over the side of the lower one, farther from every vertex on it
+        let row = |n: usize| vec![serde_json::json!([0.2, {}]); n];
+        let pad = |k: usize, x0: f64, y0: f64, x1: f64, y1: f64| serde_json::json!({"ref": "P", "num": format!("{k}"), "net": "A",
+            "pos": [(x0 + x1) / 2.0, (y0 + y1) / 2.0], "layers": ["F.Cu"], "shapes": {"F.Cu": [[[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]]}, "drill": 0.0});
+        let b: Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.2, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"A": {"class": "Default"}}, "pads": [pad(0, 8.0, 3.0, 12.0, 4.0), pad(1, 9.5, 4.6, 10.5, 6.0)], "zones": [],
+            "clr": {"nets": ["A"], "layers": ["*"], "ww": {"*": {"TT": row(2), "TV": row(2), "VV": row(2)}},
+                "pw": {"*": {"T": row(2), "V": row(2)}}, "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let r = Router::new(m.clone(), &b, Params::default());
+        let c = r.cutset.cuts.iter().find(|c| dist(m.xy[c.u as usize], [9.5, 4.6]) < 1e-9 && dist(c.q, [9.5, 4.0]) < 1e-9).expect("cut");
+        assert!((c.len - 0.6).abs() < 1e-9 && m.xy[c.v as usize][1] == 4.0 && dist(m.xy[c.v as usize], c.q) > 0.01);
     }
 
     /// Three pads of a net, the last walled in: the net fails, its other connection is laid all the same.

@@ -644,6 +644,22 @@ fn two_wires_between_round_pins() {
     clean(&b, &r);
 }
 
+/// A wire through a gap between two square pads that has 3 um to spare: the graze of the pads' zones, which the
+/// construction gives up where it is short of room, is no part of the room the wire needs. The pads stand a little
+/// aside of each other: no edge of the mesh is as short as the gap.
+#[test]
+fn a_wire_that_just_fits_between_two_pads() {
+    let half = (TRACK + 2.0 * CLR + 0.003) / 2.0;
+    let mut pads = pads_ab(5.0, 5.0);
+    pads.retain(|p| p.1 == "A");
+    pads.push(p("W1", "W", [10.0, 8.0], rect(9.6, 5.0 + half, 10.4, 10.0 - EDGE - 0.05)));
+    pads.push(p("W2", "X", [10.1, 2.0], rect(9.7, EDGE + 0.05, 10.5, 5.0 - half)));
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], pads, json!([]));
+    let r = route(&b);
+    assert_eq!(r.failed, 0);
+    clean(&b, &r);
+}
+
 fn pads_ab(ya: f64, yb: f64) -> Vec<P> {
     vec![
         p("A1", "A", [2.0, ya], rect(1.5, ya - 0.5, 2.5, ya + 0.5)),
