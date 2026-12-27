@@ -1805,6 +1805,11 @@ impl Router {
         w
     }
 
+    /// Net width at point p: in neck-down zones of the net, the smallest.
+    pub(crate) fn w_in(&self, n: usize, p: Pt) -> f64 {
+        self.net_zones[n].iter().map(|&z| &self.neck_zones[z as usize]).filter(|z| z.1 < self.width[n] && crate::geom::in_ring(p, &z.0)).fold(self.width[n], |w, z| w.min(z.1))
+    }
+
     fn ie(&self, l: usize, e: usize) -> usize {
         l * self.m.edges.len() + e
     }

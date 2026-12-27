@@ -849,26 +849,24 @@ fn touches(p: Pt, q: Pt, a: Pt, b: Pt) -> bool {
     d1 * d2 <= eps * sc * sc && d3 * d4 <= eps * sa * sa
 }
 
-/// Radius of the circle of vertex v for a trace of net `net`: vertex core, then traces between (nets
-/// from the vertex outward, without those that run into its copper; adjacent same-net ones share copper; the
+/// Radius of the circle of vertex v for a trace of net `net`, `wi` wide: vertex core, then traces between (nets
+/// and widths from the vertex outward, without those that run into its copper; adjacent same-net ones share copper; the
 /// outermost of our own net is not counted) with clearances, plus half width; `eps` per trace (the band EPS, or 0 for the exact need).
 /// Full stack (Gao et al.: rank on ray from vertex).
-pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, between: impl Iterator<Item = usize>, eps: f64) -> f64 {
+pub(crate) fn stack_radius(r: &Router, v: usize, l: usize, net: usize, wi: f64, between: impl Iterator<Item = (usize, f64)>, eps: f64) -> f64 {
     let core0 = vertex_core(r, v, l, net);
-    let wi = r.w_at(net, v);
     // own net in the stack takes space only if there is a foreign one beyond it (farther from vertex):
     // our own other pass, wrapped by a foreign trace
-    let mut list: Vec<usize> = between.collect();
-    while list.last() == Some(&net) {
+    let mut list: Vec<(usize, f64)> = between.collect();
+    while list.last().is_some_and(|x| x.0 == net) {
         list.pop();
     }
     let mut pos = 0.0;
     let mut prev: Option<(usize, f64)> = None;
-    for n in list {
+    for (n, w) in list {
         if prev.is_some_and(|p| p.0 == n) {
             continue;
         }
-        let w = r.w_at(n, v);
         // inner edge of each trace's band; the band of the one inside is EPS wide. Each keeps off the vertex's
         // copper too (the vertex's own net, inside, need not)
         let bare = vertex_core(r, v, l, n) + w / 2.0;

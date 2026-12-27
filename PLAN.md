@@ -338,6 +338,19 @@ Core and its integration:
   3189 (tinytapeout by default 137 -> 248: 285 -> 1146 s on the Mac, two runs at once); the usual boards as they
   were. The test rips up as many nets after the search as it did (7 -> 6 there; on the usual boards
   36 -> 36, all of them astable, which has no room).
+- One width of a wire where it passes a feature, whoever looks (`nearest_pass`, `Router::w_in`): the construction
+  took all wires of a half-cut as wide as at the feature it starts from, so by a row of pins a wire was narrow for
+  itself, by its own pin, and wide for the next one, or the other way round (14 and 8 um short on corne and
+  tinytapeout). Now a wire is as narrow as the zones round the feature and those where it passes it nearest make
+  it, the same for itself and for its neighbours. Second, corners of a pin beyond the band's end, inside the wire's
+  own pad, have one place along the band and came in any order: they go by how far on they are (`Along::beyond`).
+  Third, a zone cut short by the wire's end gives up the graze whole, as the neighbour counts on the need alone.
+  The 348 routings built again: places 3 -> 2, both 2 um on tinytapeout, one of them new: the graze round a pin
+  further on shifts a wire in the mouth of its own pin, and the neighbour does not see it (open). Full spreads:
+  five slow boards, 30 runs: places 3 -> 0, failed nets 0 -> 0, vias 1242 -> 1245 a set, iterations 3189 -> 3051;
+  the usual boards as they were (only astable fails).
+  Tried and dropped: the width at each half-cut's own crossing point (neighbours saw one wire at different
+  widths: six new places of 1-3 um on lily58, one of 25 um on corne).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
