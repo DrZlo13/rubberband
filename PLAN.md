@@ -359,12 +359,22 @@ Core and its integration:
   at once, as many iterations: lily58 178 -> 167 s, corne 243 -> 189 s, discretesim 257 -> 155 s. Full spreads
   (ties between equal paths fall otherwise): failed nets as they were (0; 12, all astable), five slow boards: places
   0 -> 0, starved 2 -> 5, vias 1245 -> 1230 a set, iterations 3051 -> 2843; the usual ones: places 0 -> 2, both on
-  s9 with `--growth 1.17`, 62 and 42 um short, built so by the construction before too from that routing (open:
-  the repair cleared both and lost a net, so they were kept).
+  s9 with `--growth 1.17`, 62 and 42 um short, built so by the construction before too from that routing (gone, see
+  below).
   Seen on the way, open: a wire alone between two vias of another net, short of room, is ripped up by itself round
   after round (`usb_d-` between vias of `usb_d+`, 12 rounds), the vias' net in no conflict. Having it yield too
   did not pay by itself: 1277 iterations for 1091 on tinytapeout in six settings, 3 places in one. And
   `tidy_vias` took 55 s of 189 in one run there, testing the cuts of the whole board after each net.
+- A wire by its own end, the last two places (s9 above). (1) Two pins whose wires leave crosswise: one wire comes back
+  past its own pin with the other's wire between, and its own end was no feature to it; now it is, for all passages
+  but the one that leaves it. (2) A zone round a pad was cut down to the distance to the wire's start for its whole
+  length, also beyond a turn that holds the wire farther off; now it may be as wide as the last turn before the
+  stretch holds the wire anyway (`most`), and no wider. With it, the wires over a part of a zone: a wire round the
+  pad counts only on the side it turns there (`wraps`), and a shut half-cut takes the wires crossing it. The 348
+  routings built again: places 2 -> 0, nothing starved anew, copper changed on nine.
+  Tried and dropped, each good on s9 and bad in rows of pins: no cut to the start at all beyond the first part of the
+  zone (52 places on 36 routings, the turn there is the next pin's corner and holds the wire no farther); parts
+  with a shut half-cut left out (181 places on 348).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

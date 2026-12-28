@@ -779,6 +779,59 @@ fn a_rule_between_two_nets() {
     clean(&b, &r);
 }
 
+/// A small square pad, thinner than the wire: the wire's end sticks out of it.
+fn dot(r: &'static str, net: &'static str, c: Pt) -> P {
+    p(r, net, c, rect(c[0] - 0.05, c[1] - 0.05, c[0] + 0.05, c[1] + 0.05))
+}
+
+/// Two pins side by side whose wires leave the wrong way round: b's passes over a's pin, a's goes round b's pin and
+/// comes back past its own over b's wire. It keeps off its own end there with b's wire between, as off anybody's
+/// (62 and 42 um short on a board of the regression: a wire's own end was no feature to it).
+#[test]
+fn a_wire_back_past_its_own_end() {
+    let b = board(
+        vec![vec![rect(0.0, 0.0, 9.0, 6.0)]],
+        &["F.Cu"],
+        vec![
+            dot("A", "a", [3.0, 3.0]),
+            dot("B", "b", [2.2, 3.0]),
+            p("W", "w", [3.8, 4.5], rect(3.4, 2.95, 4.2, 6.0)),
+            p("A2", "a", [8.4, 1.5], rect(7.9, 1.4, 9.0, 1.6)),
+            p("B2", "b", [8.4, 3.0], rect(7.95, 2.95, 9.0, 3.05)),
+        ],
+        json!([]),
+    );
+    let r = route(&b);
+    clean(&b, &r);
+    assert!(length(&r, "a") > 7.0, "a goes round b: {}", length(&r, "a"));
+}
+
+/// A wire that leaves its pin under the next pin and turns up beyond it, that pin's wire between it and a small pad
+/// near its own start: beyond the pin the pad's zone holds it off by all it needs with the wire between, though so
+/// wide a zone would swallow the start, and by the start, where there is no wire between, only by the wire's own
+/// need (up to 43 um short on these boards, 62 on one of the regression: one zone for both, cut down to the start).
+#[test]
+fn a_zone_wider_than_the_way_to_the_start() {
+    for v in [[6.22, 4.65], [6.26, 4.6], [6.26, 4.65], [6.3, 4.6], [6.3, 4.65]] {
+        let b = board(
+            vec![vec![rect(0.0, 0.0, 12.0, 8.0)]],
+            &["F.Cu"],
+            vec![
+                dot("S", "s", [6.81, 5.098]),
+                dot("N", "n", [6.01, 5.098]),
+                dot("V", "v", v),
+                p("W", "w", [9.0, 4.5], rect(6.65, 4.3, 12.0, 4.7)),
+                dot("S2", "s", [5.6, 0.7]),
+                dot("N2", "n", [8.0, 1.0]),
+            ],
+            json!([]),
+        );
+        let r = route(&b);
+        clean(&b, &r);
+        assert!(length(&r, "s") > 5.2, "s goes under n: {}", length(&r, "s"));
+    }
+}
+
 /// A net of five pads: a tree, connected, clear of a foreign pad in its middle.
 #[test]
 fn a_net_of_five_pads() {
