@@ -372,6 +372,7 @@ Core and its integration:
   stretch holds the wire anyway (`most`), and no wider. With it, the wires over a part of a zone: a wire round the
   pad counts only on the side it turns there (`wraps`), and a shut half-cut takes the wires crossing it. The 348
   routings built again: places 2 -> 0, nothing starved anew, copper changed on nine.
+  Routed anew, all 348: places 2 -> 0, failed nets as they were (12, all astable).
   Tried and dropped, each good on s9 and bad in rows of pins: no cut to the start at all beyond the first part of the
   zone (52 places on 36 routings, the turn there is the next pin's corner and holds the wire no farther); parts
   with a shut half-cut left out (181 places on 348).
