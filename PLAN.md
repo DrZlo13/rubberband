@@ -351,6 +351,20 @@ Core and its integration:
   the usual boards as they were (only astable fails).
   Tried and dropped: the width at each half-cut's own crossing point (neighbours saw one wire at different
   widths: six new places of 1-3 um on lily58, one of 25 um on corne).
+- A net's connections found by one wave (`Wave`, `commit_on`): the search was begun anew for each pad, 271 times
+  for GND of tinytapeout, 2.36 million steps over 139 thousand states. Now a wire laid, only the labels whose step
+  it made dearer are dropped, with what came from them, and the wave goes over the places it changed again; the
+  costs are those of a search from the start (`RB_CHECK=1` searches both ways; the test compares every state). The
+  bounds in the queue are worked out again only when their turn comes. GND routed in 1.6 s, not 7.5. One Mac, three
+  at once, as many iterations: lily58 178 -> 167 s, corne 243 -> 189 s, discretesim 257 -> 155 s. Full spreads
+  (ties between equal paths fall otherwise): failed nets as they were (0; 12, all astable), five slow boards: places
+  0 -> 0, starved 2 -> 5, vias 1245 -> 1230 a set, iterations 3051 -> 2843; the usual ones: places 0 -> 2, both on
+  s9 with `--growth 1.17`, 62 and 42 um short, built so by the construction before too from that routing (open:
+  the repair cleared both and lost a net, so they were kept).
+  Seen on the way, open: a wire alone between two vias of another net, short of room, is ripped up by itself round
+  after round (`usb_d-` between vias of `usb_d+`, 12 rounds), the vias' net in no conflict. Having it yield too
+  did not pay by itself: 1277 iterations for 1091 on tinytapeout in six settings, 3 places in one. And
+  `tidy_vias` took 55 s of 189 in one run there, testing the cuts of the whole board after each net.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

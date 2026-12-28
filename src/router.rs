@@ -23,7 +23,12 @@
 //! taken and prints `check: stale …` where the two differ; one run of a board with it after such a change.
 //!
 //! - `Bufs::tris`, `Bufs::sites` (one search): a triangle's `tri_cuts` and a site's via price for the net
-//!   searched. The state does not change during a search; the next search starts empty.
+//!   searched. The state changes only by the wires the net lays between its connections; `commit_on` drops the
+//!   triangles and works out anew the sites these change, and the next net starts empty.
+//! - `Wave` (one net): the costs of the states the search of its connections has got to. A connection laid,
+//!   `commit_on` drops those that cost more now. A price that newly reads the net's own wires must have the
+//!   triangles or sites where it can change by one among those `commit_on` looks at; the check searches every
+//!   connection from the start too.
 //! - `Live` (per layer triangle, the router's, not copied): the cuts through it `tri_cuts` must read (it
 //!   may hold more, not less): both ends with copper, and content, or room for an empty one not sure, or
 //!   a history (`live_now`). Dropped (`stale`) for the triangles of a cut whose nets go from none to some,
@@ -211,7 +216,7 @@ struct TriCut {
 
 /// Scratch of a search: the gaps on an edge, the cuts of each triangle met (`Router::tri_cuts`, by
 /// `Router::it`) and the price of a via at each site met (none where the net may not have one), each found
-/// once: the state does not change while the search runs.
+/// once: the state changes only by the net's own wires, and `Router::commit_on` drops what they change.
 #[derive(Default)]
 struct Bufs {
     gaps: Vec<f64>,
@@ -429,6 +434,9 @@ impl PinNeck {
 /// A net's paths and the triangles of their chords (`Router::paths`, `Router::path_tris`).
 type Laid = (Vec<Vec<S>>, Vec<Vec<Option<u32>>>);
 
+/// A path found: its states, each with the triangle of the step on.
+type Way = Vec<(S, Option<usize>)>;
+
 /// The routing a cut test reads (`theory::check`): the paths and what they lay down, the vias.
 #[derive(Clone)]
 struct Routed {
@@ -621,11 +629,123 @@ impl Conflicts {
     }
 }
 
-/// A* lookup table: state → (best cost, where we came from).
-type Scratch = HashMap<S, (f64, Option<(S, Option<usize>)>)>;
+/// The least cost found to a state, the label it came from (`NO_LABEL`: a source) through which triangle, and the
+/// labels that came from it: the first, and its neighbours in its own parent's list.
+struct Label {
+    s: S,
+    g: f64,
+    from: u32,
+    t: Option<usize>,
+    kids: u32,
+    next: u32,
+    prev: u32,
+    live: bool,
+}
+
+const NO_LABEL: u32 = u32::MAX;
+
+/// The search of a net's connections, one wave for all of them: a connection found, its wire laid, the wave goes on
+/// from there, only what the wire changed worked out again (`Router::commit_on`). Begun anew for every pad, the search
+/// of a net of 270 pads went over the same ground 17 times.
+#[derive(Default)]
+struct Wave {
+    at: HashMap<S, u32>,
+    labels: Vec<Label>,
+    /// labels by the layer and the triangle of the step to them (maybe some that are no more)
+    through: HashMap<(usize, usize), Vec<u32>>,
+    heap: BinaryHeap<Item>,
+    /// items with no way to a target left by the bound from the targets back: of use to later targets
+    parked: Vec<Item>,
+    /// the heap has bounds of before, lower than now: each is worked out again when its turn comes
+    old: bool,
+    buf: Bufs,
+}
+
+impl Wave {
+    /// Empty again, its room kept (allocating it anew for every net is expensive, especially on Windows).
+    fn clear(&mut self) {
+        self.at.clear();
+        self.labels.clear();
+        self.through.clear();
+        self.heap.clear();
+        self.parked.clear();
+        self.old = false;
+        self.buf.tris.clear();
+        self.buf.sites.clear();
+    }
+
+    fn get(&self, s: &S) -> Option<(u32, f64)> {
+        self.at.get(s).map(|&k| (k, self.labels[k as usize].g))
+    }
+
+    fn unlink(&mut self, k: u32) {
+        let Label { from, next, prev, .. } = self.labels[k as usize];
+        if from == NO_LABEL {
+            return;
+        }
+        if prev == NO_LABEL {
+            self.labels[from as usize].kids = next;
+        } else {
+            self.labels[prev as usize].next = next;
+        }
+        if next != NO_LABEL {
+            self.labels[next as usize].prev = prev;
+        }
+    }
+
+    /// State `s` got to at cost `g` from label `from` through triangle `t`; what came from it stays.
+    fn put(&mut self, s: S, g: f64, from: u32, t: Option<usize>) {
+        let k = match self.at.get(&s) {
+            Some(&k) => {
+                self.unlink(k);
+                k
+            }
+            None => {
+                let k = self.labels.len() as u32;
+                self.labels.push(Label { s, g, from, t: None, kids: NO_LABEL, next: NO_LABEL, prev: NO_LABEL, live: true });
+                self.at.insert(s, k);
+                k
+            }
+        };
+        let next = if from == NO_LABEL { NO_LABEL } else { std::mem::replace(&mut self.labels[from as usize].kids, k) };
+        if next != NO_LABEL {
+            self.labels[next as usize].prev = k;
+        }
+        if let Some(t) = t.filter(|_| self.labels[k as usize].t != t) {
+            self.through.entry((s.layer(), t)).or_default().push(k);
+        }
+        let x = &mut self.labels[k as usize];
+        (x.g, x.from, x.t, x.next, x.prev) = (g, from, t, next, NO_LABEL);
+    }
+
+    fn source(&mut self, s: S) {
+        self.put(s, 0.0, NO_LABEL, None);
+        self.heap.push(Item { f: 0.0, g: 0.0, s });
+    }
+
+    /// Label `k` and all that came from it dropped; their states go to `out`.
+    fn cut_off(&mut self, k: u32, out: &mut Vec<S>) {
+        if !self.labels[k as usize].live {
+            return;
+        }
+        self.unlink(k);
+        let mut todo = vec![k];
+        while let Some(k) = todo.pop() {
+            let x = &mut self.labels[k as usize];
+            x.live = false;
+            self.at.remove(&x.s);
+            out.push(x.s);
+            let mut kid = x.kids;
+            while kid != NO_LABEL {
+                todo.push(kid);
+                kid = self.labels[kid as usize].next;
+            }
+        }
+    }
+}
 
 thread_local! {
-    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(HashMap::default());
+    static WAVE: std::cell::RefCell<Wave> = std::cell::RefCell::default();
 }
 
 #[derive(PartialEq)]
@@ -650,7 +770,7 @@ impl PartialOrd for Item {
 /// straight line to a target knows of no price on the way, and a target every way to which crosses other nets
 /// (a pin boxed in by its neighbours' wires) had the search go through all of the board cheaper than that
 /// crossing first. From the target back the crossing is met in a few steps. The two go in turns, as many steps
-/// each (`Router::route_search`): at worst about twice the steps of the search alone.
+/// each (`Router::route_on`): at worst about twice the steps of the search alone.
 struct Back {
     /// state → (least cost from it to a target, whether final)
     d: HashMap<S, (f64, bool)>,
@@ -1718,47 +1838,53 @@ impl Router {
             if e.bare || e.sites.iter().any(|&v| v != NO_SITE && self.vias[v as usize].is_none()) {
                 continue;
             }
-            let (ci, cin, cout) = (e.ci as usize, e.cin, e.cout);
-            let nets = &self.cut_nets[ci];
-            let c = &cs.cuts[ci];
-            // history (PathFinder): a cut that has been in conflict is expensive by itself — otherwise a net
-            // crossing a cut twice does not see its own overflow (its first pass is not recorded yet)
-            let hist = if self.hist_c[ci] > 0.0 { self.hist_c[ci] * HIST_UNIT } else { 0.0 };
-            let mut own = [None; 2];
-            let over = 'over: {
-                // margin larger than the trace width plus clearance — will not overflow
-                if nets.is_empty() {
-                    if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] + EPS {
-                        break 'over 0.0;
-                    }
-                } else if self.cut_free[ci] - self.cut_need[ci] > self.cut_room[ci].map_or(0.0, |x| x.spare) + self.width[net] + EPS + self.cw_max(l, net, nets) {
-                    break 'over 0.0;
-                }
-                if nets.contains(&(net as u32)) {
-                    self.cut_over(ci)
-                } else if nets.is_empty() {
-                    // a single trace must fit too, with its band as `cut_over` counts it, unless it lies next to its own
-                    // copper at an end (no room)
-                    for (k, &x) in [c.u, c.v].iter().enumerate() {
-                        if self.vnet(x as usize, l) == Some(net) {
-                            own[k] = Some(x as usize);
-                        }
-                    }
-                    let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
-                    (w + EPS - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
-                } else {
-                    // at the dearest place among them
-                    let (wu, wv) = (self.w_at(net, c.u as usize), self.w_at(net, c.v as usize));
-                    let w = self.cut_room[ci].map_or(wu.min(wv), |x| (x.spare + wu.min(wv)).max(wu.max(wv)));
-                    (self.cut_need[ci] + w + EPS + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
-                }
-            };
-            let pen = if over > 0.0 { self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5) } else { 0.0 };
-            if hist > 0.0 || pen > 0.0 {
-                out.push(TriCut { cin, cout, hist, pen, own });
+            if let Some((hist, pen, own)) = self.cut_price(e.ci as usize, net) {
+                out.push(TriCut { cin: e.cin, cout: e.cout, hist, pen, own });
             }
         }
         out
+    }
+
+    /// What cut `ci`, copper at both its ends, costs a chord of net `net` across it: `TriCut`'s history, penalty and
+    /// own ends; none if nothing.
+    fn cut_price(&self, ci: usize, net: usize) -> Option<(f64, f64, [Option<usize>; 2])> {
+        let nets = &self.cut_nets[ci];
+        let c = &self.cutset.cuts[ci];
+        let l = c.l as usize;
+        // history (PathFinder): a cut that has been in conflict is expensive by itself — otherwise a net
+        // crossing a cut twice does not see its own overflow (its first pass is not recorded yet)
+        let hist = if self.hist_c[ci] > 0.0 { self.hist_c[ci] * HIST_UNIT } else { 0.0 };
+        let mut own = [None; 2];
+        let over = 'over: {
+            // margin larger than the trace width plus clearance — will not overflow
+            if nets.is_empty() {
+                if c.empty_safe || c.len - self.vclr(c.u as usize, l) - self.vclr(c.v as usize, l) > self.width[net] + EPS {
+                    break 'over 0.0;
+                }
+            } else if self.cut_free[ci] - self.cut_need[ci] > self.cut_room[ci].map_or(0.0, |x| x.spare) + self.width[net] + EPS + self.cw_max(l, net, nets) {
+                break 'over 0.0;
+            }
+            if nets.contains(&(net as u32)) {
+                self.cut_over(ci)
+            } else if nets.is_empty() {
+                // a single trace must fit too, with its band as `cut_over` counts it, unless it lies next to its own
+                // copper at an end (no room)
+                for (k, &x) in [c.u, c.v].iter().enumerate() {
+                    if self.vnet(x as usize, l) == Some(net) {
+                        own[k] = Some(x as usize);
+                    }
+                }
+                let w = self.w_at(net, c.u as usize).min(self.w_at(net, c.v as usize));
+                (w + EPS - (c.len - self.vclr_for(c.u as usize, l, net) - self.vclr_for(c.v as usize, l, net))).max(0.0)
+            } else {
+                // at the dearest place among them
+                let (wu, wv) = (self.w_at(net, c.u as usize), self.w_at(net, c.v as usize));
+                let w = self.cut_room[ci].map_or(wu.min(wv), |x| (x.spare + wu.min(wv)).max(wu.max(wv)));
+                (self.cut_need[ci] + w + EPS + self.cw_max(l, net, nets) - self.cut_free[ci]).max(0.0)
+            }
+        };
+        let pen = if over > 0.0 { self.p_over * (1.0 + self.hist_c[ci]) * (1.0 + over / 0.5) } else { 0.0 };
+        (hist > 0.0 || pen > 0.0).then_some((hist, pen, own))
     }
 
     /// Penalty of chord (c1, c2) in triangle t for the cuts it overflows (`tri_cuts` of t and its net).
@@ -2456,17 +2582,15 @@ impl Router {
         back.cells = grid;
     }
 
-    fn route_connection(&mut self, net: usize, sources: &[S], targets: &[S]) -> Option<Vec<(S, Option<usize>)>> {
-        // best cost and where we came from — one table per thread, reused across searches
-        // (allocating it anew is expensive, especially on Windows)
-        let mut g = SCRATCH.with(|c| std::mem::take(&mut *c.borrow_mut()));
-        g.clear();
-        let res = self.route_search(net, sources, targets, &mut g);
-        SCRATCH.with(|c| *c.borrow_mut() = g);
-        res
+    /// The cheapest path from `sources` to any of `targets`.
+    fn route_connection(&mut self, net: usize, sources: &[S], targets: &[S]) -> Option<Way> {
+        let mut w = Wave::default();
+        sources.iter().for_each(|&s| w.source(s));
+        self.route_on(net, targets, &mut w).map(|x| x.0)
     }
 
-    fn route_search(&mut self, net: usize, sources: &[S], targets: &[S], g: &mut Scratch) -> Option<Vec<(S, Option<usize>)>> {
+    /// The wave `w` of net `net` on to the nearest of `targets` (A*): the path there and its cost.
+    fn route_on(&mut self, net: usize, targets: &[S], w: &mut Wave) -> Option<(Way, f64)> {
         let tpts: Vec<Pt> = targets.iter().map(|s| self.pos(s)).collect();
         let hk = if self.pour[net] { self.p.pour_discount } else { 1.0 };
         let h = |back: &Option<Back>, s: &S, p: Pt| {
@@ -2474,34 +2598,42 @@ impl Router {
             back.as_ref().map_or(line, |b| line.max(b.bound(s, p, hk)))
         };
         let tset: HashSet<S> = targets.iter().copied().collect();
-        // a pair net follows its partner once that is routed
-        let follow = self.partner[net].filter(|&q| !self.paths[q].is_empty());
-        let mut heap = BinaryHeap::new();
-        for &s in sources {
-            g.insert(s, (0.0, None));
-            heap.push(Item { f: h(&None, &s, self.pos(&s)), g: 0.0, s });
-        }
+        let follow = self.follows(net);
         let mut nb = Vec::new();
-        let mut buf = Bufs::default();
         let mut back: Option<Back> = None;
         let (mut steps, mut turn) = (0, BACK_FROM);
-        while let Some(Item { g: gs, s, .. }) = heap.pop() {
-            if gs > g.get(&s).map_or(f64::INFINITY, |v| v.0) + 1e-12 {
-                continue;
+        while let Some(Item { f, g: gs, s }) = w.heap.pop() {
+            // (a label dropped and found again may cost more than the item of the one before)
+            let Some((k, _)) = w.get(&s).filter(|x| (x.1 - gs).abs() <= 1e-12) else { continue };
+            let p0 = self.pos(&s);
+            if w.old {
+                let now = gs + h(&back, &s, p0);
+                if now > f + 1e-9 {
+                    let to = Item { f: now, g: gs, s };
+                    if now < f64::INFINITY { w.heap.push(to) } else { w.parked.push(to) }
+                    continue;
+                }
             }
             if tset.contains(&s) {
                 let mut path = vec![(s, None)];
-                let mut cur = s;
-                while let Some(&(_, Some((prev, t)))) = g.get(&cur) {
-                    path.push((prev, t));
-                    cur = prev;
+                let mut x = &w.labels[k as usize];
+                while x.from != NO_LABEL {
+                    let t = x.t;
+                    x = &w.labels[x.from as usize];
+                    path.push((x.s, t));
                 }
                 path.reverse();
-                return Some(path);
+                // the wave goes on from here too, for the targets left: they bound it by the straight line at first
+                w.heap.push(Item { f, g: gs, s });
+                if back.is_some() {
+                    let all = std::mem::take(&mut w.heap).into_iter().chain(std::mem::take(&mut w.parked));
+                    w.heap = all.map(|x| Item { f: x.g, ..x }).collect();
+                }
+                w.old = true;
+                return Some((path, gs));
             }
-            let p0 = self.pos(&s);
             let pour = if self.pour[net] { self.pour_tris.get(&(net, s.layer())).cloned() } else { None };
-            self.neighbors(&s, net, &mut nb, &mut buf);
+            self.neighbors(&s, net, &mut nb, &mut w.buf);
             for &(s2, t, pen) in &nb {
                 let cost = gs + self.step_len(p0, &s2, t, net, follow, pour.as_deref()) + pen;
                 if rb_check() {
@@ -2510,25 +2642,157 @@ impl Router {
                         eprintln!("check: the bound at {s:?} for net {net} is over the way by {s2:?}: {here} > {by}");
                     }
                 }
-                let e = g.entry(s2).or_insert((f64::INFINITY, None));
-                if cost < e.0 - 1e-12 {
-                    *e = (cost, Some((s, t)));
-                    let f = cost + h(&back, &s2, self.pos(&s2));
-                    if f < f64::INFINITY {
-                        heap.push(Item { f, g: cost, s: s2 });
+                if w.get(&s2).is_none_or(|x| cost < x.1 - 1e-12) {
+                    w.put(s2, cost, k, t);
+                    let x = Item { f: cost + h(&back, &s2, self.pos(&s2)), g: cost, s: s2 };
+                    if x.f < f64::INFINITY {
+                        w.heap.push(x);
+                    } else {
+                        w.parked.push(x);
                     }
                 }
             }
             steps += 1;
             if steps == turn {
                 let mut b = back.take().unwrap_or_else(|| Back::new(targets));
-                self.search_back(&mut b, steps, net, follow, &mut nb, &mut buf);
+                self.search_back(&mut b, steps, net, follow, &mut nb, &mut w.buf);
                 back = Some(b);
-                heap = heap.into_iter().map(|x| Item { f: x.g + h(&back, &x.s, self.pos(&x.s)), ..x }).filter(|x| x.f < f64::INFINITY).collect();
+                w.old = true;
                 turn *= 2;
             }
         }
         None
+    }
+
+    /// The routed partner a pair net follows.
+    fn follows(&self, net: usize) -> Option<usize> {
+        self.partner[net].filter(|&q| !self.paths[q].is_empty())
+    }
+
+    /// `path` of net `net` laid, and the wave it was found by put right for it: a label whose own step costs more now
+    /// is dropped with all that came from it, and the wave goes over the places the path changed again. A wire
+    /// changes prices for its own net at the edges of the triangles it runs through and round its vias, and in
+    /// the triangles of the cuts it crosses or its vias are ends of; the price of a via, at the corners of those
+    /// triangles and at the ends of those cuts.
+    fn commit_on(&mut self, net: usize, path: &[(S, Option<usize>)], w: &mut Wave) {
+        let m = self.m.clone();
+        let cs = self.cutset.clone();
+        let mut tris: HashSet<(usize, usize)> = HashSet::default();
+        let mut sites: HashSet<usize> = HashSet::default();
+        let mut cuts: Vec<u32> = Vec::new();
+        for x in path.windows(2) {
+            let ((s0, t), (s1, _)) = (x[0], x[1]);
+            match (t, s0) {
+                (Some(t), _) => {
+                    let l = s0.layer();
+                    cuts.extend(cs.by_tri[self.it(l, t)].iter().map(|x| x.ci));
+                    tris.insert((l, t));
+                    tris.extend(m.tri_edges[t].iter().filter_map(|&e| Some((l, m.other_tri(e, t)?))));
+                    sites.extend(m.tris[t]);
+                }
+                (None, S::V { v, .. }) if m.kind[v as usize] == Kind::Site && s0.layer() != s1.layer() => {
+                    let v = v as usize;
+                    cuts.extend(cs.by_vert[v].iter().copied());
+                    for &t in &m.vert_tris[v] {
+                        tris.extend((0..self.nl).map(|l| (l, t)));
+                        sites.extend(m.tris[t]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        let price = |r: &Self, ci: u32| {
+            let c = &cs.cuts[ci as usize];
+            let bare = r.empty_pt(c.u as usize, c.l as usize) || r.empty_pt(c.v as usize, c.l as usize);
+            if bare { None } else { r.cut_price(ci as usize, net) }
+        };
+        let was: Vec<_> = cuts.iter().map(|&ci| price(self, ci)).collect();
+        self.commit(net, path);
+        for (&ci, was) in cuts.iter().zip(was) {
+            let c = &cs.cuts[ci as usize];
+            sites.extend([c.u as usize, c.v as usize]);
+            if price(self, ci) != was {
+                tris.extend(c.steps.iter().map(|s| (c.l as usize, s.0 as usize)));
+            }
+        }
+        for &(l, t) in &tris {
+            w.buf.tris.remove(&self.it(l, t));
+        }
+        let mut priced: Vec<usize> = Vec::new();
+        for v in sites {
+            if let Some(old) = w.buf.sites.remove(&v) {
+                if self.kept_via_price(&mut w.buf.sites, v, net) != old {
+                    priced.push(v);
+                }
+            }
+        }
+        // the labels whose step costs more now, or is no more
+        let follow = self.follows(net);
+        let mut nb = Vec::new();
+        let mut dear: Vec<u32> = Vec::new();
+        for &(l, t) in &tris {
+            let Some(ks) = w.through.remove(&(l, t)) else { continue };
+            let pour = self.pour_tris.get(&(net, l)).filter(|_| self.pour[net]).cloned();
+            let mut steps: HashMap<u32, Vec<(S, f64)>> = HashMap::default();
+            let mut kept = Vec::new();
+            for k in ks {
+                let x = &w.labels[k as usize];
+                if !x.live || x.t != Some(t) {
+                    continue;
+                }
+                let o = &w.labels[x.from as usize];
+                let out = steps.entry(x.from).or_insert_with(|| {
+                    self.neighbors(&o.s, net, &mut nb, &mut w.buf);
+                    let p0 = self.pos(&o.s);
+                    nb.iter().filter(|y| y.1 == Some(t)).map(|&(s2, t, pen)| (s2, o.g + self.step_len(p0, &s2, t, net, follow, pour.as_deref()) + pen)).collect()
+                });
+                if out.iter().any(|y| y.0 == x.s && y.1 <= x.g + 1e-12) {
+                    kept.push(k);
+                } else {
+                    dear.push(k);
+                }
+            }
+            w.through.insert((l, t), kept);
+        }
+        for &v in &priced {
+            let c = w.buf.sites[&v].unwrap_or(f64::INFINITY);
+            for l in 0..self.nl {
+                let Some((k, g)) = w.get(&S::V { l: l as u8, v: v as u32, ready: true }) else { continue };
+                let from = w.labels[k as usize].from;
+                if from != NO_LABEL && w.labels[from as usize].g + c > g + 1e-12 {
+                    dear.push(k);
+                }
+            }
+        }
+        let mut lost = Vec::new();
+        for k in dear {
+            w.cut_off(k, &mut lost);
+        }
+        // the wave again from the states with a step into what changed
+        let mut again: HashSet<u32> = HashSet::default();
+        for &(l, t) in &tris {
+            again.extend(m.tris[t].iter().filter_map(|&v| w.at.get(&S::V { l: l as u8, v: v as u32, ready: true })));
+            for &e in &m.tri_edges[t] {
+                let Some(ks) = m.other_tri(e, t).and_then(|t1| w.through.get(&(l, t1))) else { continue };
+                again.extend(ks.iter().filter(|&&k| {
+                    let x = &w.labels[k as usize];
+                    x.live && matches!(x.s, S::E { t: t2, .. } if t2 as usize == t)
+                }));
+            }
+        }
+        for &v in &priced {
+            again.extend((0..self.nl).filter_map(|l| w.at.get(&S::V { l: l as u8, v: v as u32, ready: false })));
+        }
+        for s in &lost {
+            self.before(s, net, &mut nb, &mut w.buf);
+            again.extend(nb.iter().filter_map(|x| w.at.get(&x.0)));
+        }
+        for k in again {
+            let Label { s, g, .. } = w.labels[k as usize];
+            w.heap.push(Item { f: g, g, s });
+        }
     }
 
     fn commit(&mut self, net: usize, path: &[(S, Option<usize>)]) {
@@ -2676,6 +2940,20 @@ impl Router {
         self.refresh_cuts_at_verts(&freed);
     }
 
+    /// The states a wire may leave vertex `v` of its net by: on every layer, a pad's own ones.
+    fn starts(&self, v: usize) -> Vec<S> {
+        let on = |l: usize| self.m.kind[v] != Kind::Center || self.m.pads[self.m.owner[v].unwrap()].on(l);
+        (0..self.nl).filter(|&l| on(l)).map(|l| S::V { l: l as u8, v: v as u32, ready: true }).collect()
+    }
+
+    /// The cost of the cheapest path from the vertices of `tree` to `targets`, searched from the start: what the
+    /// net's wave must come to (`rb_check`).
+    fn cost_anew(&mut self, net: usize, tree: &[usize], targets: &[S]) -> Option<f64> {
+        let mut w = Wave::default();
+        tree.iter().flat_map(|&v| self.starts(v)).for_each(|s| w.source(s));
+        self.route_on(net, targets, &mut w).map(|x| x.1)
+    }
+
     pub fn route_net(&mut self, net: usize) -> bool {
         if self.impossible.contains(&net) {
             return false;
@@ -2687,19 +2965,10 @@ impl Router {
         pads.sort_by(|&a, &b| dist(m.xy[m.pads[a].center], ctr).total_cmp(&dist(m.xy[m.pads[b].center], ctr)));
         let mut tree: Vec<usize> = vec![m.pads[pads[0]].center];
         let mut left: std::collections::BTreeMap<usize, usize> = pads[1..].iter().map(|&p| (m.pads[p].center, p)).collect();
+        let mut w = WAVE.take();
+        w.clear();
+        self.starts(tree[0]).into_iter().for_each(|s| w.source(s));
         while !left.is_empty() {
-            let mut sources = Vec::new();
-            for &v in &tree {
-                for l in 0..self.nl {
-                    let ok = match m.kind[v] {
-                        Kind::Center => m.pads[m.owner[v].unwrap()].on(l),
-                        _ => true,
-                    };
-                    if ok {
-                        sources.push(S::V { l: l as u8, v: v as u32, ready: true });
-                    }
-                }
-            }
             let mut targets = Vec::new();
             for (&v, &p) in &left {
                 for l in 0..self.nl {
@@ -2708,18 +2977,32 @@ impl Router {
                     }
                 }
             }
-            let Some(path) = self.route_connection(net, &sources, &targets) else { return false };
-            self.commit(net, &path);
-            for (s, _) in &path {
-                if let S::V { v, .. } = *s {
-                    if !tree.contains(&(v as usize)) {
-                        tree.push(v as usize);
-                    }
-                    left.remove(&(v as usize));
+            let found = self.route_on(net, &targets, &mut w);
+            if rb_check() {
+                let (a, b) = (found.as_ref().map(|x| x.1), self.cost_anew(net, &tree, &targets));
+                if a.is_some() != b.is_some() || a.zip(b).is_some_and(|(a, b)| (a - b).abs() > 1e-6) {
+                    eprintln!("check: stale wave of net {net}, {} pads left: a path at {a:?}, searched from the start {b:?}", left.len());
+                }
+            }
+            let Some((path, _)) = found else { break };
+            let ends: Vec<usize> = path.iter().filter_map(|x| if let S::V { v, .. } = x.0 { Some(v as usize) } else { None }).collect();
+            ends.iter().for_each(|v| {
+                left.remove(v);
+            });
+            if left.is_empty() {
+                self.commit(net, &path);
+                break;
+            }
+            self.commit_on(net, &path, &mut w);
+            for v in ends {
+                if !tree.contains(&v) {
+                    tree.push(v);
+                    self.starts(v).into_iter().for_each(|s| w.source(s));
                 }
             }
         }
-        true
+        WAVE.set(w);
+        left.is_empty()
     }
 
     // ---- conflicts
@@ -4649,6 +4932,103 @@ mod tests {
         let f = r.hold(&b, &mut |_| {});
         assert_eq!((r.unconnected(net), f.places.len()), (1, 0));
         assert!(r.failed.contains(&net));
+    }
+
+    #[test]
+    fn a_wave_goes_on_as_if_begun_anew() {
+        // twelve pads of net a in two rows, wires of others laid between and across them: after every connection the
+        // wave must find the next at the cost a search from the start finds, tight cuts, vias and history and all
+        let row = |n: usize| vec![serde_json::json!([0.2, {}]); n];
+        let pad = |net: &str, x: f64, y: f64| {
+            let sq = [[x - 0.4, y - 0.4], [x + 0.4, y - 0.4], [x + 0.4, y + 0.4], [x - 0.4, y + 0.4]];
+            serde_json::json!({"ref": "P", "num": format!("{x},{y}"), "net": net, "pos": [x, y], "layers": ["F.Cu"], "shapes": {"F.Cu": [[sq]]}, "drill": 0.0})
+        };
+        let mut pads: Vec<_> = (0..12).map(|i| pad("a", 2.0 + 1.3 * (i / 2) as f64, if i % 2 == 0 { 2.0 } else { 5.5 })).collect();
+        for (k, net) in ["b", "c", "d"].into_iter().enumerate() {
+            pads.extend([pad(net, 0.7, 3.1 + 1.1 * k as f64), pad(net, 10.3, 5.3 - 1.1 * k as f64)]);
+        }
+        let b: Board = serde_json::from_value(serde_json::json!({
+            "layers": [{"name": "F.Cu", "type": "signal"}, {"name": "B.Cu", "type": "signal"}],
+            "outline": [[[[0.0, 0.0], [11.0, 0.0], [11.0, 7.0], [0.0, 7.0]]]],
+            "rules": {"min_clearance": 0.2, "min_track": 0.25, "min_via": 0.6, "min_drill": 0.3, "edge_clearance": 0.3, "hole_clearance": 0.25},
+            "classes": {"Default": {"clearance": 0.2, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3}},
+            "nets": {"a": {"class": "Default"}, "b": {"class": "Default"}, "c": {"class": "Default"}, "d": {"class": "Default"}},
+            "pads": pads,
+            "zones": [],
+            "keepouts": [],
+            "clr": {"nets": ["a", "b", "c", "d"], "layers": ["*"],
+                "ww": {"*": {"TT": row(5), "TV": row(5), "VV": row(5)}},
+                "pw": {"*": {"T": row(18), "V": row(18)}},
+                "zw": {"*": {"T": [], "V": []}}, "zp": {"*": []}},
+        }))
+        .unwrap();
+        let m = Arc::new(crate::mesh::build(&b, &crate::mesh::MeshOptions::default()).unwrap());
+        let mut r = Router::new(m.clone(), &b, Params::default());
+        for n in ["b", "c", "d"] {
+            assert!(r.route_net(m.net_id(n).unwrap()));
+        }
+        (r.p_cross, r.p_over) = (30.0, 30.0);
+        for (i, x) in r.hist_c.iter_mut().enumerate() {
+            *x = (i % 7 == 0) as usize as f64;
+        }
+        r.live = Live::default();
+        let net = m.net_id("a").unwrap();
+        let pins: Vec<usize> = r.net_pads[net].iter().map(|&p| m.pads[p].center).collect();
+        // the wave run out over the board, whatever its bounds
+        let run_out = |r: &mut Router, w: &mut Wave| {
+            let mut nb = Vec::new();
+            let mut open: BinaryHeap<Item> = w.heap.drain().chain(w.parked.drain(..)).map(|x| Item { f: x.g, ..x }).collect();
+            while let Some(Item { g, s, .. }) = open.pop() {
+                let Some((k, _)) = w.get(&s).filter(|x| x.1 == g) else { continue };
+                r.neighbors(&s, net, &mut nb, &mut w.buf);
+                for &(s2, t, pen) in &nb {
+                    let c = g + r.step_len(r.pos(&s), &s2, t, net, None, None) + pen;
+                    if w.get(&s2).is_none_or(|x| c < x.1 - 1e-12) {
+                        w.put(s2, c, k, t);
+                        open.push(Item { f: c, g: c, s: s2 });
+                    }
+                }
+            }
+        };
+        for early in [false, true] {
+            for stop in 1..pins.len() {
+                let mut r = r.clone();
+                let (mut left, mut tree, mut w) = (pins[1..].to_vec(), vec![pins[0]], Wave::default());
+                r.starts(pins[0]).into_iter().for_each(|s| w.source(s));
+                for _ in 0..stop {
+                    if early {
+                        run_out(&mut r, &mut w);
+                        let all = w.at.values().map(|&k| Item { f: 0.0, g: w.labels[k as usize].g, s: w.labels[k as usize].s }).collect();
+                        (w.heap, w.old) = (all, true);
+                    }
+                    let targets: Vec<S> = left.iter().map(|&v| S::V { l: 0, v: v as u32, ready: false }).collect();
+                    let (path, cost) = r.route_on(net, &targets, &mut w).unwrap();
+                    let anew = r.cost_anew(net, &tree, &targets).unwrap();
+                    assert!((cost - anew).abs() < 1e-9, "{cost} from the start {anew}, {} pads left", left.len());
+                    if early {
+                        // nothing waiting but what the wire laid sets going again
+                        w.heap.clear();
+                    }
+                    r.commit_on(net, &path, &mut w);
+                    for v in path.iter().filter_map(|x| if let S::V { v, .. } = x.0 { Some(v as usize) } else { None }) {
+                        left.retain(|&x| x != v);
+                        if !tree.contains(&v) {
+                            tree.push(v);
+                            r.starts(v).into_iter().for_each(|s| w.source(s));
+                        }
+                    }
+                }
+                let mut anew = Wave::default();
+                tree.iter().flat_map(|&v| r.starts(v)).for_each(|s| anew.source(s));
+                run_out(&mut r, &mut w);
+                run_out(&mut r, &mut anew);
+                assert_eq!(w.at.len(), anew.at.len());
+                for (s, &k) in &anew.at {
+                    let (a, b) = (w.get(s).map(|x| x.1), anew.labels[k as usize].g);
+                    assert!(a.is_some_and(|a| (a - b).abs() < 1e-9), "{s:?} at {a:?}, from the start {b}, after {stop} wires");
+                }
+            }
+        }
     }
 
     #[test]
