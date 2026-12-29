@@ -866,6 +866,20 @@ fn a_zone_wider_than_the_way_to_the_start() {
     }
 }
 
+/// KiCad names the net of a pin left free "unconnected-(...)"; two pins of one number (a switch's) make it a net to
+/// route like any other (left out by its name before).
+#[test]
+fn two_free_pins_of_one_number_are_a_net() {
+    let n = "unconnected-(SW2-Pad2)";
+    let b = board(vec![vec![rect(0.0, 0.0, 20.0, 10.0)]], &["F.Cu"], vec![
+        p("SW2", n, [4.0, 5.0], rect(3.5, 4.5, 4.5, 5.5)),
+        p("SW2", n, [16.0, 5.0], rect(15.5, 4.5, 16.5, 5.5)),
+    ], json!([]));
+    let r = route(&b);
+    assert_eq!((r.failed, r.tracks.len()), (0, 1));
+    clean(&b, &r);
+}
+
 /// Where the class's via does not fit, the smallest goes in: its ring is thinner, and its hole asks for more than the
 /// clearance from the ring. The clearance tables know the class's via only (wires 0.16-0.20 mm from holes that ask for
 /// 0.25 on four boards, seen by KiCad alone).

@@ -419,6 +419,15 @@ Core and its integration:
   one setting: errors left on three, none the routing's: U3.22 of rp2040-minimal (above), two bridges of a drawing on
   the solder mask to a pour on openair-max, and s10_c0.19, routed at 0.19 mm on purpose and checked at the project's
   own clearance.
+- Baseline over the whole set, six settings, every routing with its board file here through KiCad's DRC
+  (`tools/kicad_drc.sh`, now part of every full run and spread). 318 usual: failed nets 12 (all astable), places 0,
+  starved 8 (six U3.22 above, two on a local board), vias 1977 and copper 76542 mm a set, iterations 5114. 30 slow:
+  failed 0, places 1 (tinytapeout, 2 um, above), vias 962, copper 29649 mm, iterations 1361. The slow ones had
+  1215 vias a set before: most of the change is the right clearances in the exports of corne-cherry, rp2350 and
+  discretesim. KiCad finds that one place of ours; the rest is the boards' (above), and one false alarm on
+  openair-max: a via "in" a pour whose filled outline, as KiCad saved it, is 1.9 mm from the via's centre.
+  Found so: nets named `unconnected-(...)` were never routed, though two pins of one number make such a net a net
+  (SW2 of hubble-lens, unconnected in KiCad in all six settings). They are routed now.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

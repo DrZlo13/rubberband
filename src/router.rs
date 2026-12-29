@@ -935,7 +935,7 @@ impl Router {
             (b[2] - b[0]) + (b[3] - b[1])
         };
         let routable: Vec<usize> = (0..nn)
-            .filter(|&n| !m.net_names[n].starts_with("unconnected") && net_pads[n].len() >= 2)
+            .filter(|&n| net_pads[n].len() >= 2)
             .collect();
         let mut sig: Vec<usize> = routable.iter().copied().filter(|&n| !pour[n]).collect();
         let mut pr: Vec<usize> = routable.iter().copied().filter(|&n| pour[n]).collect();

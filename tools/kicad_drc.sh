@@ -23,5 +23,5 @@ export -f one
 xargs -P "${2:-4}" -L 1 bash -c 'one "$0" "$1"' | sort > "$OUT/summary.txt"
 grep -v ' - no board file$' "$OUT/summary.txt"
 awk '/ - no board file$/ { none = none " " $1; next }
-  { n++; for (i = 1; i <= NF; i++) if ($i == "pairs)") p += $(i+1); if ($0 !~ /places \(net pairs\) 0,/) bad = bad " " $1 }
-  END { printf "KICAD DRC new places %d in %d routings%s\n", p, n, bad ? ":" bad : ""; if (none) printf "no board file here:%s\n", none }' "$OUT/summary.txt" >&2
+  { n++; for (i = 1; i <= NF; i++) if ($i == "pairs)") p += $(i+1); if ($3 + 0 > 0) u += $3; if ($0 !~ / unconnected 0, .*places \(net pairs\) 0,/) bad = bad " " $1 }
+  END { printf "KICAD DRC new places %d, unconnected %d in %d routings%s\n", p, u, n, bad ? ":" bad : ""; if (none) printf "no board file here:%s\n", none }' "$OUT/summary.txt" >&2
