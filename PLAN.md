@@ -407,6 +407,18 @@ Core and its integration:
   Open: tinytapeout, `out6` by GND, 2 um in one setting of six. In a row of pins the neighbours' widths are taken
   where they pass nearest the corner, below the pin's tip, where they are wide already; that needs widths by
   direction, and one width per passage is there on purpose.
+- A via's hole by the via that stands there (`via_hold`). The clearance tables know the hole of the class's via; where
+  that does not fit and the board's smallest goes in, its thinner ring let wires up to 0.09 mm too near the hole (57
+  errors of KiCad on bm1, cvbs-mipi-bridge, openair-max, corne-cherry; neither of our checks saw them). Now the
+  search, the construction, the check of the copper, the pour model and `tools/clearance.py` take the larger of the
+  ring with its clearance and the hole with its own. One setting, 52 usual boards: failed nets, places and starved as
+  they were, vias 1786 -> 1793, copper +0.03 %.
+  Found by KiCad's DRC over the whole set, not run for a while (`write_route.py` crashed). Three boards of the set
+  were stale exports (corne-cherry, lily58-pro-v2, discretesim-hwtest: no solder mask openings, no margin for the
+  chords of the outline's arcs, no least ring of a via): exported anew. KiCad now, 52 boards with their files here,
+  one setting: errors left on three, none the routing's: U3.22 of rp2040-minimal (above), two bridges of a drawing on
+  the solder mask to a pour on openair-max, and s10_c0.19, routed at 0.19 mm on purpose and checked at the project's
+  own clearance.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

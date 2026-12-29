@@ -181,13 +181,19 @@ impl<'a> Layout<'a> {
 
     fn need(&self, x: &Item, y: &Item) -> f64 {
         let (r, w) = (self.r, &self.r.m.walls);
-        match y.kind {
+        // a via's hole keeps its own clearance from other copper, past the ring round it
+        let hole = |i: &Item| match (i.kind, i.net) {
+            (Kind::Via(v), Some(n)) => r.via_hold(v, n, 0.0) - i.rad,
+            _ => 0.0,
+        };
+        let c = match y.kind {
             Kind::Pad(p) => r.clr.pad(x.l, r.m.pads[p].src, it(x.kind), r.cn[x.net.unwrap()]),
             Kind::Edge => w.edge_clearance,
             Kind::Keep(_) => 0.0,
             Kind::Hole(_) => w.hole_clearance,
             _ => r.clr.ww(x.l, (it(x.kind), r.cn[x.net.unwrap()]), (it(y.kind), r.cn[y.net.unwrap()])),
-        }
+        };
+        if matches!(y.kind, Kind::Pad(_) | Kind::Via(_) | Kind::Track(_)) { c.max(hole(x)).max(hole(y)) } else { c }
     }
 
     /// Track or via x off the board or inside a keepout barring it: (what, how far in as a negative distance,

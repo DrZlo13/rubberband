@@ -88,6 +88,7 @@ pub struct Via {
     pub net: String,
     pub pos: Pt,
     pub diameter: f64,
+    pub drill: f64,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -49,17 +49,17 @@ const EXTRA: f64 = 0.0005;
 /// Copper this far beyond a zone's outline cannot reach into it (above any clearance on the boards).
 const NEAR: f64 = 2.0;
 
-/// Copper that blocks or helps the pour: (net, layer, width, points) for tracks, and vias.
+/// Copper that blocks or helps the pour: (net, layer, width, points) for tracks, and vias (net, centre, diameter and drill).
 pub struct Copper<'a> {
     pub wires: Vec<(&'a str, &'a str, f64, Vec<Pt>)>,
-    pub vias: Vec<(&'a str, Pt, f64)>,
+    pub vias: Vec<(&'a str, Pt, (f64, f64))>,
 }
 
 impl<'a> Copper<'a> {
     pub fn from_board(b: &'a Board) -> Copper<'a> {
         Copper {
             wires: b.tracks.iter().map(|t| (t.net.as_str(), t.layer.as_str(), t.width, vec![t.start, t.end])).collect(),
-            vias: b.vias.iter().map(|v| (v.net.as_str(), v.pos, v.diameter)).collect(),
+            vias: b.vias.iter().map(|v| (v.net.as_str(), v.pos, (v.diameter, v.drill))).collect(),
         }
     }
 }
@@ -326,11 +326,11 @@ impl Ctx<'_> {
                     k.extend(pts.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]));
                 }
             }
-            for (v, (net, pos, d)) in cu.vias.iter().enumerate() {
+            for (v, (net, pos, (d, h))) in cu.vias.iter().enumerate() {
                 if near(&[*pos], NEAR + d) {
                     k.push(v as u64);
                     put_str(&mut k, net);
-                    k.extend([pos[0].to_bits(), pos[1].to_bits(), d.to_bits()]);
+                    k.extend([pos[0].to_bits(), pos[1].to_bits(), d.to_bits(), h.to_bits()]);
                 }
             }
         }
@@ -437,9 +437,10 @@ impl Ctx<'_> {
                 holes.push(self.capsule(pts, out(w / 2.0 + self.clr.zone(li, zi, rules::It::Track, self.clr.net(net)))));
             }
         }
-        for (net, pos, d) in &self.cu.vias {
+        for (net, pos, (d, h)) in &self.cu.vias {
             if *net != z.net && near(&[*pos], NEAR + d) {
-                holes.push(disk(*pos, out(d / 2.0 + self.clr.zone(li, zi, rules::It::Via, self.clr.net(net)))));
+                let c = self.clr.zone(li, zi, rules::It::Via, self.clr.net(net));
+                holes.push(disk(*pos, out((d / 2.0 + c).max(h / 2.0 + b.rules.hole_clearance))));
             }
         }
         for k in b.keepout_areas().iter().filter(|k| k.no_pour && k.layers.iter().any(|l| l == ln)) {
@@ -555,7 +556,7 @@ impl Ctx<'_> {
                 shapes.push((pad_mp(pi), bbox(&p.shapes[ln][0][0]), pi));
             }
         }
-        for (v, (net, pos, d)) in self.cu.vias.iter().enumerate() {
+        for (v, (net, pos, (d, _))) in self.cu.vias.iter().enumerate() {
             if *net == z.net && near(&[*pos], *d) {
                 shapes.push((disk(*pos, d / 2.0), [pos[0] - d / 2.0, pos[1] - d / 2.0, pos[0] + d / 2.0, pos[1] + d / 2.0], np + v));
             }

@@ -866,6 +866,43 @@ fn a_zone_wider_than_the_way_to_the_start() {
     }
 }
 
+/// Where the class's via does not fit, the smallest goes in: its ring is thinner, and its hole asks for more than the
+/// clearance from the ring. The clearance tables know the class's via only (wires 0.16-0.20 mm from holes that ask for
+/// 0.25 on four boards, seen by KiCad alone).
+#[test]
+fn a_small_via_keeps_its_hole_clear() {
+    // A drops to the bottom between two pads where only the small via fits; W on the bottom, past the via
+    let wall = rect(9.0, 0.0, 9.6, 12.0);
+    let mut v = js(vec![vec![rect(0.0, 0.0, 18.0, 12.0)]], &["F.Cu", "B.Cu"], vec![
+        p("A1", "A", [3.5, 6.0], rect(3.3, 5.8, 3.7, 6.2)).on("F.Cu"),
+        p("A2", "A", [15.0, 6.0], rect(14.8, 5.8, 15.2, 6.2)).on("B.Cu"),
+        p("G1", "G", [5.0, 3.0], rect(1.0, 0.6, 8.8, 5.41)).on("F.Cu"),
+        p("G2", "G", [5.0, 9.0], rect(1.0, 6.55, 8.8, 11.4)).on("F.Cu"),
+        p("W1", "W", [2.0, 6.2], rect(1.8, 6.0, 2.2, 6.4)).on("B.Cu"),
+        p("W2", "W", [8.6, 6.2], rect(8.4, 6.0, 8.8, 6.4)).on("B.Cu"),
+    ], json!([{"name": "K", "layers": ["F.Cu"], "poly": [[wall]], "no_tracks": true, "no_vias": true, "no_pour": false}]));
+    v["classes"]["Default"]["via_diameter"] = json!(0.8);
+    v["rules"]["min_via"] = json!(0.4);
+    v["rules"]["hole_clearance"] = json!(0.35);
+    let b = load(v);
+    let m = Arc::new(mesh::build(&b, &mesh::MeshOptions::default()).expect("mesh"));
+    let mut r = router::Router::new(m.clone(), &b, router::Params::default());
+    r.run(&mut |_| {});
+    let f = rubberband::theory::Finished::new(&r, &b);
+    let mut small = 0;
+    for (v, n) in r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (v, n as usize))) {
+        let (d, h) = r.via_size(v, n);
+        small += (d < 1.0) as usize;
+        for t in f.tracks.iter().filter(|t| t.net != n) {
+            for w in t.pts.windows(2) {
+                let gap = seg_dist(m.xy[v], w[0], w[1]) - t.width / 2.0 - h / 2.0;
+                assert!(gap >= 0.35 - TOL, "{gap} from the hole");
+            }
+        }
+    }
+    assert!(r.failed.is_empty() && small == 1);
+}
+
 /// Pins of two nets in turn at the board's edge, as at a USB socket: a wire of one passes between the vias of the
 /// other. A conflict makes dear what lies round it too, and the net of the vias yields as well: else the two went
 /// round and round, a triangle on each time (a socket's pair took hundreds of iterations on a whole board).

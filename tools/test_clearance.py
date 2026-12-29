@@ -69,6 +69,7 @@ def test_hole():
     b = board(0.2, RECT)
     b['rules']['hole_clearance'] = 0.25
     b['pads'] = [{'ref': 'H1', 'net': '', 'pos': [10, 5], 'shapes': {}, 'drill': 3.0}]
+    b['clr']['pw']['*'] = {'T': [[0.2, {}]], 'V': [[0.2, {}]]}
     near = check(b, [track('A', [[2, 6.8], [18, 6.8]])])
     far = check(b, [track('A', [[2, 6.9], [18, 6.9]])])
     assert near['hole'] == 1 and far['hole'] == 0, (near, far)
@@ -94,9 +95,18 @@ def test_keepout():
                       'no_tracks': True, 'no_vias': False, 'no_pour': True}]
     assert check(b, [track('A', [[2, 5], [18, 5]])])['keepout'] == 1
     assert check(b, [track('A', [[2, 2.9], [18, 2.9]])])['keepout'] == 0
-    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6}])['keepout'] == 0
+    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6, 'drill': 0.3}])['keepout'] == 0
     b['keepouts'][0]['no_vias'] = True
-    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6}])['keepout'] == 1
+    assert check(b, [], [{'net': 'A', 'pos': [10, 5], 'diameter': 0.6, 'drill': 0.3}])['keepout'] == 1
+
+
+def test_hole_of_a_small_via():
+    # 0.2 mm off the ring as asked, but only 0.25 off the hole's wall where the board asks for 0.3
+    b = board(0.2, RECT)
+    b['rules']['hole_clearance'] = 0.3
+    t, via = [track('A', [[2, 5], [18, 5]])], {'net': 'B', 'pos': [10, 5.5], 'diameter': 0.4, 'drill': 0.3}
+    assert check(b, t, [via])['places'] == 1
+    assert check(b, t, [dict(via, drill=0.2)])['places'] == 0
 
 
 if __name__ == '__main__':

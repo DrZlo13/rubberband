@@ -1047,7 +1047,7 @@ fn end_bounds(r: &Router, sk: &Sketch) -> (Vec<Vec<Hn>>, Vec<Hn>) {
         let f = match m.kind[v] {
             Kind::Site => r.vias[v].map_or(0.0, |n| {
                 let n = n as usize;
-                r.via_dia(v, n) / 2.0 + (0..nb).map(|c| r.clr.ww(l, (It::Via, r.cn[n]), (It::Track, c))).fold(0.0, f64::max)
+                r.via_hold(v, n, (0..nb).map(|c| r.clr.ww(l, (It::Via, r.cn[n]), (It::Track, c))).fold(0.0, f64::max))
             }),
             Kind::Pad => {
                 let g = m.group_on(v, l);
@@ -1956,7 +1956,7 @@ fn starved(r: &Router, b: &crate::board::Board, tracks: &[Track]) -> Vec<crate::
     }
     let m = &r.m;
     let wires = tracks.iter().map(|t| (m.net_names[t.net].as_str(), m.layers[t.layer].as_str(), t.width, crate::check::axis(t))).collect();
-    let vias = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_dia(v, n as usize)))).collect();
+    let vias = r.vias.iter().enumerate().filter_map(|(v, n)| n.map(|n| (m.net_names[n as usize].as_str(), m.xy[v], r.via_size(v, n as usize)))).collect();
     crate::pour::check(b, &crate::pour::Copper { wires, vias }, &r.fills).starved
 }
 

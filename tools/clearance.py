@@ -90,7 +90,14 @@ def check(b, r):
             x, y, k = y, x, 'TV'
         return lookup(c['ww'][L][k][col.get(x[1], nonet)], col.get(y[1], nonet))
 
-    # (layer, net, geometry, radius, kind, pad index): a track or via is an axis and half-width
+    hc = b.get('rules', {}).get('hole_clearance', 0.0) or 0.0
+
+    def hole_of(x):
+        """Clearance from a via's ring that keeps the hole clearance from its own hole (the tables know the hole of
+        the class's via; a smaller one has a thinner ring)."""
+        return hc + x[5] / 2 - x[3] if x[4] == 'via' else 0.0
+
+    # (layer, net, geometry, radius, kind, pad index or via drill): a track or via is an axis and half-width
     # (exact distance: between axes minus radii), a pad is a polygon
     items = []
     for t in r['tracks']:
@@ -98,7 +105,7 @@ def check(b, r):
         items.append((t['layer'], t['net'], g, t['width'] / 2, 'track', -1))
     for v in r['vias']:
         for l in layers:
-            items.append((l, v['net'], Point(v['pos']), v['diameter'] / 2, 'via', -1))
+            items.append((l, v['net'], Point(v['pos']), v['diameter'] / 2, 'via', v['drill']))
     for pi, p in enumerate(b['pads']):
         for l, polys in p['shapes'].items():
             for poly in polys:
@@ -116,7 +123,7 @@ def check(b, r):
                 yield from floats(v)
         elif isinstance(x, (int, float)) and not isinstance(x, bool):
             yield float(x)
-    window = max([0.0, *floats(c['ww']), *floats(c['pw'])]) + 0.01
+    window = max([0.0, *floats(c['ww']), *floats(c['pw']), hc]) + 0.01
     tree = STRtree(geoms)
     worst = {}
     for i, (l, n, g, ri, k, _) in enumerate(items):
@@ -129,7 +136,7 @@ def check(b, r):
             l2, n2, g2, rj, k2, _ = items[j]
             if l2 != l or n2 == n or (k2 != 'pad' and j < i):
                 continue
-            need = need_of(items[i], items[j])
+            need = max(need_of(items[i], items[j]), hole_of(items[i]), hole_of(items[j]))
             d = max(g.distance(g2) - ri - rj, 0.0)
             if d < need - DRC_EPS:
                 key = tuple(sorted([(n, k), (n2, k2)]))
@@ -165,7 +172,6 @@ def check(b, r):
                 keep[(n, ko['name'])] = (round(p.x, 3), round(p.y, 3))
     # holes where the pad has no copper (a mounting hole, an unflashed layer): routed copper of another net
     # closer to the hole's wall than hole_clearance, or than the pad's own clearance where that is larger
-    hc = b.get('rules', {}).get('hole_clearance', 0.0) or 0.0
     holes = {}
     for j, p in enumerate(b['pads']):
         if not p.get('drill'):

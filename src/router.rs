@@ -827,7 +827,7 @@ impl Router {
                 pour[n] = true;
             }
         }
-        let clr = Clr::from_board(b);
+        let mut clr = Clr::from_board(b);
         let cn: Vec<usize> = m.net_names.iter().map(|n| clr.net(n)).collect();
         let (mut width, mut via_d, mut via_h) = (vec![0.3; nn], vec![0.6; nn], vec![b.rules.min_drill; nn]);
         for (n, name) in m.net_names.iter().enumerate() {
@@ -841,6 +841,8 @@ impl Router {
             }
         }
         let via_min = ((b.rules.min_via).max(b.rules.min_drill + 2.0 * b.rules.min_annular), b.rules.min_drill);
+        // round the smallest via its hole may ask for more than any clearance (`via_hold`)
+        clr.max_ww = clr.max_ww.max(b.rules.hole_clearance + (via_min.1 - via_min.0) / 2.0);
         let mut kinds: Vec<(u64, u64, usize)> = Vec::new();
         let via_kind: Vec<u32> = (0..nn)
             .map(|n| {
@@ -1160,7 +1162,7 @@ impl Router {
         }
         (0..self.nl).filter(|&l| p.on(l)).any(|l| {
             d < r + p.sag + self.clr.pad(l, p.src, It::Via, c) - 1e-6
-                || p.net.is_some_and(|pn| dist(self.m.xy[v], self.m.xy[p.center]) < r + self.w_at(pn, p.center) / 2.0 + self.clr.ww(l, (It::Track, self.cn[pn]), (It::Via, c)) - 1e-6)
+                || p.net.is_some_and(|pn| dist(self.m.xy[v], self.m.xy[p.center]) < self.w_at(pn, p.center) / 2.0 + hole.max(r + self.clr.ww(l, (It::Track, self.cn[pn]), (It::Via, c))) - 1e-6)
         })
     }
 
@@ -1179,9 +1181,22 @@ impl Router {
         }
     }
 
-    /// Diameter of the via of net n at site v (`via_dh`; a via is placed only where one fits).
+    /// Diameter and drill of the via of net n at site v (`via_dh`; a via is placed only where one fits).
+    pub fn via_size(&self, v: usize, n: usize) -> (f64, f64) {
+        self.via_dh(v, n).unwrap_or((self.via_d[n], self.via_h[n]))
+    }
+
+    /// Its diameter alone.
     pub fn via_dia(&self, v: usize, n: usize) -> f64 {
-        self.via_dh(v, n).map_or(self.via_d[n], |x| x.0)
+        self.via_size(v, n).0
+    }
+
+    /// How far from the centre of the via of net n at site v other nets' copper stays that has clearance c to a via of
+    /// this net: off its copper by c, and off its hole by the board's hole clearance (the clearance tables know the
+    /// hole of the class's via, the smallest one has a thinner ring round its own).
+    pub(crate) fn via_hold(&self, v: usize, n: usize, c: f64) -> f64 {
+        let (d, h) = self.via_size(v, n);
+        (d / 2.0 + c).max(h / 2.0 + self.m.walls.hole_clearance)
     }
 
     /// Can a via of net `net` be placed at site v: within the room the board edge and the areas barring vias
@@ -1212,7 +1227,7 @@ impl Router {
             if let Some(n) = self.vias[w as usize] {
                 let n = n as usize;
                 let other = cu(n, w as usize);
-                let oh = self.via_dh(w as usize, n).map_or(self.via_h[n], |x| x.1);
+                let oh = self.via_size(w as usize, n).1;
                 let need = (r + other + self.clr.ww(0, (It::Via, self.cn[net]), (It::Via, self.cn[n]))).max(hole + other).max(oh / 2.0 + self.m.walls.hole_clearance + r);
                 if n != net && (d as f64) < need - 1e-6 {
                     return false;
@@ -2131,7 +2146,7 @@ impl Router {
                 Some(n) if n as usize == net => if bulge { (self.via_dia(v, net) / 2.0 - self.w_at(net, v)).max(0.0) } else { 0.0 },
                 Some(n) => {
                     let n = n as usize;
-                    let c = self.via_dia(v, n) / 2.0 + self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net]));
+                    let c = self.via_hold(v, n, self.clr.ww(l, (It::Via, self.cn[n]), (It::Track, self.cn[net])));
                     if bulge { c.max(self.w_at(n, v) / 2.0 + self.cw(l, n, net)) } else { c }
                 }
                 None => 0.0,
