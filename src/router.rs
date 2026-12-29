@@ -3058,6 +3058,12 @@ impl Router {
         for (_, ns) in tris.iter().chain(edges.iter()) {
             nets.extend(ns.iter().map(|&n| n as usize));
         }
+        // a via at an end takes the room as the wires do, and its net yields too: a wire alone between two vias of
+        // another net had nobody to make way for it
+        let via = |v: usize| self.vias[v].filter(|&n| !self.stitch.contains(&(v, n))).map(|n| n as usize);
+        for &((_, e), _) in &edges {
+            nets.extend(self.m.edges[e].into_iter().filter_map(via));
+        }
         let mut cuts = Vec::new();
         for ci in 0..self.cut_nets.len() {
             let over = self.cut_over(ci);
@@ -3074,6 +3080,7 @@ impl Router {
                 );
             }
             nets.extend(self.cut_nets[ci].iter().map(|&n| n as usize));
+            nets.extend([self.cutset.cuts[ci].u, self.cutset.cuts[ci].v].into_iter().filter_map(|v| via(v as usize)));
             cuts.push(ci);
         }
         Conflicts { tris: tris.into_iter().map(|x| x.0).collect(), crossing, edges: edges.into_iter().map(|x| x.0).collect(), cuts, nets }
@@ -4068,6 +4075,31 @@ impl Router {
         log(&format!("straighten: {n} flips; crossings {}, overflow edges {}, cuts {}", c.tris.len(), c.edges.len(), c.cuts.len()));
     }
 
+    /// The history of the triangles and edges in a conflict grows, once for the place itself and once for all that
+    /// touch it: with the place alone dearer the wire moved on by a triangle, to the same conflict at the first
+    /// price, round and round it (the pins of a pair in turn at a USB socket: hundreds of iterations).
+    fn remember(&mut self, c: &Conflicts) {
+        let m = self.m.clone();
+        let near = |vs: &[usize]| vs.iter().flat_map(|&v| m.vert_tris[v].iter().copied()).collect::<Vec<_>>();
+        let mut tris: Vec<usize> = c.tris.iter().flat_map(|&(l, t)| near(&m.tris[t]).into_iter().map(move |x| (l, x))).map(|(l, x)| self.it(l, x)).collect();
+        let mut edges: Vec<usize> = c.edges.iter().flat_map(|&(l, e)| near(&m.edges[e]).into_iter().flat_map(|t| m.tri_edges[t]).map(move |x| (l, x))).map(|(l, x)| self.ie(l, x)).collect();
+        for x in [&mut tris, &mut edges] {
+            x.sort_unstable();
+            x.dedup();
+        }
+        tris.extend(c.tris.iter().map(|&(l, t)| self.it(l, t)));
+        edges.extend(c.edges.iter().map(|&(l, e)| self.ie(l, e)));
+        for i in tris {
+            self.hist_t[i] += 1.0;
+        }
+        for i in edges {
+            self.hist_e[i] += 1.0;
+        }
+        for &x in &c.crossing {
+            *self.hist_x.entry(x).or_default() += 1.0;
+        }
+    }
+
     /// PathFinder negotiation of the phase's `nets` starting with `todo`, then of every net in a conflict (the
     /// phase's or not) and the phase's failed ones; the best state of the phase is kept.
     /// False: aborted (cost bound exceeded).
@@ -4124,17 +4156,7 @@ impl Router {
                 self.failed = failed.clone();
                 return false;
             }
-            for &(l, t) in &c.tris {
-                let i = self.it(l, t);
-                self.hist_t[i] += 1.0;
-            }
-            for &x in &c.crossing {
-                *self.hist_x.entry(x).or_default() += 1.0;
-            }
-            for &(l, e) in &c.edges {
-                let i = self.ie(l, e);
-                self.hist_e[i] += 1.0;
-            }
+            self.remember(&c);
             for &ci in &c.cuts {
                 if self.hist_c[ci] == 0.0 {
                     self.stale(ci);

@@ -832,6 +832,38 @@ fn a_zone_wider_than_the_way_to_the_start() {
     }
 }
 
+/// Pins of two nets in turn at the board's edge, as at a USB socket: a wire of one passes between the vias of the
+/// other. A conflict makes dear what lies round it too, and the net of the vias yields as well: else the two went
+/// round and round, a triangle on each time (a socket's pair took hundreds of iterations on a whole board).
+#[test]
+fn pins_of_a_pair_in_turn() {
+    let mut iters = Vec::new();
+    for k in 0..12usize {
+        let (x, y) = (5.0 + 0.09 * k as f64, 5.0 + 0.05 * (k % 5) as f64);
+        let pin = |r, net, i: usize| p(r, net, [x + 0.5 * i as f64, 1.0], rect(x + 0.5 * i as f64 - 0.15, 0.45, x + 0.5 * i as f64 + 0.15, 1.55)).on("F.Cu");
+        let b = board(
+            vec![vec![rect(0.0, 0.0, 12.0, 12.0)]],
+            &["F.Cu", "B.Cu"],
+            vec![
+                pin("J1", "c", 0), pin("J2", "p", 1), pin("J3", "n", 2), pin("J4", "p", 3), pin("J5", "n", 4), pin("J6", "d", 5),
+                p("R1", "c", [x - 0.6, y - 1.6], rect(x - 0.9, y - 1.9, x - 0.3, y - 1.3)).on("F.Cu"),
+                p("R2", "d", [x + 3.1, y - 1.6], rect(x + 2.8, y - 1.9, x + 3.4, y - 1.3)).on("F.Cu"),
+                p("U1", "p", [x + 0.8, 10.0], rect(x + 0.7, 9.6, x + 0.9, 10.4)).on("F.Cu"),
+                p("U2", "n", [x + 1.3, 10.0], rect(x + 1.2, 9.6, x + 1.4, 10.4)).on("F.Cu"),
+            ],
+            json!([]),
+        );
+        let m = Arc::new(mesh::build(&b, &mesh::MeshOptions::default()).unwrap());
+        let mut n = 0;
+        let mut r = router::Router::new(m, &b, router::Params { iters: 80, ..Default::default() });
+        r.run(&mut |l| n += l.contains(" iter ") as usize);
+        assert!(r.failed.is_empty(), "board {k}: {:?}", r.failed);
+        iters.push(n);
+    }
+    // 119 as written, 577 before
+    assert!(iters.iter().sum::<usize>() < 250, "{iters:?}");
+}
+
 /// A net of five pads: a tree, connected, clear of a foreign pad in its middle.
 #[test]
 fn a_net_of_five_pads() {

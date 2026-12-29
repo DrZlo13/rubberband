@@ -361,9 +361,6 @@ Core and its integration:
   0 -> 0, starved 2 -> 5, vias 1245 -> 1230 a set, iterations 3051 -> 2843; the usual ones: places 0 -> 2, both on
   s9 with `--growth 1.17`, 62 and 42 um short, built so by the construction before too from that routing (gone, see
   below).
-  Seen on the way, open: a wire alone between two vias of another net, short of room, is ripped up by itself round
-  after round (`usb_d-` between vias of `usb_d+`, 12 rounds), the vias' net in no conflict. Having it yield too
-  did not pay by itself: 1277 iterations for 1091 on tinytapeout in six settings, 3 places in one.
 - A wire by its own end, the last two places (s9 above). (1) Two pins whose wires leave crosswise: one wire comes back
   past its own pin with the other's wire between, and its own end was no feature to it; now it is, for all passages
   but the one that leaves it. (2) A zone round a pad was cut down to the distance to the wire's start for its whole
@@ -379,6 +376,21 @@ Core and its integration:
   tinytapeout and 80 s on lily58, and found nothing on any of the boards. Were it to, the net at fault is found
   by halves and takes its next price (checked with faults seeded: the same copper as net by net, at up to four
   times the tests). Copper the same on 55 boards; one Mac: lily58 177 -> 103 s, tinytapeout 246 -> 185 s.
+- A conflict makes dear what lies round it too (`remember`), and the net of a via at the end of an overfull cut or
+  edge yields with the wires across it. Most of tinytapeout's iterations went to the pair at its USB socket (pins
+  in turn, 0.5 mm apart): the price grew in one mesh triangle, the wire moved on to the next at the first price,
+  and round again. Full spreads: five slow boards, 30 runs: iterations 2843 -> 1395 (tinytapeout 1210 -> 398, corne
+  276 -> 153, rp2350 342 -> 144, discretesim 811 -> 535, lily58 204 -> 165), vias 1230 -> 1215 and copper 32394 ->
+  32215 mm a set, failed nets 0 -> 0, starved 5 -> 0, places 0 -> 2 (1 and 2 um: the construction); the usual ones:
+  iterations 5591 -> 5172, failed 12 -> 11 (all astable), vias 1995 -> 1982, copper 84532 -> 84273 mm, places 0,
+  starved 5 -> 8. Open: a pad of rp2040-minimal keeps one spoke in all six settings (`hold` cleared it before in
+  its third round, by another way of the wires).
+  Compared on 48 boards cut out round that socket, the mesh shifted and neighbours left out at random (the six
+  settings of one board are nearly one run); iterations, 4150 before: the via's net yielding alone 3031, with
+  history round the triangles 2218, round the edges too 1706. Dropped: the nets' order turned round every
+  iteration (3221; a failed net on tinytapeout), all nets in conflict ripped up before the first is laid (8605,
+  13 failed), a ceiling on the prices (3722..5739), few nets stuck laid together in every order (3872), via sites
+  closer than 0.45 mm (no fewer iterations).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
