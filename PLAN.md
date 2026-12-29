@@ -391,6 +391,18 @@ Core and its integration:
   iteration (3221; a failed net on tinytapeout), all nets in conflict ripped up before the first is laid (8605,
   13 failed), a ceiling on the prices (3722..5739), few nets stuck laid together in every order (3872), via sites
   closer than 0.45 mm (no fewer iterations).
+- A wire that just fits between a pad's side and another feature (rp2350, by a via, 1 um short). A pad's zone has
+  the graze on it (5 um) and gives it up where short of room, but only corner against corner (`opposite_fit`); at a
+  side the corners lie farther off and see no lack, the hull of the side's two zones held the wire at the full
+  graze, and the via's zone was let go. Now the side gives it up before the path is built, where this wire alone
+  lies between and the graze makes the room. A round pad of 24-36 sides with 1-8 um to spare: up to 0.7 um short
+  -> none. The 348 routings built again: places 2 -> 1, nothing starved anew, copper changed on 41.
+  Tried and dropped: slack at the side while the path is built (the graze given twice, up to 2 um short); given up
+  by any zone across, with other wires between too (a new place, 1 um, on ender3-loadcell in all six settings: far
+  zones overlap in a row of pins, and the path is not between them).
+  Open: tinytapeout, `out6` by GND, 2 um in one setting of six. In a row of pins the neighbours' widths are taken
+  where they pass nearest the corner, below the pin's tip, where they are wide already; that needs widths by
+  direction, and one width per passage is there on purpose.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least

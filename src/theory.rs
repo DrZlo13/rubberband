@@ -2236,6 +2236,40 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 }
             }
         }
+        // a pad's side short of room to a zone across the path, or to another side, gives up the graze whole, and so
+        // does a pad across it: the corners at its ends lie farther off and see no lack of room (`opposite_fit`).
+        // Only where this wire alone lies between and that makes room: the zones of features farther off, with other
+        // wires between, overlap in rows of pins where the path does not pass between them
+        let grazed = |i: usize| matches!(sect[i].src, Src::Feat(w) if !cand[i].0.tight && cand[i].0.bare && m.kind[w] == Kind::Pad);
+        let mut give: Vec<usize> = Vec::new();
+        let short = |d: f64, need: f64, both: bool| {
+            let lack = need + 1e-3 - d;
+            lack > 0.0 && lack <= if both { 2.0 } else { 1.0 } * crate::geometry::GRAZE
+        };
+        for &(i, j) in walls.iter().filter(|w| grazed(w.0) && grazed(w.1)) {
+            let (a, b) = (&cand[i], &cand[j]);
+            let (r1, lo, hi) = (a.0.s.abs().max(b.0.s.abs()), a.2.max(b.2), a.3.min(b.3));
+            let across = |k: usize| cand[k].0.bare && cand[k].0.s * a.0.s < 0.0 && cand[k].2 < hi && lo < cand[k].3;
+            for k in (0..cand.len()).filter(|&k| across(k)) {
+                if short(crate::geometry::seg_dist(cand[k].0.c, a.0.c, b.0.c), r1 + cand[k].0.s.abs(), grazed(k)) {
+                    give.extend([i, j, k]);
+                }
+            }
+            for &(k, h) in walls.iter().filter(|w| across(w.0) && across(w.1)) {
+                let need = r1 + cand[k].0.s.abs().max(cand[h].0.s.abs());
+                if short(crate::geom::seg_seg_dist(cand[k].0.c, cand[h].0.c, a.0.c, b.0.c), need, grazed(k) && grazed(h)) {
+                    give.extend([i, j, k, h]);
+                }
+            }
+        }
+        give.sort_unstable();
+        give.dedup();
+        give.retain(|&k| grazed(k));
+        for k in give {
+            let nd = &mut cand[k].0;
+            let rr = nd.s.abs() - crate::geometry::GRAZE;
+            (nd.s, nd.n, nd.tight) = (rr * nd.s.signum(), nd.n.min(rr), true);
+        }
         // a corner of the band takes the zone of the passage it lies in
         let zone_at = |v: usize, a: f64| cand.iter().position(|x| x.0.v == v && x.2 <= a && a <= x.3);
         // start from the corners of the band, with their zones, on the sides the band wraps them

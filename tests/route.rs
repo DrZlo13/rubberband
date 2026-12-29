@@ -660,6 +660,40 @@ fn a_wire_that_just_fits_between_two_pads() {
     clean(&b, &r);
 }
 
+/// Between the side of a round pad (a polygon) and a small one, with a few microns to spare: the side gives up the
+/// graze round its pad as a corner does (1 um short by a via on a board of the regression: the path that held off
+/// the via went into the hull of the side's two zones, and the via was let go).
+#[test]
+fn past_the_side_of_a_round_pad() {
+    // (sides of the pad, room to spare): these were 0.1-0.7 um short
+    for (n, spare) in [(24, 0.004), (24, 0.005), (30, 0.006), (30, 0.007)] {
+        let (c, r) = ([6.0, 6.0], 0.9);
+        let ring = circle(c, r, n);
+        // across the middle of a side, at 45 degrees or near it
+        let i = n / 8;
+        let mid = [(ring[i][0] + ring[i + 1][0]) / 2.0 - c[0], (ring[i][1] + ring[i + 1][1]) / 2.0 - c[1]];
+        let len = (mid[0] * mid[0] + mid[1] * mid[1]).sqrt();
+        let at = len + 2.0 * CLR + TRACK + spare + 0.3;
+        let o = [c[0] + mid[0] / len * at, c[1] + mid[1] / len * at];
+        let far = [c[0] + mid[0] / len * (at + 3.2), c[1] + mid[1] / len * (at + 3.2)];
+        let b = board(
+            vec![vec![rect(0.0, 0.0, 12.0, 12.0)]],
+            &["F.Cu"],
+            vec![
+                p("R", "r", c, ring),
+                p("O", "o", o, circle(o, 0.3, 64)),
+                p("W", "o", far, circle(far, 2.9, 64)),
+                p("A", "a", [9.5, 3.0], rect(9.3, 2.8, 9.7, 3.2)),
+                p("B", "a", [3.0, 9.5], rect(2.8, 9.3, 3.2, 9.7)),
+                p("L", "w", [2.5, 6.0], rect(0.0, 5.8, 5.2, 6.2)),
+            ],
+            json!([]),
+        );
+        let r = route(&b);
+        clean(&b, &r);
+    }
+}
+
 fn pads_ab(ya: f64, yb: f64) -> Vec<P> {
     vec![
         p("A1", "A", [2.0, ya], rect(1.5, ya - 0.5, 2.5, ya + 0.5)),
