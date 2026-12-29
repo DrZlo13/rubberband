@@ -384,8 +384,11 @@ Core and its integration:
   276 -> 153, rp2350 342 -> 144, discretesim 811 -> 535, lily58 204 -> 165), vias 1230 -> 1215 and copper 32394 ->
   32215 mm a set, failed nets 0 -> 0, starved 5 -> 0, places 0 -> 2 (1 and 2 um: the construction); the usual ones:
   iterations 5591 -> 5172, failed 12 -> 11 (all astable), vias 1995 -> 1982, copper 84532 -> 84273 mm, places 0,
-  starved 5 -> 8. Open: a pad of rp2040-minimal keeps one spoke in all six settings (`hold` cleared it before in
-  its third round, by another way of the wires).
+  starved 5 -> 8. Six of them are one pad, U3.22 of rp2040-minimal, and the board's pours, not the routing: a scrap
+  of the lower +3V3 pour, 0.2 x 0.09 mm, stays between the pad and the upper +3V3 pour, 0.11 mm off the pad; KiCad
+  10 counts it as one spoke of two (all six settings), with the pad's own wires taken off too. The pad has two
+  wires. The neighbours' pads leave no room for another spoke; before, another net's wire happened to clear the
+  scrap away.
   Compared on 48 boards cut out round that socket, the mesh shifted and neighbours left out at random (the six
   settings of one board are nearly one run); iterations, 4150 before: the via's net yielding alone 3031, with
   history round the triangles 2218, round the edges too 1706. Dropped: the nets' order turned round every
