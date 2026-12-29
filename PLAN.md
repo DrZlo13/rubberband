@@ -226,12 +226,13 @@ router on the GPU. The features that shape the core come first (they decide its 
    whole net. Nets dropped for crossings laid again over what is left with crossings forbidden (the
    search's state is already slots on edges and chords in triangles; only the price of a crossing is
    soft).
-   astable's nets are the board's rules, not the search: 0 of 40 settings routed it whole (at best 2
-   connections left), 10 of 40 did with the edge clearance at 0.2 mm instead of 0.305, 9 with wires of
-   0.16 mm, 0 at 0.17. All 34 whole routings take a wire between D2-K and the board edge on the front
-   (0.22 mm there, a 0.2 mm wire needs 0.25) and two wires past Q2.3 on the back (0.445 mm there, two
-   need 0.5). Not a proof: a whole routing without those is not ruled out. A hole clearance down to
-   0.15 mm changes nothing.
+   astable's nets are the board's rules, as far as search tells: 0 of 240 random settings (via price 1-7, growth
+   1.05-1.5, via sites 0.25-1 mm) routed it whole, at best one connection left (9 of 240; the six settings of the
+   spread leave 1-2 nets). With the edge clearance looser than its 0.305 mm: 0 of 60 at 0.30, 3 of 60 at 0.28, 5 at
+   0.275, 29 at 0.27. All 38 whole routings found break the board's own rules: 37 take a wire below J1 or J2 (5 um
+   short of room there) and a via by the side edge, the last one wires between D1, D2 and the side edge (25 um
+   short). Below J alone opened: 0 of 100; by D alone: 1 of 100. Not a proof: whole routings are rare even where
+   there are some.
    Time: boards that take minutes to hours (tools/extended_boards.txt: xerxes, lumenpnp-mobo,
    esp32-poe, stickhub, coldfire 4-11 min, cm4-lvds-adapter 34 min, rp2350-pico2-bb48 83 min with 23
    nets left; corne-cherry, lily58-pro-v2, operacake, discretesim-hwtest, emberone, tinytapeout-demo and
