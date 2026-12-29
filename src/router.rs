@@ -1425,7 +1425,12 @@ impl Router {
         self.hist_c = vec![0.0; n];
         // contents of the empty board (the free room of an empty cut is read by nothing, but a cut emptied
         // later holds it: the same state either way)
-        for ci in 0..n {
+        self.refresh_cuts();
+    }
+
+    /// Recompute the contents of every cut.
+    fn refresh_cuts(&mut self) {
+        for ci in 0..self.cut_nets.len() {
             self.refresh_cut(ci);
         }
     }
@@ -3197,6 +3202,13 @@ impl Router {
         }
     }
 
+    /// The routing put back as it was; the contents of the cuts are left as they are (`refresh_cuts`).
+    fn lay(&mut self, x: Routed) {
+        (self.crossings, self.chords, self.vias) = (x.crossings, x.chords, x.vias);
+        (self.paths, self.path_tris, self.stitch) = (x.paths, x.path_tris, x.stitch);
+        self.live = Live::default();
+    }
+
     /// The cut test of the routing as it is: `test`'s, or the one of the same routing tested before.
     pub(crate) fn checked(&self, test: impl FnOnce() -> crate::theory::CutReport) -> crate::theory::CutReport {
         let now = self.routed();
@@ -3777,59 +3789,94 @@ impl Router {
     /// copper it adds is under `via_worth` per via it drops. (The passage a via bars on every layer, 1.6 mm on
     /// two, is under the negotiation's price already and drops none; a via all but barred trades layer
     /// changes for crossings: the prices step up instead.)
+    ///
+    /// The cut test looks at the whole board and next to never finds a net tidied without conflicts at fault, so
+    /// it is made once, for all of them. Where it finds unsafe cuts added, the first net to add them is looked for
+    /// by halves; it takes its next best price, or stays as it was, and the nets after it are tidied anew.
     fn tidy_vias(&mut self, failed: &HashSet<usize>, log: &mut dyn FnMut(&str)) {
+        /// A net tidied: its place in the order, the routing before it, how many of its prices were passed over,
+        /// the vias it dropped and the copper it added.
+        struct Step {
+            at: usize,
+            before: Routed,
+            passed: usize,
+            dropped: usize,
+            added: f64,
+        }
         let unsafe_cuts = |r: &Router| crate::theory::check(r).cuts.iter().filter(|c| c.short_add).count();
         let score = |c: &Conflicts| (c.tris.len(), c.edges.len() + c.cuts.len());
-        let mut c0 = score(&self.conflicts());
-        let mut u0 = unsafe_cuts(self);
         let vias_of = |r: &Router, n: usize| r.vias.iter().filter(|&&x| x == Some(n as u32)).count();
         let mut nets: Vec<(usize, usize)> = self.nets.iter().copied().filter(|&n| !self.pour[n] && !failed.contains(&n)).map(|n| (vias_of(self, n), n)).filter(|x| x.0 > 0).collect();
         nets.sort_unstable_by(|a, b| b.cmp(a));
-        let (mut kept, mut dropped, mut added) = (0usize, 0usize, 0.0f64);
-        for (v0, n) in nets {
-            let len0 = self.net_length(n);
-            let unit = self.p.via_worth;
-            // a net at a price: whether it routes, its vias and the copper it adds
-            let at = |r: &mut Router, price: f64| {
-                r.ripup(n);
-                r.via_price = price;
-                let ok = r.route_net(n);
-                r.via_price = r.p.via_cost;
-                (ok, vias_of(r, n), r.net_length(n) - len0, score(&r.conflicts()))
-            };
-            // the prices tried at once, each on a copy of the state of its own, kept with the state it leaves
-            let tries: Vec<(Router, (bool, usize, f64, (usize, usize)))> = {
-                use rayon::prelude::*;
-                (1..=TIDY_STEPS)
-                    .into_par_iter()
-                    .map(|k| {
-                        let mut r = self.clone();
-                        let res = at(&mut r, self.p.via_cost * (1u32 << k) as f64);
-                        (r, res)
-                    })
-                    .collect()
-            };
-            let mut cands: Vec<(f64, Router, usize, f64, (usize, usize))> = Vec::new();
-            for (r, (ok, v1, more, c1)) in tries {
-                let gain = (v0 as f64 - v1 as f64) * unit - more;
-                if ok && v1 < v0 && gain >= 0.0 && c1.0 <= c0.0 && c1.1 <= c0.1 {
-                    cands.push((gain, r, v1, more, c1));
-                }
-            }
-            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, r, v1, more, c1) in cands {
-                let u1 = unsafe_cuts(&r);
-                if u1 <= u0 {
+        let mut steps: Vec<Step> = Vec::new();
+        let (mut from, mut passed) = (0, 0);
+        loop {
+            let mut c0 = score(&self.conflicts());
+            for (at, &(v0, n)) in nets.iter().enumerate().skip(from) {
+                let len0 = self.net_length(n);
+                // the prices tried at once, each on a copy of the state of its own, kept with the state it leaves,
+                // where it gains: the gain, the state, the vias left, the copper added, its conflicts
+                let mut cands: Vec<(f64, Router, usize, f64, (usize, usize))> = {
+                    use rayon::prelude::*;
+                    (1..=TIDY_STEPS)
+                        .into_par_iter()
+                        .filter_map(|k| {
+                            let mut r = self.clone();
+                            r.ripup(n);
+                            r.via_price = self.p.via_cost * (1u32 << k) as f64;
+                            let ok = r.route_net(n);
+                            r.via_price = self.p.via_cost;
+                            let (v1, more) = (vias_of(&r, n), r.net_length(n) - len0);
+                            let gain = (v0 as f64 - v1 as f64) * self.p.via_worth - more;
+                            if !ok || v1 >= v0 || gain < 0.0 {
+                                return None;
+                            }
+                            let c1 = score(&r.conflicts());
+                            (c1.0 <= c0.0 && c1.1 <= c0.1).then_some((gain, r, v1, more, c1))
+                        })
+                        .collect()
+                };
+                cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let passed = std::mem::take(&mut passed);
+                if let Some((_, r, v1, more, c1)) = cands.into_iter().nth(passed) {
+                    c0 = c1;
+                    steps.push(Step { at, before: self.routed(), passed, dropped: v0 - v1, added: more });
                     *self = r;
-                    (c0, u0) = (c1, u1);
-                    kept += 1;
-                    dropped += v0 - v1;
-                    added += more;
-                    break;
                 }
             }
+            let u = if steps.is_empty() { 0 } else { unsafe_cuts(self) };
+            if u == 0 {
+                break;
+            }
+            let last = self.routed();
+            // (the cut test reads no cut contents: they wait for the state gone back to)
+            let mut unsafe_before = |s: &Step| {
+                self.lay(s.before.clone());
+                unsafe_cuts(self)
+            };
+            let u0 = unsafe_before(&steps[0]);
+            if u <= u0 {
+                self.lay(last);
+                break;
+            }
+            // the state before step `good` has no unsafe cut added, that before step `bad` (or the last) has
+            let (mut good, mut bad) = (0, steps.len());
+            while bad - good > 1 {
+                let mid = (good + bad) / 2;
+                if unsafe_before(&steps[mid]) <= u0 {
+                    good = mid;
+                } else {
+                    bad = mid;
+                }
+            }
+            steps.truncate(bad);
+            let s = steps.pop().unwrap();
+            self.lay(s.before);
+            self.refresh_cuts();
+            (from, passed) = (s.at, s.passed + 1);
         }
-        log(&format!("tidy vias: {kept} nets, {dropped} vias fewer, {added:.1} mm more"));
+        let (dropped, added) = (steps.iter().map(|s| s.dropped).sum::<usize>(), steps.iter().map(|s| s.added).sum::<f64>());
+        log(&format!("tidy vias: {} nets, {dropped} vias fewer, {added:.1} mm more", steps.len()));
     }
 
     /// Loops cut out of the paths: a path that comes to a via, changes layer, goes round there and back into the

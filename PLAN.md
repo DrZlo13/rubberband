@@ -363,8 +363,7 @@ Core and its integration:
   below).
   Seen on the way, open: a wire alone between two vias of another net, short of room, is ripped up by itself round
   after round (`usb_d-` between vias of `usb_d+`, 12 rounds), the vias' net in no conflict. Having it yield too
-  did not pay by itself: 1277 iterations for 1091 on tinytapeout in six settings, 3 places in one. And
-  `tidy_vias` took 55 s of 189 in one run there, testing the cuts of the whole board after each net.
+  did not pay by itself: 1277 iterations for 1091 on tinytapeout in six settings, 3 places in one.
 - A wire by its own end, the last two places (s9 above). (1) Two pins whose wires leave crosswise: one wire comes back
   past its own pin with the other's wire between, and its own end was no feature to it; now it is, for all passages
   but the one that leaves it. (2) A zone round a pad was cut down to the distance to the wire's start for its whole
@@ -376,6 +375,10 @@ Core and its integration:
   Tried and dropped, each good on s9 and bad in rows of pins: no cut to the start at all beyond the first part of the
   zone (52 places on 36 routings, the turn there is the next pin's corner and holds the wire no farther); parts
   with a shut half-cut left out (181 places on 348).
+- One cut test for all the vias tidied (`tidy_vias`), not one after each net: it took 39 s of the phase's 59 on
+  tinytapeout and 80 s on lily58, and found nothing on any of the boards. Were it to, the net at fault is found
+  by halves and takes its next price (checked with faults seeded: the same copper as net by net, at up to four
+  times the tests). Copper the same on 55 boards; one Mac: lily58 177 -> 103 s, tinytapeout 246 -> 185 s.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
