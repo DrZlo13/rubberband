@@ -22,11 +22,10 @@ def main():
     r = json.load(open(route))
     bj = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else None
     b = pcbnew.LoadBoard(src)
-    for t in list(b.GetTracks()):
-        b.Remove(t)
-    # the teardrops joined the old tracks to their pads and vias: gone with them
-    for z in [z for z in b.Zones() if z.IsTeardropArea()]:
-        b.Remove(z)
+    # the teardrops joined the old tracks to their pads and vias: gone with them. All found before any is removed:
+    # after a removal KiCad 10's Python gives the zones without their type
+    for x in list(b.GetTracks()) + [z for z in b.Zones() if z.IsTeardropArea()]:
+        b.Remove(x)
     # to nm, rounded: pcbnew.FromMM truncates (0.1524 mm → 152399 nm, under a 0.1524 mm minimum)
     def mm(x):
         return int(round(x * 1e6))
