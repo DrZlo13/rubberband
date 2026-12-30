@@ -446,6 +446,13 @@ Core and its integration:
   corne 55 -> 56 / 61 / 62, lily58 34.5 -> 28 / 31 / 36. Nets that yield to each other lie in each other's way.
   Where the time goes instead: the few nets of 20 pads and more, searched whole each time they yield: 57 % on
   tinytapeout (GND, 272 pads, 19 times: 41 %), 73 % on discretesim, 43 % on corne and lily58.
+- A net ripped up only where it is in a conflict (its connections through one, those left hanging; each loose piece
+  joined to the nearest other, the smallest first): built, measured, dropped. An iteration is a third cheaper, but
+  more of them are needed: old places are kept that a net laid whole would leave. Five slow boards, against the whole
+  net: nets of 4 pads and more, on three settings not used to choose the 4: time 0.88 (0.76-1.03), CPU 0.96
+  (0.82-1.14), iterations 1.17 (0.89-1.55); no failed net, no clearance place either way. Of 20 pads and more: time
+  0.89, CPU 1.01; every net two times of three: 0.88, 0.94; every second time: 1.00, 1.03 (all within the noise). Every
+  net, never whole: two nets of three pads in one row of pins go on in turn (300 iterations of a test, 119 whole).
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
