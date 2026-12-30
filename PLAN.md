@@ -405,8 +405,12 @@ Core and its integration:
   by any zone across, with other wires between too (a new place, 1 um, on ender3-loadcell in all six settings: far
   zones overlap in a row of pins, and the path is not between them).
   Open: tinytapeout, `out6` by GND, 2 um in one setting of six. In a row of pins the neighbours' widths are taken
-  where they pass nearest the corner, below the pin's tip, where they are wide already; that needs widths by
-  direction, and one width per passage is there on purpose.
+  where they pass nearest the corner, below the pin's tip, where they are wide already.
+  Tried and dropped: a zone cut where a wire across, or this one, runs into its neck-down zone, each part with its
+  widths. The zones by the mouth shrink as they should (1.143 -> 1.050 mm), the place stays at 2 um: the part below
+  the tip, where the wires are wide, still holds its whole circle, and that reaches into the mouth; and by another
+  row of the same board a wire went 15 um into a pad's clearance, two larger zones now holding it across the row.
+  Not built on the other routings. It would take zones that are arcs, over their own stretch only.
 - A via's hole by the via that stands there (`via_hold`). The clearance tables know the hole of the class's via; where
   that does not fit and the board's smallest goes in, its thinner ring let wires up to 0.09 mm too near the hole (57
   errors of KiCad on bm1, cvbs-mipi-bridge, openair-max, corne-cherry; neither of our checks saw them). Now the
