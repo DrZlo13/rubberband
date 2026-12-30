@@ -25,14 +25,18 @@ pub fn seg_near(p: Pt, a: Pt, b: Pt) -> Pt {
     [a[0] + u * dx, a[1] + u * dy]
 }
 
+/// Does the ray from p along +x cross the segment a-b.
+fn crosses(p: Pt, a: Pt, b: Pt) -> bool {
+    (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+}
+
 /// Point inside a ring (crossing parity).
 pub fn in_ring(p: Pt, ring: &[Pt]) -> bool {
     let mut inside = false;
     let n = ring.len();
     let mut j = n - 1;
     for i in 0..n {
-        let (a, b) = (ring[i], ring[j]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+        if crosses(p, ring[i], ring[j]) {
             inside = !inside;
         }
         j = i;
@@ -49,6 +53,82 @@ pub fn in_poly(p: Pt, poly: &[Vec<Pt>]) -> bool {
 pub fn ring_dist(p: Pt, ring: &[Pt]) -> f64 {
     let n = ring.len();
     (0..n).map(|i| seg_dist(p, ring[i], ring[(i + 1) % n])).fold(f64::INFINITY, f64::min)
+}
+
+/// Polygons with holes for many points: `in_poly` of any and the least `ring_dist`, by the segments near the point.
+pub struct Polys {
+    /// the distance told exactly up to here
+    reach: f64,
+    /// the cells' corner and side, and how many along x and y
+    at: Pt,
+    cell: f64,
+    n: [usize; 2],
+    /// by cells: the segments (a point and the next) whose box is within reach
+    near: Vec<Vec<[Pt; 2]>>,
+    /// by rows of cells: segments (polygon, ring of it, a point, the one before) spanning them, by polygon and ring
+    rows: Vec<Vec<(usize, usize, Pt, Pt)>>,
+}
+
+impl Polys {
+    pub fn new<'a>(polys: impl Iterator<Item = &'a [Vec<Pt>]>, reach: f64) -> Polys {
+        let polys: Vec<&[Vec<Pt>]> = polys.collect();
+        let pts: Vec<Pt> = polys.iter().flat_map(|p| p.iter()).flatten().copied().collect();
+        if pts.is_empty() {
+            return Polys { reach, at: [0.0; 2], cell: 1.0, n: [0; 2], near: Vec::new(), rows: Vec::new() };
+        }
+        // (past the reach by the rounding of a distance)
+        let pad = reach + 1e-9;
+        let bb = bbox(&pts);
+        let at = [bb[0] - pad, bb[1] - pad];
+        let (w, h) = (bb[2] + pad - at[0], bb[3] + pad - at[1]);
+        let cell = reach.max(w.max(h) / 1000.0);
+        let n = [(w / cell) as usize + 1, (h / cell) as usize + 1];
+        let mut out = Polys { reach, at, cell, n, near: vec![Vec::new(); n[0] * n[1]], rows: vec![Vec::new(); n[1]] };
+        for (pi, poly) in polys.iter().enumerate() {
+            for (ri, ring) in poly.iter().enumerate() {
+                let len = ring.len();
+                for i in 0..len {
+                    let (a, b, z) = (ring[i], ring[(i + 1) % len], ring[(i + len - 1) % len]);
+                    for y in out.along(1, a[1].min(z[1]))..=out.along(1, a[1].max(z[1])) {
+                        out.rows[y].push((pi, ri, a, z));
+                    }
+                    for x in out.along(0, a[0].min(b[0]) - pad)..=out.along(0, a[0].max(b[0]) + pad) {
+                        for y in out.along(1, a[1].min(b[1]) - pad)..=out.along(1, a[1].max(b[1]) + pad) {
+                            out.near[x * n[1] + y].push([a, b]);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The cell of coordinate v along axis k, the nearest one if off the grid.
+    fn along(&self, k: usize, v: f64) -> usize {
+        (((v - self.at[k]) / self.cell).max(0.0) as usize).min(self.n[k] - 1)
+    }
+
+    /// `in_poly` of any of the polygons.
+    pub fn contain(&self, p: Pt) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        self.rows[self.along(1, p[1])].chunk_by(|x, y| x.0 == y.0).any(|poly| {
+            let odd = |ring: &[(usize, usize, Pt, Pt)]| ring.iter().filter(|x| crosses(p, x.2, x.3)).count() % 2 == 1;
+            let mut outer = false;
+            let holed = poly.chunk_by(|x, y| x.1 == y.1).any(|ring| if ring[0].1 == 0 { outer = odd(ring); !outer } else { odd(ring) });
+            outer && !holed
+        })
+    }
+
+    /// The distance to the nearest contour, infinite past `reach`.
+    pub fn dist(&self, p: Pt) -> f64 {
+        let off = |k: usize| p[k] < self.at[k] || p[k] >= self.at[k] + self.cell * self.n[k] as f64;
+        if self.near.is_empty() || off(0) || off(1) {
+            return f64::INFINITY;
+        }
+        self.near[self.along(0, p[0]) * self.n[1] + self.along(1, p[1])].iter().map(|s| seg_dist(p, s[0], s[1])).filter(|&d| d <= self.reach).fold(f64::INFINITY, f64::min)
+    }
 }
 
 /// Ring without the duplicate closing point.
@@ -186,6 +266,29 @@ pub fn rotate_kicad(p: Pt, c: Pt, deg: f64) -> Pt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polygons_by_cells_as_one_by_one() {
+        let round = |c: Pt, r: f64, n: usize| (0..=n).map(|k| std::f64::consts::TAU * (k % n) as f64 / n as f64).map(|a| [c[0] + r * a.cos(), c[1] + r * a.sin()]).collect::<Vec<Pt>>();
+        // a square with a hole, a disk over its side, one apart from both and an open ring
+        let polys = [
+            vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], round([3.0, 3.0], 1.5, 24), round([7.0, 6.0], 2.0, 7)],
+            vec![round([10.0, 5.0], 1.0, 32)],
+            vec![round([14.0, 1.0], 0.3, 12)],
+        ];
+        for reach in [0.05, 0.7, 30.0] {
+            let all = Polys::new(polys.iter().map(|p| &p[..]), reach);
+            for k in 0..160 * 130 {
+                // (every tenth on the lines of the square)
+                let p = [-1.0 + (k / 130) as f64 * 0.1, -1.0 + (k % 130) as f64 * 0.1];
+                let d = polys.iter().flatten().map(|r| ring_dist(p, r)).fold(f64::INFINITY, f64::min);
+                assert_eq!(all.dist(p), if d <= reach { d } else { f64::INFINITY }, "{p:?} within {reach}");
+                assert_eq!(all.contain(p), polys.iter().any(|x| in_poly(p, x)), "{p:?} within {reach}");
+            }
+        }
+        let none = Polys::new(std::iter::empty(), 1.0);
+        assert!(!none.contain([0.0, 0.0]) && none.dist([0.0, 0.0]) == f64::INFINITY);
+    }
 
     #[test]
     fn inner_point_of_concave_rings() {

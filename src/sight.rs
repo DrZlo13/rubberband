@@ -12,9 +12,10 @@
 
 use crate::fm::Portable;
 use crate::board::Pt;
-use crate::mesh::Mesh;
+use crate::mesh::{Kind, Mesh};
 use rustc_hash::FxHashSet as HashSet;
 use std::f64::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 /// Grid step of the walk, mm.
 const STEP: f64 = 4.0;
@@ -37,6 +38,8 @@ pub struct Sight {
     edges: Lists,
     edge_seg: Vec<(Pt, Pt)>,
     bbox: [f64; 4],
+    /// per layer and vertex (l * vertices + v): the cells it sees (`view`)
+    views: Vec<OnceLock<Box<[u32]>>>,
 }
 
 /// A list per slot of the grid.
@@ -64,35 +67,45 @@ impl Lists {
 }
 
 /// Angle span seen from p: (start, width), width under π, or none (p inside or the span half a turn or more).
-fn span(p: Pt, mut pts: impl Iterator<Item = Pt>) -> Option<(f64, f64)> {
-    let first = pts.next()?;
-    if (first[0] - p[0]).abs() < 1e-12 && (first[1] - p[1]).abs() < 1e-12 {
-        return None;
-    }
-    let a0 = (first[1] - p[1]).patan2(first[0] - p[0]);
-    let (mut lo, mut hi) = (0.0f64, 0.0f64);
+fn span(p: Pt, pts: impl Iterator<Item = Pt>) -> Option<(f64, f64)> {
+    let cross = |a: Pt, b: Pt| a[0] * b[1] - a[1] * b[0];
+    // directions from p: the first point's, and of the others the farthest off it to either side (told by the turn
+    // from one to the other: the angles are worked out for those only)
+    let mut first: Option<Pt> = None;
+    let (mut right, mut left): (Option<Pt>, Option<Pt>) = (None, None);
     for q in pts {
-        if (q[0] - p[0]).abs() < 1e-12 && (q[1] - p[1]).abs() < 1e-12 {
+        let d = [q[0] - p[0], q[1] - p[1]];
+        if d[0].abs() < 1e-12 && d[1].abs() < 1e-12 {
             return None;
         }
-        let mut d = (q[1] - p[1]).patan2(q[0] - p[0]) - a0;
-        while d > PI {
-            d -= TAU;
+        let Some(f) = first else {
+            first = Some(d);
+            continue;
+        };
+        let turn = cross(f, d);
+        if turn > 0.0 {
+            if left.is_none_or(|x| cross(x, d) > 0.0) {
+                left = Some(d);
+            }
+        } else if turn < 0.0 {
+            if right.is_none_or(|x| cross(x, d) < 0.0) {
+                right = Some(d);
+            }
+        } else if f[0] * d[0] + f[1] * d[1] < 0.0 {
+            // straight behind p: half a turn
+            return None;
         }
-        while d <= -PI {
-            d += TAU;
-        }
-        lo = lo.min(d);
-        hi = hi.max(d);
     }
+    let first = first?;
+    let a0 = first[1].patan2(first[0]);
+    let off = |d: Option<Pt>| {
+        d.map_or(0.0, |d| {
+            let d = d[1].patan2(d[0]) - a0;
+            if d > PI { d - TAU } else if d <= -PI { d + TAU } else { d }
+        })
+    };
+    let (lo, hi) = (off(right).min(0.0), off(left).max(0.0));
     (hi - lo < PI).then(|| ((a0 + lo).rem_euclid(TAU), hi - lo))
-}
-
-/// The busy cells of a layer of the grid (`Sight::busy`) found fast: per cell, the next busy one at or after it
-/// in its row (x; `w` if none) and in its column (y; `h` if none).
-pub struct Busy {
-    row: Vec<u32>,
-    col: Vec<u32>,
 }
 
 /// Disjoint covered angles in [0, 2π), merged (and room for the next merge).
@@ -151,11 +164,12 @@ impl Cover {
 }
 
 impl Sight {
-    /// `edges`: the board's boundary segments (outline and cutouts).
-    pub fn new(m: &Mesh, edges: &[(Pt, Pt)]) -> Sight {
+    /// By the board's boundary segments (outline and cutouts) and its pads.
+    pub fn new(m: &Mesh) -> Sight {
+        let edges: Vec<(Pt, Pt)> = m.edges.iter().zip(&m.edge_tris).filter(|(_, t)| t.iter().any(|x| x.is_none())).map(|(&[a, b], _)| (m.xy[a], m.xy[b])).collect();
         let nl = m.layers.len();
         let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        for &(a, b) in edges {
+        for &(a, b) in &edges {
             for q in [a, b] {
                 bbox = [bbox[0].min(q[0]), bbox[1].min(q[1]), bbox[2].max(q[0]), bbox[3].max(q[1])];
             }
@@ -198,8 +212,9 @@ impl Sight {
             size,
             pads: pads.into_iter().map(|v| Lists::new(slots, v)).collect(),
             edges: Lists::new(slots, cells),
-            edge_seg: edges.to_vec(),
+            edge_seg: edges,
             bbox,
+            views: (0..nl * m.xy.len()).map(|_| OnceLock::new()).collect(),
         }
     }
 
@@ -213,42 +228,24 @@ impl Sight {
         (self.size.0 * self.size.1) as usize
     }
 
-    /// The cells of layer l a walk has to look at: those `wanted` asks about and those holding a blocker (most hold
-    /// neither, and the walk passes them by).
-    pub fn busy(&self, l: usize, wanted: impl Fn(usize) -> bool) -> Busy {
-        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
-        let full = |i: usize| wanted(i) || !self.pads[l].get(i).is_empty() || !self.edges.get(i).is_empty();
-        let (mut row, mut col) = (vec![0u32; w * h], vec![0u32; w * h]);
-        for y in 0..h {
-            let mut next = w as u32;
-            for x in (0..w).rev() {
-                if full(y * w + x) {
-                    next = x as u32;
-                }
-                row[y * w + x] = next;
-            }
-        }
-        for x in 0..w {
-            let mut next = h as u32;
-            for y in (0..h).rev() {
-                if full(y * w + x) {
-                    next = y as u32;
-                }
-                col[x * h + y] = next;
-            }
-        }
-        Busy { row, col }
-    }
-
     /// Length of the board's diagonal: longer than any line on it.
     pub fn diagonal(&self) -> f64 {
         (self.bbox[2] - self.bbox[0]).phypot(self.bbox[3] - self.bbox[1])
     }
 
-    /// Calls `f` with the slot of every cell of layer l seen from p that `wanted` asks about (by slot; whether a cell is seen
-    /// is the dear part of the walk, and most cells hold nothing to see). Pads in `own` (the copper p is on) hide
-    /// nothing.
-    pub fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize], busy: &Busy, wanted: impl Fn(usize) -> bool, mut f: impl FnMut(usize)) {
+    /// The slots of the cells of layer l seen from p, a point on the copper of vertex v there (its pads hide nothing).
+    /// Nothing that hides a cell moves while the board is routed: a view is worked out once.
+    pub fn view(&self, m: &Mesh, l: usize, v: usize, p: Pt) -> std::borrow::Cow<'_, [u32]> {
+        let own: &[usize] = if matches!(m.kind[v], Kind::Pad | Kind::Center) { &m.groups[m.group_on(v, l)] } else { &[] };
+        if p == m.xy[v] {
+            return std::borrow::Cow::Borrowed(self.views[l * m.xy.len() + v].get_or_init(|| self.walk(m, l, p, own).into()));
+        }
+        std::borrow::Cow::Owned(self.walk(m, l, p, own))
+    }
+
+    /// The slots of the cells of layer l seen from p, ring by ring. Pads in `own` (the copper p is on) hide nothing.
+    fn walk(&self, m: &Mesh, l: usize, p: Pt, own: &[usize]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
         let c = cell(p);
         let reach = [p[0] - self.bbox[0], p[1] - self.bbox[1], self.bbox[2] - p[0], self.bbox[3] - p[1]].into_iter().fold(0.0f64, f64::max);
         let last = (reach / STEP).ceil() as i64 + 1;
@@ -278,13 +275,11 @@ impl Sight {
                 if hi[0] < self.bbox[0] || hi[1] < self.bbox[1] || lo[0] > self.bbox[2] || lo[1] > self.bbox[3] {
                     return;
                 }
-                if wanted(i) {
-                    let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
-                    // nothing hides anything while nothing is covered
-                    let hidden = k > 0 && !cover.0.is_empty() && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
-                    if !hidden {
-                        f(i);
-                    }
+                let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+                // nothing hides anything while nothing is covered
+                let hidden = k > 0 && !cover.0.is_empty() && span(p, corners.into_iter()).is_some_and(|s| cover.covers(s));
+                if !hidden {
+                    out.push(i as u32);
                 }
                 for &i in self.pads[l].get(i) {
                     if own.contains(&(i as usize)) || !seen_pad.insert(i) {
@@ -305,50 +300,23 @@ impl Sight {
                     }
                 }
             };
-            // the ring's busy cells (a cell off the grid is off the board) in a fixed order, the order the caller
-            // sees them in: its rows (y - k, y + k) by x, the lower first at each, then its columns (x - k,
-            // x + k) between them by y, the left first at each
-            let (o, (w, h)) = (self.origin, self.size);
-            let (cx, cy) = (c.0 - o.0, c.1 - o.1);
+            // the ring's cells (one off the grid is off the board) in a fixed order, the order the caller sees them in:
+            // its rows (y - k, y + k) by x, the lower first at each, then its columns (x - k, x + k) between them by
+            // y, the left first at each
+            let mut see = |x: Cell| if self.slot(x).is_some() { visit(x) };
             if k == 0 {
-                if (0..w).contains(&cx) && (0..h).contains(&cy) && busy.row[(cy * w + cx) as usize] == cx as u32 {
-                    visit(c);
-                }
-            } else {
-                // two lines of cells, a and b, each from `from` to `to` (in grid coordinates) where on the grid,
-                // their busy cells merged by position along them
-                let both = |a: Option<i64>, b: Option<i64>, from: i64, to: i64, along_x: bool, visit: &mut dyn FnMut(Cell)| {
-                    let (lo, hi) = (from.max(0), to.min(if along_x { w } else { h } - 1));
-                    if lo > hi {
-                        return;
-                    }
-                    let next = |line: Option<i64>, at: i64| -> i64 {
-                        match line {
-                            Some(q) if at <= hi => {
-                                let n = if along_x { busy.row[(q * w + at) as usize] } else { busy.col[(q * h + at) as usize] } as i64;
-                                if n <= hi { n } else { i64::MAX }
-                            }
-                            _ => i64::MAX,
-                        }
-                    };
-                    let cell = |q: i64, at: i64| if along_x { (at + o.0, q + o.1) } else { (q + o.0, at + o.1) };
-                    let (mut na, mut nb) = (next(a, lo), next(b, lo));
-                    while na.min(nb) != i64::MAX {
-                        let at = na.min(nb);
-                        if na == at {
-                            visit(cell(a.unwrap(), at));
-                            na = next(a, at + 1);
-                        }
-                        if nb == at {
-                            visit(cell(b.unwrap(), at));
-                            nb = next(b, at + 1);
-                        }
-                    }
-                };
-                let on = |q: i64, n: i64| (0..n).contains(&q).then_some(q);
-                both(on(cy - k, h), on(cy + k, h), cx - k, cx + k, true, &mut visit);
-                both(on(cx - k, w), on(cx + k, w), cy - k + 1, cy + k - 1, false, &mut visit);
+                see(c);
+                continue;
+            }
+            for x in c.0 - k..=c.0 + k {
+                see((x, c.1 - k));
+                see((x, c.1 + k));
+            }
+            for y in c.1 - k + 1..c.1 + k {
+                see((c.0 - k, y));
+                see((c.0 + k, y));
             }
         }
+        out
     }
 }

@@ -300,8 +300,6 @@ pub struct Sketch {
     /// boundary edges of the board (the outline and cutouts)
     outline: Vec<(Pt, Pt, u32)>,
     outline_grid: HashMap<(i64, i64), Vec<u32>>,
-    /// what a point sees through free space (pads and the board edge block)
-    sight: crate::sight::Sight,
 }
 
 /// Is p in the copper at vertex v on layer l: its pad group there, or the via placed at it.
@@ -640,7 +638,6 @@ impl Sketch {
         for (i, &(a, b, _)) in outline.iter().enumerate() {
             cells(a, b, |c| outline_grid.entry(c).or_default().push(i as u32));
         }
-        let sight = crate::sight::Sight::new(m, &outline.iter().map(|&(a, b, _)| (a, b)).collect::<Vec<_>>());
         let np = m.pads.len();
         let mut pad_terms = vec![Vec::new(); nl * np];
         for (ti, t) in terms.iter().enumerate() {
@@ -653,7 +650,7 @@ impl Sketch {
                 }
             }
         }
-        Sketch { runs, bands, terms, ends, pad_terms, grid, corner_grid, pads, outline, outline_grid, sight }
+        Sketch { runs, bands, terms, ends, pad_terms, grid, corner_grid, pads, outline, outline_grid }
     }
 
     /// Corners and ends of the clipped bands of layer l in the box lo-hi.
@@ -1077,7 +1074,7 @@ pub fn check(r: &Router) -> CutReport {
 /// `check` of the routing as it is (`sk` its sketch).
 fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
     let m = &r.m;
-    let nl = m.layers.len();
+    let (nl, sight) = (m.layers.len(), m.sight());
     // a terminal here is the disk of its wire's end at e: the copper a wire cannot avoid (where it leaves is the
     // construction's choice)
     // pads of the copper a terminal ends in (a cut may run through them to the terminal's axis)
@@ -1109,12 +1106,12 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
     // features (one vertex of each) and terminals by layer and cell of the walk (`crate::sight`) their copper
     // meets: a feature is near a point by its sides, not by its vertices
     // (by the walk's slot of a cell: one past its grid is never walked)
-    let mut by_cell: Vec<Vec<(Vec<(Feat, usize)>, Vec<usize>)>> = vec![vec![Default::default(); sk.sight.slots()]; nl];
+    let mut by_cell: Vec<Vec<(Vec<(Feat, usize)>, Vec<usize>)>> = vec![vec![Default::default(); sight.slots()]; nl];
     let mut put = |l: usize, lo: Pt, hi: Pt, f: Feat, w: usize| {
         let (c0, c1) = (crate::sight::cell(lo), crate::sight::cell(hi));
         for x in c0.0..=c1.0 {
             for y in c0.1..=c1.1 {
-                let Some(i) = sk.sight.slot((x, y)) else { continue };
+                let Some(i) = sight.slot((x, y)) else { continue };
                 let e = &mut by_cell[l][i].0;
                 if !e.iter().any(|z| z.0 == f) {
                     e.push((f, w));
@@ -1143,27 +1140,23 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
         }
     }
     for (i, t) in sk.terms.iter().enumerate().filter(|(_, t)| !in_via(r, t)) {
-        if let Some(s) = sk.sight.slot(crate::sight::cell(t.e)) {
+        if let Some(s) = sight.slot(crate::sight::cell(t.e)) {
             by_cell[t.l][s].1.push(i);
         }
     }
-    let busy: Vec<crate::sight::Busy> = (0..nl).map(|l| sk.sight.busy(l, |i| !by_cell[l][i].0.is_empty() || !by_cell[l][i].1.is_empty())).collect();
-    // the features and terminals p sees on layer l through free space, but `own`; `mine`: the pads of the copper
-    // p is on (they hide nothing from it)
-    let seen = |l: usize, p: Pt, own: Option<Feat>, mine: &[usize]| -> (HashMap<Feat, usize>, Vec<usize>) {
+    // the features and terminals p, on the copper of vertex v, sees on layer l through free space, but `own`
+    let seen = |l: usize, v: usize, p: Pt, own: Feat| -> (HashMap<Feat, usize>, Vec<usize>) {
         let mut fs: HashMap<Feat, usize> = HashMap::default();
         let mut ts: Vec<usize> = Vec::new();
         let cells = &by_cell[l];
-        sk.sight.walk(m, l, p, mine, &busy[l], |i| !cells[i].0.is_empty() || !cells[i].1.is_empty(), |i| {
-            let (f, t) = &cells[i];
+        for &i in sight.view(m, l, v, p).iter() {
+            let (f, t) = &cells[i as usize];
             for &(f, w) in f {
                 fs.entry(f).or_insert(w);
             }
             ts.extend_from_slice(t);
-        });
-        if let Some(f) = own {
-            fs.remove(&f);
         }
+        fs.remove(&own);
         ts.sort_unstable();
         ts.dedup();
         (fs, ts)
@@ -1209,8 +1202,7 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
             let step = (1e-4f64).min(len / 2.0);
             m.kind[p] == Kind::Pad && in_copper(r, p, l, [pp[0] + dir[0] * step, pp[1] + dir[1] * step])
         };
-        let mine: Vec<usize> = if m.kind[p] == Kind::Pad { m.groups[m.group_on(p, l)].clone() } else { Vec::new() };
-        let (fs, ts) = seen(l, pp, Some(fp), &mine);
+        let (fs, ts) = seen(l, p, pp, fp);
         for (f, rep) in fs {
             let q = closest(r, sk, l, f, rep, pp);
             if !inward(q) {
@@ -1236,8 +1228,8 @@ fn test_cuts(r: &Router, sk: &Sketch) -> CutReport {
         if in_via(r, t) {
             return out;
         }
-        let (l, own, mine) = (t.l, tfeat(t), tpads(t));
-        let (fs, ts) = seen(l, t.e, Some(own), &mine);
+        let (l, own) = (t.l, tfeat(t));
+        let (fs, ts) = seen(l, t.v, t.e, own);
         for (f, rep) in fs {
             let q = closest(r, sk, l, f, rep, t.e);
             out.push(Cut { l, p: t.e, a: End::T(ti), q, b: end_at(l, f, rep, q) });
@@ -1765,7 +1757,7 @@ fn pieces(sk: &Sketch, r: &Router, l: usize, c: Pt, band: &Along, ps: &Passage, 
         if de < 1e-9 {
             continue;
         }
-        let far = [e[0] + (e[0] - c[0]) / de * sk.sight.diagonal(), e[1] + (e[1] - c[1]) / de * sk.sight.diagonal()];
+        let far = [e[0] + (e[0] - c[0]) / de * r.m.sight().diagonal(), e[1] + (e[1] - c[1]) / de * r.m.sight().diagonal()];
         for &k in &segs {
             if let Some(t) = cross_t(bpts[k], bpts[k + 1], e, far) {
                 let x = at[k] + t * (at[k + 1] - at[k]);
@@ -2362,7 +2354,7 @@ pub fn inflate_core(r: &Router, sk: &Sketch) -> (Vec<Track>, InflateStats) {
                 let z = &sect[i];
                 let ray = |p: Pt| {
                     let d = dist(nd.c, p);
-                    let far = [nd.c[0] + (p[0] - nd.c[0]) / d * sk.sight.diagonal(), nd.c[1] + (p[1] - nd.c[1]) / d * sk.sight.diagonal()];
+                    let far = [nd.c[0] + (p[0] - nd.c[0]) / d * r.m.sight().diagonal(), nd.c[1] + (p[1] - nd.c[1]) / d * r.m.sight().diagonal()];
                     let mut at = 0.0;
                     let mut hit: Option<(f64, Pt)> = None;
                     for w in bpts.windows(2) {

@@ -4750,15 +4750,16 @@ impl Router {
     }
 
     pub fn alone_lengths(&self) -> Vec<f64> {
-        let mut f = self.empty_board();
+        use rayon::prelude::*;
+        let f = self.empty_board();
         // the nets `undo_detours` laid alone on the same empty board, laid as it laid them
         let key = f.empty_key();
         let laid: HashMap<usize, Option<Laid>> = match &*self.alone.lock().unwrap() {
             Some((k, laid)) if k.0.same(&key.0) && k.1 == key.1 => laid.clone(),
             _ => HashMap::default(),
         };
-        let mut out = vec![0.0; f.paths.len()];
-        for &n in &self.nets {
+        // each thread on a copy of the board of its own, the net off it again after
+        let one = |f: &mut Router, n: usize| -> f64 {
             if let Some(kept) = laid.get(&n).filter(|_| rb_check()) {
                 let mut g = f.clone();
                 let now = g.route_net(n).then(|| (g.paths[n].clone(), g.path_tris[n].clone()));
@@ -4777,10 +4778,13 @@ impl Router {
                 Some(None) => false,
                 None => f.route_net(n),
             };
-            if ok {
-                out[n] = crate::geometry::tan_runs(&f, &crate::geometry::runs(&f)).iter().map(|(t, _)| t.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum();
-            }
+            let len = if ok { crate::geometry::tan_runs(f, &crate::geometry::runs(f)).iter().map(|(t, _)| t.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum() } else { 0.0 };
             f.ripup(n);
+            len
+        };
+        let mut out = vec![0.0; f.paths.len()];
+        for (n, len) in self.nets.par_iter().map_init(|| f.clone(), |f, &n| (n, one(f, n))).collect::<Vec<_>>() {
+            out[n] = len;
         }
         out
     }

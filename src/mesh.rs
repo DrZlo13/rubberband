@@ -111,6 +111,8 @@ pub struct Mesh {
     pub walls: Walls,
     /// vertices binned into VGRID mm cells, for searching vertices in a rectangle
     pub vgrid: HashMap<(i64, i64), Vec<usize>>,
+    /// what its vertices see through free space, worked out when first asked for (`Mesh::sight`)
+    sight: std::sync::OnceLock<crate::sight::Sight>,
 }
 
 const VGRID: f64 = 1.0;
@@ -132,6 +134,10 @@ pub struct Walls {
 pub const KEEPOUT: usize = usize::MAX;
 
 impl Mesh {
+    /// What a point sees through free space (pads and the board edge block).
+    pub fn sight(&self) -> &crate::sight::Sight {
+        self.sight.get_or_init(|| crate::sight::Sight::new(self))
+    }
     /// Vertices in the rectangle [x0, x1] × [y0, y1] (by cells, so up to one cell extra).
     pub fn verts_near(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> impl Iterator<Item = usize> + '_ {
         let (cx0, cy0, cx1, cy1) = ((x0 / VGRID).floor() as i64, (y0 / VGRID).floor() as i64, (x1 / VGRID).floor() as i64, (y1 / VGRID).floor() as i64);
@@ -386,8 +392,15 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     let margin = |p: &Pad| if p.src == KEEPOUT { via_r } else { (via_r + p.clearance).max(drill_r + b.rules.hole_clearance) };
     // keepout areas where vias may not go (a via goes through every layer)
     let no_via: Vec<&Vec<Vec<Pt>>> = areas.iter().filter(|k| k.no_vias).flat_map(|k| k.poly.iter()).collect();
-    // the largest via radius the edge and those areas leave room for at q
-    let room = |q: Pt| no_via.iter().flat_map(|poly| poly.iter()).map(|r| ring_dist(q, r)).fold(edge_dist(q) - b.rules.edge_clearance, f64::min);
+    // the largest via radius the edge and those areas leave room for at q (infinite past the smallest via and a step:
+    // nothing here asks for more)
+    let step = opt.site_step;
+    let told = via_r + step + b.rules.edge_clearance.max(0.0);
+    let barred = Polys::new(no_via.iter().map(|poly| &poly[..]), told);
+    let edges = Polys::new(edge.iter().map(std::slice::from_ref), told);
+    let board = Polys::new(b.outline.iter().map(|poly| &poly[..]), told);
+    let room = |q: Pt| (edges.dist(q) - b.rules.edge_clearance).min(barred.dist(q));
+    let open = |q: Pt| board.contain(q) && !barred.contain(q);
     let m_max = pads.iter().map(margin).fold(0.0, f64::max);
     let reach = m_max.max(opt.site_near);
     let cell = 2.0;
@@ -408,8 +421,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         dx.phypot(dy)
     };
     let fits = |q: Pt| {
-        b.on_board(q)
-            && no_via.iter().all(|poly| !in_poly(q, poly))
+        open(q)
             && room(q) >= via_r
             && buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().map(|&i| &pads[i]).all(|p| {
                 let mg = margin(p);
@@ -418,7 +430,6 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
     };
     let near = |q: Pt| buckets.get(&(cx(q[0]), cy(q[1]))).unwrap_or(&empty).iter().any(|&i| bdist(&pads[i], q) <= opt.site_near);
     let far = opt.site_far.max(1);
-    let step = opt.site_step;
     let mut ix = 0usize;
     let mut x = ob[0] + step / 2.0;
     while x < ob[2] {
@@ -475,7 +486,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         use rayon::prelude::*;
         free.par_iter_mut().enumerate().filter(|(k, f)| close[*k] && f.0 >= 0.0).for_each(|(k, f)| {
             let q = at(k / ny, k % ny);
-            f.0 = if b.on_board(q) && !no_via.iter().any(|poly| in_poly(q, poly)) { f.0.min(room(q) - via_r) } else { -1.0 };
+            f.0 = if open(q) { f.0.min(room(q) - via_r) } else { -1.0 };
         });
     }
     // sites open to every net before those of one net, the roomiest first; none where a site is nearer than
@@ -519,8 +530,8 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
                     let o = &pads[k];
                     let (inside, d) = (in_ring(q, &o.ring), ring_dist(q, &o.ring));
                     if o.net == p.net && o.src != KEEPOUT { if inside { d >= via_r && dist(q, mid(k)) > OFF - 1e-6 } else { d >= drill_r + PAD_HOLE + o.sag } } else { !inside && d >= margin(o) + o.sag }
-                }) && b.on_board(q)
-                    && no_via.iter().all(|poly| !in_poly(q, poly)) && room(q) >= via_r
+                }) && open(q)
+                    && room(q) >= via_r
             };
             let at = |i: i32, j: i32| [c[0] + i as f64 * OFF, c[1] + j as f64 * OFF];
             let spot = around.iter().find(|&&(i, j)| in_ring(at(i, j), &p.ring) && holds(at(i, j)));
@@ -669,10 +680,15 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 
     // via sites go into the mesh after the centers (read earlier: they cast feet onto pad sides)
     let mut site_room = vec![f64::INFINITY; xy.len()];
+    // (how far off they are, however far: a wide wire ends at a via too)
+    let rooms: Vec<f64> = {
+        use rayon::prelude::*;
+        site_pts.par_iter().map(|&q| no_via.iter().flat_map(|poly| poly.iter()).map(|r| ring_dist(q, r)).fold(edge_dist(q) - b.rules.edge_clearance, f64::min)).collect()
+    };
+    site_room.extend(rooms);
     for &q in &site_pts {
         add(&mut xy, q, Kind::Site, None);
         owner2.push(None);
-        site_room.push(room(q));
     }
 
     // constrained triangulation
@@ -705,7 +721,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         let v = f.vertices().map(|h| back[&h.fix().index()]);
         let (p, q, r) = (xy[v[0]], xy[v[1]], xy[v[2]]);
         let c = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
-        if !b.on_board(c) {
+        if !board.contain(c) {
             continue;
         }
         let cross = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
@@ -714,6 +730,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
 
     let nl = layers.len();
     let mut tri_pad: Vec<Option<usize>> = vec![None; tris.len() * nl];
+    let boxes: Vec<[f64; 4]> = group_ring.iter().map(|r| bbox(r)).collect();
     for (ti, t) in tris.iter().enumerate() {
         let (p, q, r) = (xy[t[0]], xy[t[1]], xy[t[2]]);
         let c = [(p[0] + q[0] + r[0]) / 3.0, (p[1] + q[1] + r[1]) / 3.0];
@@ -721,9 +738,9 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         // it belongs to the pad of a group on that layer that covers it (see `copper_at`), else it is free
         let gs: Vec<usize> = group_ring
             .iter()
+            .zip(&boxes)
             .enumerate()
-            .filter(|(_, gr)| {
-                let bb = bbox(gr);
+            .filter(|(_, (gr, bb))| {
                 c[0] >= bb[0] && c[0] <= bb[2] && c[1] >= bb[1] && c[1] <= bb[3] && in_ring(c, gr)
             })
             .map(|x| x.0)
@@ -784,6 +801,7 @@ pub fn build(b: &Board, opt: &MeshOptions) -> anyhow::Result<Mesh> {
         hole_clearance: b.rules.hole_clearance,
     };
     let mut m = Mesh {
+        sight: Default::default(),
         bare: Vec::new(),
         layers,
         net_names,

@@ -898,6 +898,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
     let m = &r.m;
     let mine_of = |x: usize, end: usize| x == end || m.owner[end].is_some_and(|o| m.in_group(x, m.group_of[o]));
     let dbg = std::env::var("RB_DEBUG_NET").ok();
+    let dbg_edge = std::env::var("RB_DEBUG_EDGE").ok();
     let cidx = r.chord_index();
     // portals of each run on the obstacle triangulation: every obstacle edge carries the cut content in order
     // (from the topology chords); each crossing goes to its run, ordered along the run by window and place
@@ -910,10 +911,21 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
         let per_layer: Vec<Vec<(usize, Port)>> = (0..m.layers.len())
             .into_par_iter()
             .map(|l| {
+                if runs.iter().all(|x| x.l != l) {
+                    return Vec::new();
+                }
                 let oe = obstacle_edges(r, l);
+                // the box of the layer's runs: an edge clear of it meets none
+                let pts = runs.iter().filter(|x| x.l == l).flat_map(|x| r.paths[x.net][x.pi][x.k0..=x.k1].iter().map(|s| r.pos(s)));
+                let bb = pts.fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+                let clear = |a: Pt, b: Pt| (0..2).any(|k| a[k].max(b[k]) < bb[k] - 1e-6 || a[k].min(b[k]) > bb[k + 2] + 1e-6);
                 // raw crossings of each obstacle edge in order from its first end: (run, place along the run, chord direction)
                 let mut lists: Vec<Vec<(usize, f64, Pt, usize)>> = Vec::with_capacity(oe.len());
                 for &[u, v] in &oe {
+                    if clear(m.xy[u], m.xy[v]) {
+                        lists.push(Vec::new());
+                        continue;
+                    }
                     // a chord ending on the edge (which may be a mesh edge: the walk sees the chords of one side of it)
                     // crosses there in its travel direction; chord k ending there and chord k+1 starting at the same point,
                     // both on the walked side, only touch the edge
@@ -939,7 +951,7 @@ pub(crate) fn tan_runs(r: &Router, runs: &[Run]) -> Vec<(Track, Vec<Nd>)> {
                         }
                         li.push((ri, key, dir, n as usize, sx));
                     }
-                    if std::env::var("RB_DEBUG_EDGE").ok().is_some_and(|x| x == format!("{u},{v}") || x == format!("{v},{u}")) {
+                    if dbg_edge.as_deref().is_some_and(|x| x == format!("{u},{v}") || x == format!("{v},{u}")) {
                         eprintln!("edge v{u} {:.3?} -> v{v} {:.3?} l{l}", m.xy[u], m.xy[v]);
                         for x in &li {
                             eprintln!("  at {:.4} run {} {} key {:.3} dir {:.3?}", x.4, x.0, m.net_names[x.3], x.1, x.2);
