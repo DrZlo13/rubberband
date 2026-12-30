@@ -439,6 +439,13 @@ Core and its integration:
   laid alone for the statistics go at once, on layers they use.
   Tried and dropped: the pours of the layers filled at once (one pour is most of it, and one under another was filled
   twice: cm5-minima 16.9 -> 20.0 s). Of a pour, two thirds is the library's offset of a plane with thousands of holes.
+- Nets of a pass searched at once: measured, not built (what each search reads and each wire changes written down, the
+  passes of three slow boards replayed as if on 2, 4 and 8 threads; the copying of the state not counted). Taking a
+  way found only where no net before it changed anything the search read (the same copper): 34-82 % of the searches
+  begun anew. Taking it where the way itself still costs the same (other copper): tinytapeout 112 s -> 132 / 142 / 150,
+  corne 55 -> 56 / 61 / 62, lily58 34.5 -> 28 / 31 / 36. Nets that yield to each other lie in each other's way.
+  Where the time goes instead: the few nets of 20 pads and more, searched whole each time they yield: 57 % on
+  tinytapeout (GND, 272 pads, 19 times: 41 %), 73 % on discretesim, 43 % on corne and lily58.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
