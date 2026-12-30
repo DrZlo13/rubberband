@@ -432,6 +432,13 @@ Core and its integration:
   openair-max: a via "in" a pour whose filled outline, as KiCad saved it, is 1.9 mm from the via's centre.
   Found so: nets named `unconnected-(...)` were never routed, though two pins of one number make such a net a net
   (SW2 of hubble-lens, unconnected in KiCad in all six settings). They are routed now.
+- Work done over and over (one Mac, alone, whole run: lily58 130 -> 91 s, corne 144 -> 117 s, tinytapeout 124 -> 118 s; the copper bit for bit as
+  it was: all 58 boards by default but corne-cherry, and the five slow ones on a second setting). The mesh tested each
+  point of its fine grid against every outline and hole (`Polys`: by cells; all 58 meshes the same, lily58 19.6 -> 2.2 s).
+  The cut test walked every vertex's view anew each time, though pads and edges stay (`Sight::view`: once). The nets
+  laid alone for the statistics go at once, on layers they use.
+  Tried and dropped: the pours of the layers filled at once (one pour is most of it, and one under another was filled
+  twice: cm5-minima 16.9 -> 20.0 s). Of a pour, two thirds is the library's offset of a plane with thousands of holes.
 - Settings raced (`rb route --race N`, off by default so runs and spreads cost the same): up to six
   variants of the via price and the price growth a few per cent off, routed at once; kept the one with the
   fewest failed nets, band crossings, unsafe cuts with our additions and squeezed portals, then the least
